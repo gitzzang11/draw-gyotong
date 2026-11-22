@@ -6,9 +6,11 @@
  * 그대로 두면 키보드에 가려진다. CSS는 이 값만큼 아래 표면을 위로 올려 저장·확인 버튼이 키보드
  * 위에 남게 한다. 키보드가 없으면 0px이라 지도·레이아웃은 평소와 똑같다.
  *
- * 키보드 감지:
- * - 안드로이드 앱: MainActivity가 보내는 "native-keyboard" 이벤트(표시 여부·높이 CSS px)
- * - 브라우저: visualViewport 높이 변화(가장 높았던 높이 대비 줄어든 만큼)
+ * 키보드 감지(높은 우선순위부터):
+ * 1. 안드로이드 앱: MainActivity가 보내는 "native-keyboard" 이벤트(표시 여부·높이 CSS px)
+ * 2. 브라우저 오버레이 키보드: navigator.virtualKeyboard의 boundingRect 높이(geometrychange)
+ *    — interactive-widget=overlays-content에서는 visualViewport가 줄지 않아 이것만이 높이를 안다.
+ * 3. 브라우저 기본: visualViewport 높이 변화(가장 높았던 높이 대비 줄어든 만큼)
  * 120px보다 작은 차이는 주소창·스크롤 흔들림으로 보고 무시한다.
  *
  * 입력 중인 칸을 크게 보여 주는 IME 미리보기(src/ui/keyboardPreview.ts)는 따로 동작한다.
@@ -29,49 +31,91 @@ export function nativeKeyboardInset(detail: unknown): number {
   return Number.isFinite(height) && height > 0 ? height : 0;
 }
 
+/** VirtualKeyboard API(오버레이 키보드)의 사각형 높이. 닫혀 있거나 흔들림 수준이면 0. */
+export function virtualKeyboardInset(height: number | undefined, threshold = minimumKeyboardInset): number {
+  const rounded = Math.round(Number(height));
+  return Number.isFinite(rounded) && rounded >= threshold ? rounded : 0;
+}
+
 /**
  * 키보드가 덮은 높이 계산 상태.
- * native-keyboard 이벤트가 오면 그 값을 따르고, 없으면 가장 높았던 visualViewport 높이와의 차이를 쓴다.
- * 화면을 돌려 폭이 크게 바뀌면 기준 높이를 다시 잡아 가짜 키보드 판정을 막는다.
+ *
+ * native-keyboard 이벤트 > VirtualKeyboard 사각형 > visualViewport 차이 순서로 쓴다.
+ * visualViewport 기준일 때 화면을 돌려 폭이 크게 바뀌면, 키보드가 열려 있는 동안에는 기준 높이를
+ * 알 수 없으므로 지금 인셋을 유지하고 키보드가 닫히는 표본(높이가 크게 늘어남)에서 기준을 다시 잡는다.
  */
 export class KeyboardInsetTracker {
   private nativeInset: number | null = null;
+  private virtualInset: number | null = null;
+  private viewportInset = 0;
   private tallestViewportHeight: number;
+  private lastViewportHeight: number;
   private viewportWidth: number;
+  /** 화면을 돌린 뒤 키보드가 닫히는 표본을 기다리는 중(그동안 인셋 유지) */
+  private awaitingHideSample = false;
   private inset = 0;
 
   constructor(initial: { width: number; height: number }, private readonly threshold = minimumKeyboardInset) {
     this.viewportWidth = Math.max(1, Math.round(initial.width));
     this.tallestViewportHeight = Math.max(1, Math.round(initial.height));
+    this.lastViewportHeight = this.tallestViewportHeight;
   }
 
   get current() {
     return this.inset;
   }
 
-  /** visualViewport 크기. 폭이 크게 바뀌면 새 화면 기준으로 다시 잰다. */
+  /** native-keyboard 이벤트. 형식이 다른 상세는 무시하고 다음 순위(오버레이·visualViewport)로 돌아간다. */
+  applyNative(detail: unknown): number {
+    const sample = typeof detail === "object" && detail !== null ? detail as Partial<KeyboardInsetSample> : null;
+    this.nativeInset = !sample || typeof sample.visible !== "boolean"
+      ? null
+      : sample.visible ? nativeKeyboardInset(sample) : 0;
+    return this.settle();
+  }
+
+  /** VirtualKeyboard API의 사각형 높이(geometrychange). 지원하지 않는 환경에서는 부르지 않는다. */
+  applyVirtualKeyboard(height: number | undefined): number {
+    this.virtualInset = virtualKeyboardInset(height, this.threshold);
+    return this.settle();
+  }
+
+  /** visualViewport 크기 변화. */
   observeViewport(width: number, height: number): number {
     const roundedWidth = Math.max(1, Math.round(width));
     const roundedHeight = Math.max(1, Math.round(height));
     if (Math.abs(roundedWidth - this.viewportWidth) > viewportWidthChange) {
+      // 화면을 돌렸다. 닫혀 있으면 새 화면 높이가 곧 기준이고,
+      // 키보드가 열려 있으면 새 화면의 전체 높이를 알 수 없으니 인셋을 유지한 채 닫히는 표본을 기다린다.
       this.viewportWidth = roundedWidth;
-      this.tallestViewportHeight = roundedHeight;
+      this.awaitingHideSample = this.viewportInset > 0;
+      if (!this.awaitingHideSample) this.tallestViewportHeight = roundedHeight;
+      this.lastViewportHeight = roundedHeight;
+      return this.settle();
     }
-    this.tallestViewportHeight = Math.max(this.tallestViewportHeight, roundedHeight);
-    if (this.nativeInset !== null) return (this.inset = this.nativeInset);
-    const covered = this.tallestViewportHeight - roundedHeight;
-    return (this.inset = covered >= this.threshold ? covered : 0);
+    if (this.awaitingHideSample) {
+      const growth = roundedHeight - this.lastViewportHeight;
+      if (growth >= this.threshold) {
+        // 키보드가 닫히는 표본: 이제 이 화면 높이가 기준이다.
+        this.awaitingHideSample = false;
+        this.tallestViewportHeight = roundedHeight;
+        this.viewportInset = 0;
+      } else if (growth > 0) {
+        // 주소창이 접히는 정도의 변화는 가려진 높이를 그대로 둔다.
+        this.tallestViewportHeight = roundedHeight + this.viewportInset;
+      }
+    } else {
+      this.tallestViewportHeight = Math.max(this.tallestViewportHeight, roundedHeight);
+      const covered = this.tallestViewportHeight - roundedHeight;
+      this.viewportInset = covered >= this.threshold ? covered : 0;
+    }
+    this.lastViewportHeight = roundedHeight;
+    return this.settle();
   }
 
-  /** native-keyboard 이벤트. 형식이 다른 상세는 무시하고 visualViewport 기준으로 돌아간다. */
-  applyNative(detail: unknown): number {
-    const sample = typeof detail === "object" && detail !== null ? detail as Partial<KeyboardInsetSample> : null;
-    if (!sample || typeof sample.visible !== "boolean") {
-      this.nativeInset = null;
-      return this.inset;
-    }
-    this.nativeInset = sample.visible ? nativeKeyboardInset(sample) : 0;
-    return (this.inset = this.nativeInset);
+  private settle() {
+    this.inset = this.nativeInset ?? this.virtualInset ?? this.viewportInset;
+    return this.inset;
   }
 }
 
@@ -80,10 +124,13 @@ type InsetEventTarget = {
   addEventListener(type: string, listener: (event: Event) => void): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
 };
+/** navigator.virtualKeyboard(오버레이 키보드). 지원하지 않는 브라우저에는 없다. */
+export type VirtualKeyboardTarget = InsetEventTarget & { boundingRect?: { height: number } };
 export type KeyboardInsetTarget = {
   root: InsetRoot;
   window: InsetEventTarget & { innerWidth: number; innerHeight: number };
   viewport: (InsetEventTarget & { width: number; height: number }) | null;
+  virtualKeyboard?: VirtualKeyboardTarget | null;
 };
 
 /** 같은 창에 리스너를 두 번 붙이지 않는다. */
@@ -92,6 +139,7 @@ const installedTargets = new WeakMap<object, () => void>();
 /**
  * 키보드 높이 추적을 시작한다. 리스너를 한 번만 붙이고, 다시 불려도 같은 정리 함수를 돌려준다.
  * 돌려받은 함수는 리스너를 떼고 `--keyboard-inset`을 0px로 되돌린다.
+ * 이미 새 설치가 이 창을 맡았다면 예전 정리 함수는 아무것도 하지 않는다.
  */
 export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
   const host = target ?? defaultKeyboardInsetTarget();
@@ -112,16 +160,23 @@ export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
   const onNativeKeyboard = (event: Event) => {
     applyInset(tracker.applyNative((event as CustomEvent<unknown>).detail));
   };
+  const onVirtualKeyboardGeometry = () => {
+    applyInset(tracker.applyVirtualKeyboard(host.virtualKeyboard?.boundingRect?.height));
+  };
 
   host.window.addEventListener("native-keyboard", onNativeKeyboard);
   host.viewport?.addEventListener("resize", onViewportChange);
   host.viewport?.addEventListener("scroll", onViewportChange);
+  host.virtualKeyboard?.addEventListener("geometrychange", onVirtualKeyboardGeometry);
   applyInset(0);
 
   const dispose = () => {
+    // 이미 다른 설치가 이 창을 맡았으면 예전 정리 함수는 아무것도 하지 않는다.
+    if (installedTargets.get(host.window) !== dispose) return;
     host.window.removeEventListener("native-keyboard", onNativeKeyboard);
     host.viewport?.removeEventListener("resize", onViewportChange);
     host.viewport?.removeEventListener("scroll", onViewportChange);
+    host.virtualKeyboard?.removeEventListener("geometrychange", onVirtualKeyboardGeometry);
     applyInset(0);
     installedTargets.delete(host.window);
   };
@@ -130,9 +185,12 @@ export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
 }
 
 function defaultKeyboardInsetTarget(): KeyboardInsetTarget {
+  // VirtualKeyboard API는 최신 lib.dom 타입에 없을 수 있어 필요한 부분만 직접 꺼낸다.
+  const virtualKeyboard = (navigator as Navigator & { virtualKeyboard?: VirtualKeyboardTarget }).virtualKeyboard ?? null;
   return {
     root: document.documentElement,
     window,
     viewport: window.visualViewport,
+    virtualKeyboard,
   };
 }

@@ -178,14 +178,20 @@ body.game-rail-compact { --hud-left-clear: calc(var(--edge-inset-left) + var(--r
 .game-density-legend i { height: 8px; background: linear-gradient(90deg, var(--density-low), var(--density-mid), var(--density-high)); }
 
 /* ===== 선택 객체 inspector: 오른쪽 아래 (MOBILE_UX §7.1, §8) =====
-   지도 컨트롤 아래에서 화면 아래 여백까지 쓴다. 본문만 스크롤하고 행동 막대는 고정한다. */
+   지도 컨트롤 아래에서 화면 아래 여백까지 쓴다. 본문만 스크롤하고 행동 막대는 고정한다.
+   가상키보드가 열려 있으면(--keyboard-inset) 그 높이만큼 위로 올리고, 남은 높이 안에서만 커진다.
+   화면이 아주 낮아도 머리글·확정 줄이 사라지지 않도록 최소 높이(--panel-min-height)를 지킨다. */
 .game-inspector {
+  --keyboard-panel-space: calc(100dvh - var(--edge-inset-bottom) - var(--keyboard-inset));
   position: fixed;
   right: var(--edge-inset-right);
   bottom: calc(var(--edge-inset-bottom) + var(--keyboard-inset));
   /* 좁은 화면에서는 화면 절반까지만 써서 왼쪽 보조 패널과 겹치지 않는다. */
   width: min(316px, calc(50vw - var(--edge-inset-right) - 4px));
-  max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) * 2 - var(--plate-height) - 2px - var(--edge-inset-bottom) - var(--keyboard-inset));
+  max-height: min(
+    var(--keyboard-panel-space),
+    max(var(--panel-min-height), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap) * 2 - var(--plate-height) - 2px))
+  );
 }
 .game-inspector .dg-panel__title { flex: 1; }
 .game-inspector__content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -228,7 +234,13 @@ details.game-inspector__name-candidates > .game-fold__summary .dg-field__label {
 
 /* ===== 노선 inspector ===== */
 /* 여러 설정을 조정하는 확장 inspector: 시간 정보판 아래까지 올라가고 지도 컨트롤은 뒤로 숨는다 (§9). */
-.game-inspector--tall { max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--edge-inset-bottom) - var(--keyboard-inset)); }
+.game-inspector--tall {
+  --keyboard-panel-space: calc(100dvh - var(--edge-inset-bottom) - var(--keyboard-inset));
+  max-height: min(
+    var(--keyboard-panel-space),
+    max(var(--panel-min-height), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap)))
+  );
+}
 .game-line-inspector__swatch { width: 20px; height: 20px; }
 .game-fold > .game-fold__summary { display: flex; align-items: center; min-height: var(--touch-min); list-style: none; cursor: pointer; }
 .game-fold > .game-fold__summary::-webkit-details-marker { display: none; }
@@ -1043,24 +1055,42 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
      건설·철거 검토 중에는 실행 취소 줄 위에 둬서 한 단계 되돌리기를 가리지 않는다. */
   .game-inspector,
   .game-inspector--tall {
+    --keyboard-panel-space: calc(100dvh - var(--portrait-rail-clear) - var(--keyboard-inset));
     left: var(--edge-inset-left);
     right: var(--edge-inset-right);
     bottom: calc(var(--portrait-rail-clear) + var(--keyboard-inset));
     width: auto;
-    max-height: min(46dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--portrait-rail-clear) - var(--keyboard-inset)));
+    max-height: min(
+      var(--keyboard-panel-space),
+      max(var(--panel-min-height), min(46dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
+    );
   }
   .game-inspector { transition: max-height var(--dur-panel) var(--ease-out); }
-  .game-inspector.is-sheet-expanded { max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--portrait-rail-clear) - var(--keyboard-inset)); }
+  .game-inspector.is-sheet-expanded {
+    max-height: min(
+      var(--keyboard-panel-space),
+      max(var(--panel-min-height), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap)))
+    );
+  }
   /* 검토 중에는 위쪽에 노선 설정 상자도 있어 지도가 좁아지므로 검토 창은 36%까지(본문만 스크롤, 확정 줄 고정). */
   body.construction-reviewing .game-review {
+    --keyboard-panel-space: calc(100dvh - var(--hud-bottom-clear) - var(--keyboard-inset));
     bottom: calc(var(--hud-bottom-clear) + var(--keyboard-inset));
-    max-height: min(36dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--hud-bottom-clear) - var(--keyboard-inset)));
+    max-height: min(
+      var(--keyboard-panel-space),
+      max(var(--panel-min-height), min(36dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
+    );
   }
   /* 검토 창이 낮아 경고가 본문 아래로 밀리므로, 펼친 상태에서도 머리글에 경고 개수를 보인다. */
   .game-review:not(.game-review--minimized) .game-review__alert:not([hidden]) { display: inline-flex; }
   /* 짧은 세로 화면(높이 800 미만)에서는 검토 창을 30%까지로 줄여 그린 노선이 보이는 지도를 남긴다. */
   @media (max-height: 799px) {
-    body.construction-reviewing .game-review { max-height: min(30dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--hud-bottom-clear) - var(--keyboard-inset))); }
+    body.construction-reviewing .game-review {
+      max-height: min(
+        var(--keyboard-panel-space),
+        max(var(--panel-min-height), min(30dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
+      );
+    }
   }
   .game-sheet-grip {
     display: grid;
