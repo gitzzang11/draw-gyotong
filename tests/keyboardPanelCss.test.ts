@@ -32,6 +32,13 @@ function declaration(body: string, name: string): string {
   return match![1].trim();
 }
 
+/** 키보드로 자리가 아주 좁을 때(.keyboard-tight) 적용되는 규칙. */
+function tightRule(selector: string): string {
+  const body = hudCss.match(new RegExp(`${escapeRegExp(selector)} \\{[^}]*\\}`))?.[0];
+  expect(body, `${selector} rule`).toBeDefined();
+  return body!;
+}
+
 function tokenExpression(name: string): string {
   const match = tokenCss.match(new RegExp(`${escapeRegExp(name)}\\s*:\\s*([^;]+);`));
   expect(match, `${name} token`).toBeDefined();
@@ -173,6 +180,32 @@ describe("keyboard-safe panel height (hud.css)", () => {
     expect(closed.space).toBe(268);
     // 키보드가 없으면 최소 높이가 끼어들지 않는다: 280 - 58 - 16 - 48 - 2 - 12 = 144.
     expect(closed.maxHeight).toBe(144);
+  });
+
+  it("fits the confirm button above a 300px keyboard at 800×360", () => {
+    const metrics = panelMetrics(landscapeInspector, 300, 360);
+    // 360 - 12 - 300 = 48px만 남는다: 상한도 48px이고 음수가 되지 않는다.
+    expect(metrics.space).toBe(48);
+    expect(metrics.maxHeight).toBe(48);
+
+    // 좁을 때는 머리글을 완전히 빼고 확정 줄 여백·구분선을 없애 버튼(48px)이 남은 높이에 들어간다.
+    expect(tightRule(":root.keyboard-tight .game-review > .dg-panel__header")).toContain("display: none");
+    const footerRule = tightRule(":root.keyboard-tight .game-review > .game-inspector__content > .dg-panel__actions");
+    const padding = evaluateCss(declaration(footerRule, "padding-block"), {}, 0);
+    const border = evaluateCss(declaration(footerRule, "border-top-width"), {}, 0);
+    const button = pixelToken("--control-height");
+    const panelTop = 360 - metrics.bottom - metrics.maxHeight;
+    const footerBottom = panelTop + button + padding * 2 + border;
+    const keyboardTop = 360 - 300;
+    expect(footerBottom).toBeLessThanOrEqual(keyboardTop);
+    expect(footerBottom).toBe(48);
+  });
+
+  it("never lets the panel space or the cap go negative", () => {
+    const metrics = panelMetrics(landscapeInspector, 500, 360);
+
+    expect(metrics.space).toBe(0);
+    expect(metrics.maxHeight).toBe(0);
   });
 
   it("collapses the review header before the confirm footer when the space is tight", () => {

@@ -50,12 +50,27 @@ function nativeEvent(detail: unknown) {
 
 function mountInset(initial: { width: number; height: number } = { width: 400, height: 800 }) {
   const values = new Map<string, string>();
-  const root = { style: { setProperty: (name: string, value: string) => values.set(name, value) } };
+  const classes = new Set<string>();
+  const root = {
+    style: { setProperty: (name: string, value: string) => values.set(name, value) },
+    classList: {
+      toggle: (token: string, force?: boolean) => {
+        const on = force ?? !classes.has(token);
+        if (on) classes.add(token);
+        else classes.delete(token);
+        return on;
+      },
+    },
+  };
   const window = new FakeWindow(initial.width, initial.height);
   const viewport = new FakeViewport(initial.width, initial.height);
   const virtualKeyboard = new FakeVirtualKeyboard();
   const target: KeyboardInsetTarget = { root, window, viewport, virtualKeyboard };
-  return { target, values, window, viewport, virtualKeyboard, inset: () => values.get("--keyboard-inset") };
+  return {
+    target, values, window, viewport, virtualKeyboard,
+    inset: () => values.get("--keyboard-inset"),
+    isTight: () => classes.has("keyboard-tight"),
+  };
 }
 
 describe("nativeKeyboardInset", () => {
@@ -140,6 +155,27 @@ describe("KeyboardInsetTracker", () => {
     expect(tracker.observeViewport(800, 760)).toBe(0);
     expect(tracker.observeViewport(800, 800)).toBe(0);
     expect(tracker.current).toBe(0);
+  });
+
+  it("clears the inset when a rotated, shorter viewport closes", () => {
+    const tracker = new KeyboardInsetTracker({ width: 400, height: 800 });
+
+    expect(tracker.observeViewport(400, 500, 800)).toBe(300);
+    // 회전: 레이아웃 뷰포트(400)가 새 화면의 전체 높이를 알려 준다(interactive-widget=overlays-content).
+    expect(tracker.observeViewport(800, 160, 400)).toBe(240);
+    // 키보드가 닫히면 새 화면 높이 기준으로 0(예전에는 800 기준을 붙들어 300이 남았다).
+    expect(tracker.observeViewport(800, 400, 400)).toBe(0);
+    expect(tracker.current).toBe(0);
+  });
+
+  it("clears a rotated close even when the layout viewport shrinks with the keyboard", () => {
+    const tracker = new KeyboardInsetTracker({ width: 400, height: 800 });
+
+    expect(tracker.observeViewport(400, 500)).toBe(300);
+    // 레이아웃 높이를 모르는 브라우저: 회전해도 인셋을 유지한다.
+    expect(tracker.observeViewport(800, 160)).toBe(300);
+    // 키보드가 닫히며 높이가 크게 늘면 그때 새 기준으로 다시 잰다.
+    expect(tracker.observeViewport(800, 400)).toBe(0);
   });
 
   it("prefers the native event, then the overlay keyboard rect, then the viewport drop", () => {
@@ -230,6 +266,28 @@ describe("installKeyboardInset", () => {
     harness.window.dispatchEvent(nativeEvent({ visible: false, height: 250 }));
     expect(harness.inset()).toBe("0px");
     expect(dispose).toBeTypeOf("function");
+  });
+
+  it("marks the root tight when the remaining height cannot hold the review footer", () => {
+    const harness = mountInset({ width: 800, height: 360 });
+    const dispose = installKeyboardInset(harness.target);
+    expect(harness.isTight()).toBe(false);
+
+    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 300 }));
+    // 360 - 300 = 60px < 확정 줄 66px: 검토 창 머리글을 접어야 버튼이 남는다.
+    expect(harness.isTight()).toBe(true);
+
+    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 280 }));
+    expect(harness.isTight()).toBe(false);
+
+    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 300 }));
+    expect(harness.isTight()).toBe(true);
+    harness.window.dispatchEvent(nativeEvent({ visible: false, height: 0 }));
+    expect(harness.isTight()).toBe(false);
+
+    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 300 }));
+    dispose();
+    expect(harness.isTight()).toBe(false);
   });
 
   it("ignores a stale disposer from an older installation", () => {

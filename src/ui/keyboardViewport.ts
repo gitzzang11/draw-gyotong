@@ -49,6 +49,7 @@ export class KeyboardInsetTracker {
   private virtualInset: number | null = null;
   private viewportInset = 0;
   private tallestViewportHeight: number;
+  private lastViewportHeight: number;
   private viewportWidth: number;
   /** 화면을 돌린 뒤 키보드가 닫히는 표본을 기다리는 중(그동안 인셋 유지) */
   private awaitingHideSample = false;
@@ -57,6 +58,7 @@ export class KeyboardInsetTracker {
   constructor(initial: { width: number; height: number }, private readonly threshold = minimumKeyboardInset) {
     this.viewportWidth = Math.max(1, Math.round(initial.width));
     this.tallestViewportHeight = Math.max(1, Math.round(initial.height));
+    this.lastViewportHeight = this.tallestViewportHeight;
   }
 
   get current() {
@@ -78,24 +80,30 @@ export class KeyboardInsetTracker {
     return this.settle();
   }
 
-  /** visualViewport 크기 변화. */
-  observeViewport(width: number, height: number): number {
+  /** visualViewport 크기 변화. layoutHeight는 키보드와 무관한 레이아웃 뷰포트 높이(window.innerHeight). */
+  observeViewport(width: number, height: number, layoutHeight = height): number {
     const roundedWidth = Math.max(1, Math.round(width));
     const roundedHeight = Math.max(1, Math.round(height));
+    const layout = Number.isFinite(layoutHeight) ? Math.max(1, Math.round(layoutHeight)) : roundedHeight;
     if (Math.abs(roundedWidth - this.viewportWidth) > viewportWidthChange) {
-      // 화면을 돌렸다. 닫혀 있으면 새 화면 높이가 곧 기준이고,
-      // 키보드가 열려 있으면 새 화면의 전체 높이를 알 수 없으니 인셋을 유지한 채 닫히는 표본을 기다린다.
+      // 화면을 돌렸다. 레이아웃 뷰포트가 키보드와 무관하게 전체 높이를 알려 주면(interactive-widget=overlays-content)
+      // 그 값이 새 화면의 기준이다. 알 수 없으면(키보드가 레이아웃을 줄이는 브라우저) 인셋을 유지하고 닫힘 표본을 기다린다.
       this.viewportWidth = roundedWidth;
-      this.awaitingHideSample = this.viewportInset > 0;
-      if (!this.awaitingHideSample) this.tallestViewportHeight = roundedHeight;
-      return this.settle();
+      if (this.viewportInset > 0 && layout <= roundedHeight) {
+        this.awaitingHideSample = true;
+        this.lastViewportHeight = roundedHeight;
+        return this.settle();
+      }
+      this.tallestViewportHeight = Math.max(roundedHeight, layout);
+      this.awaitingHideSample = false;
     }
     if (this.awaitingHideSample) {
       // 기준 높이(회전 전 화면의 전체 높이)는 그대로 두고, 지금 높이와의 차이로 가려진 높이를 다시 센다.
-      // 키보드가 닫히면 여러 번의 작은 변화로 높이가 조금씩 늘어나므로, 한 번의 큰 변화가 아니라
-      // 기준 대비 남은 가려진 높이가 문턱보다 작아지는 순간을 닫힘으로 본다.
+      // 키보드가 닫히면 여러 번의 작은 변화로 높이가 조금씩 늘어나므로, 기준 대비 남은 가려진 높이가
+      // 문턱보다 작아지는 순간이나 한 번에 크게 늘어난 순간을 닫힘으로 본다.
       const covered = this.tallestViewportHeight - roundedHeight;
-      if (covered < this.threshold) {
+      const growth = roundedHeight - this.lastViewportHeight;
+      if (covered < this.threshold || growth >= this.threshold) {
         this.awaitingHideSample = false;
         this.tallestViewportHeight = roundedHeight;
         this.viewportInset = 0;
@@ -105,6 +113,7 @@ export class KeyboardInsetTracker {
       const covered = this.tallestViewportHeight - roundedHeight;
       this.viewportInset = covered >= this.threshold ? covered : 0;
     }
+    this.lastViewportHeight = roundedHeight;
     return this.settle();
   }
 
@@ -114,7 +123,16 @@ export class KeyboardInsetTracker {
   }
 }
 
-type InsetRoot = { style: { setProperty(name: string, value: string): void } };
+/**
+ * 확정 줄 높이(위아래 여백 8+8 + 버튼 48 + 구분선 2). 남은 화면 높이가 이보다 작으면
+ * 검토 창 머리글을 완전히 빼고 확정 줄 여백을 줄여야 버튼이 키보드 위에 남는다(CSS .keyboard-tight).
+ */
+export const minimumPanelVisibleHeight = 66;
+
+type InsetRoot = {
+  style: { setProperty(name: string, value: string): void };
+  classList: { toggle(token: string, force?: boolean): boolean };
+};
 type InsetEventTarget = {
   addEventListener(type: string, listener: (event: Event) => void): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
@@ -145,11 +163,16 @@ export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
     width: host.viewport?.width ?? host.window.innerWidth,
     height: host.viewport?.height ?? host.window.innerHeight,
   });
-  const applyInset = (inset: number) => host.root.style.setProperty("--keyboard-inset", `${inset}px`);
+  const applyInset = (inset: number) => {
+    host.root.style.setProperty("--keyboard-inset", `${inset}px`);
+    // 남은 화면 높이가 확정 줄보다 작으면 검토 창 머리글을 완전히 접는다(CSS .keyboard-tight).
+    host.root.classList.toggle("keyboard-tight", inset > 0 && host.window.innerHeight - inset < minimumPanelVisibleHeight);
+  };
   const onViewportChange = () => {
     applyInset(tracker.observeViewport(
       host.viewport?.width ?? host.window.innerWidth,
       host.viewport?.height ?? host.window.innerHeight,
+      host.window.innerHeight,
     ));
   };
   const onNativeKeyboard = (event: Event) => {
