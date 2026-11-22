@@ -228,7 +228,6 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
   let saved = 0;
   let histories = 0;
   let redoClears = 0;
-  let economyHudUpdates = 0;
   let expressButtonUpdates = 0;
   let sequence = 0;
   let flush: () => Promise<unknown> = async () => undefined;
@@ -335,7 +334,6 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
       requestStateSave: () => { saved += 1; },
       requestUpdate: (reason, selectedId) => updates.push({ reason, selectedId }),
       requestUpdateDomains: (domains) => domainUpdates.push([...domains]),
-      updateEconomyHud: () => { economyHudUpdates += 1; },
       showToast: (message) => toasts.push(message),
       showError: (message) => errors.push(message),
       playFeedback: (kind) => feedback.push(kind),
@@ -395,7 +393,6 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
       get saved() { return saved; },
       get histories() { return histories; },
       get redoClears() { return redoClears; },
-      get economyHudUpdates() { return economyHudUpdates; },
       get expressButtonUpdates() { return expressButtonUpdates; },
       get activeTool() { return activeTool; },
       get tools() { return tools; },
@@ -404,7 +401,7 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
 }
 
 describe("FleetOperationsController train panel", () => {
-  it("buys one more set, charging the per-set price and updating the cash HUD", () => {
+  it("buys one more set, charging the per-set price and refreshing the fleet views", () => {
     const harness = mount();
 
     harness.clickPanel({ fleetStep: "1", fleetId: "f1" });
@@ -417,8 +414,9 @@ describe("FleetOperationsController train panel", () => {
     expect(harness.counters.saved).toBe(1);
     expect(harness.counters.histories).toBe(1);
     expect(harness.counters.redoClears).toBe(1);
+    // 구매는 `fleet-service` 갱신만 요청한다(부모 동작 그대로: 자금 정보판은 다음 갱신에서 따라온다).
     expect(harness.updates).toEqual([{ reason: "fleet-service", selectedId: "r1" }]);
-    expect(harness.counters.economyHudUpdates).toBe(1);
+    expect(harness.domainUpdates).toEqual([]);
     expect(harness.toasts).toEqual(["1호선 계통에 열차 1편성을 추가했습니다."]);
   });
 

@@ -18,7 +18,11 @@ function depotContext(options: {
   };
   const networkState = { depots: [depot], routes: [], stations: [], transfers: [] };
   const financeState = { economy: { cash: options.cash ?? 5000, constructionSpent: 50 } };
-  const constructionState = { projects: options.operational === false ? [{ depotIds: ["depot"], status: "building" }] : [] };
+  const constructionState = {
+    // 운영 중이 아닌 공사는 "building"뿐이 아니다. 실제 판정(main.ts isDepotOperational)처럼
+    // "operating"이 아닌 모든 상태를 운영 전으로 본다.
+    projects: options.operational === false ? [{ depotIds: ["depot"], status: "opening-ready" }] : [],
+  };
   const errors: string[] = [];
   const toasts: string[] = [];
   const sounds: string[] = [];
@@ -36,7 +40,7 @@ function depotContext(options: {
   let flushStateSave: () => Promise<void> = async () => {};
   let panelAction: ((event: Event) => void) | null = null;
   const isDepotOperational = (depotId: string) =>
-    !constructionState.projects.some((project) => project.status === "building" && project.depotIds.includes(depotId));
+    !constructionState.projects.some((project) => project.depotIds.includes(depotId) && project.status !== "operating");
   const capture = () => structuredClone({ depots: networkState.depots, economy: financeState.economy });
 
   const controller = new FleetOperationsController<ReturnType<typeof capture>>({
@@ -100,7 +104,6 @@ function depotContext(options: {
       requestStateSave: () => undefined,
       requestUpdate: () => undefined,
       requestUpdateDomains: () => undefined,
-      updateEconomyHud: () => undefined,
       showToast: (message) => toasts.push(message),
       showError: (message) => errors.push(message),
       playFeedback: (kind) => sounds.push(kind),

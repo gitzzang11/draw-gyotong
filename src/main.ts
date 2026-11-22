@@ -1698,7 +1698,6 @@ const fleetOperations = new FleetOperationsController<SaveState>({
     requestStateSave: (kind) => requestStateSave(kind),
     requestUpdate: (reason, selectedId) => requestUpdate(reason, selectedId),
     requestUpdateDomains: (domains, selectedId) => requestUpdateDomains(domains, selectedId),
-    updateEconomyHud: () => updateEconomyHud(),
     showToast: (message) => showToast(message),
     showError: (message) => showError(message),
     playFeedback: (kind) => playFeedback(kind),

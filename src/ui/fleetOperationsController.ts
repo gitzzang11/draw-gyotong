@@ -101,7 +101,6 @@ export type FleetOperationsDependencies<TSnapshot> = {
     requestStateSave: (kind?: "normal" | "immediate") => void;
     requestUpdate: (reason: UpdateReason, selectedId?: string) => void;
     requestUpdateDomains: (domains: readonly UpdateDomain[], selectedId?: string) => void;
-    updateEconomyHud: () => void;
     showToast: (message: string) => void;
     showError: (message: string) => void;
     playFeedback: (kind: SoundKind) => void;
@@ -351,7 +350,6 @@ export class FleetOperationsController<TSnapshot = unknown> {
       this.deps.runtime.requestStateSave();
       this.renderTrainManager();
       this.deps.runtime.requestUpdate("fleet-service", route.id);
-      this.deps.runtime.updateEconomyHud();
       this.deps.runtime.showToast(`${service.name}에 열차 1편성을 추가했습니다.`);
       return;
     }
@@ -398,7 +396,6 @@ export class FleetOperationsController<TSnapshot = unknown> {
     this.deps.runtime.requestStateSave();
     this.renderTrainManager();
     this.deps.runtime.requestUpdate("fleet-service", route.id);
-    this.deps.runtime.updateEconomyHud();
     this.deps.runtime.playFeedback("confirm");
     this.deps.runtime.showToast(`${service.name}에 신규 ${cars}량 ${spec.label} 1편성을 배정했습니다.`);
   };
@@ -454,7 +451,6 @@ export class FleetOperationsController<TSnapshot = unknown> {
     this.deps.runtime.clearRedo();
     this.deps.runtime.requestStateSave();
     this.deps.runtime.requestUpdate("fleet-service", route.id);
-    this.deps.runtime.updateEconomyHud();
   }
 
   /** 선택한 노선의 급행 설정(해금·켜기·끄기)과 정차역 편집 도구 전환. */
