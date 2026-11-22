@@ -14,6 +14,7 @@ import { getGameShellHtml, SCREEN_ORIENTATION_SETTINGS, type ScreenOrientationSe
 import type { SchematicDialogController, DiagramGraph, DiagramNode, DiagramPath } from "./diagram/schematicDialogController.ts";
 import { schematicDiagramUnit } from "./diagramCanvasUnit.ts";
 import { LazyInstance } from "./ui/lazyInstance.ts";
+import { SingleFlight } from "./ui/singleFlight.ts";
 import { downloadTextFile, safeFilename } from "./ui/fileDownload.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
@@ -1550,6 +1551,9 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
 async function ensureDiagramDialog(): Promise<SchematicDialogController | null> {
   return diagramDialogLoader.ensure();
 }
+
+/** 노선도 화면 열기는 한 번에 하나만 진행한다(빠르게 두 번 눌러도 한 번만 연다). */
+const diagramOpenRequest = new SingleFlight<void>();
 const analysisStateOwner = new AnalysisStateOwner<OperationAnalysisState>({ ...defaultAnalysisState, demandHistory: [], suggestions: [], decisions: {} });
 
 const newsEventState = new NewsEventStateOwner(80);
@@ -6362,14 +6366,20 @@ function refreshTransferMetrics() {
   });
 }
 
-async function openDiagramScreen() {
-  if (!diagramScreen) return;
-  // 불러오지 못하면 화면 상태를 건드리지 않고 그대로 둔다(토스트는 로더가 알린다).
-  const dialog = await ensureDiagramDialog();
-  if (!dialog) return;
-  setTool("pan");
-  if (startScreen) startScreen.hidden = true;
-  dialog.open();
+/**
+ * 노선도 화면 열기. 불러오는 동안(또는 이미 열려 있는 동안) 다시 눌러도 한 번만 연다.
+ * 첫 청크를 받는 사이에 두 번 눌러도 화면이 두 번 그려지지 않는다.
+ */
+function openDiagramScreen(): Promise<void> {
+  return diagramOpenRequest.run(async () => {
+    if (!diagramScreen) return;
+    // 불러오지 못하면 화면 상태를 건드리지 않고 그대로 둔다(토스트는 로더가 알린다).
+    const dialog = await ensureDiagramDialog();
+    if (!dialog) return;
+    setTool("pan");
+    if (startScreen) startScreen.hidden = true;
+    if (!dialog.isOpen) dialog.open();
+  });
 }
 
 function buildDiagramGraph(): DiagramGraph {
