@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildSchematicLayout, octilinearBends, type SchematicLine, type SchematicStation } from "../src/diagram/schematicLayout";
 import { renderSchematic } from "../src/diagram/schematicRender";
+import { buildSchematicWaterway } from "../src/diagram/schematicWaterway";
 
 function station(id: string, lat: number, lng: number, transfer = false): SchematicStation {
   return { id, name: id, geo: [lat, lng], transfer, express: false };
@@ -79,6 +80,10 @@ describe("schematic layout", () => {
     const result = renderSchematic(layout, stations, lines, theme, { unit: 64, showNames: true });
     expect(result.stations.match(/class="diagram-station"/g)).toHaveLength(3);
     expect(result.stationPoints.has(bend)).toBe(false);
+    const paths = [...result.routes.matchAll(/\bd="([^"]+)"/g)].map((match) => match[1]);
+    expect(paths).toHaveLength(2);
+    expect(paths[0]).toBe(paths[1]);
+    expect(paths[1].match(/ Q /g)).toHaveLength(1);
   });
 
   it("bends a non-octilinear edge once, preferring the edge's own direction first", () => {
@@ -90,6 +95,54 @@ describe("schematic layout", () => {
 });
 
 describe("schematic render", () => {
+  it("keeps short fillets clear of adjacent corners", () => {
+    const stations = [station("a", 37.5, 127), station("b", 37.5, 127.01), station("c", 37.49, 127.01)];
+    const lines = [line("1", [["a", "b", "c"]])];
+    const layout = buildSchematicLayout(stations, lines, { a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, c: { x: 1, y: 2 } });
+    const result = renderSchematic(layout, stations, lines, theme, { unit: 16, showNames: false });
+    expect(result.routes).toContain('d="M 0 0 L 9.6 0 Q 16 0 16 6.4 L 16 32"');
+  });
+
+  it("preserves a straight route through a middle station", () => {
+    const stations = [station("a", 37.5, 127), station("b", 37.5, 127.01), station("c", 37.5, 127.02)];
+    const lines = [line("1", [["a", "b", "c"]])];
+    const layout = buildSchematicLayout(stations, lines, { a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, c: { x: 2, y: 0 } });
+    expect(renderSchematic(layout, stations, lines, theme, { unit: 64, showNames: false }).routes).not.toMatch(/\bQ /);
+  });
+
+  it("draws a capsule across parallel rail centers while retaining the express dot", () => {
+    const stations = [station("a", 37.5, 127), { ...station("b", 37.5, 127.01), express: true }, station("c", 37.5, 127.02)];
+    const lines = [line("1", [["a", "b", "c"]]), line("2", [["a", "b", "c"]])];
+    const layout = buildSchematicLayout(stations, lines, { a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, c: { x: 2, y: 0 } });
+    const result = renderSchematic(layout, stations, lines, theme, { unit: 64, showNames: false });
+    const marker = result.stations.match(/data-station-id="b"[^>]*>(.*?)<\/g>/)?.[1];
+    expect(marker).toMatch(/<rect [^>]*rx="[^"]+"[^>]*fill="#FBFAF6" stroke="#15171A" stroke-width="3"/);
+    expect(marker).toContain('<circle cx="64" cy="0" r="3" fill="#15171A"/>');
+  });
+
+  it("keeps the transfer marker and express dot when a mixed shared/solo path is reversed", () => {
+    const stations = [station("a", 37.5, 127), { ...station("b", 37.5, 127.01), transfer: true, express: true }, station("c", 37.5, 127.02)];
+    const pinned = { a: { x: 0, y: 0 }, b: { x: 4, y: 0 }, c: { x: 8, y: 0 } };
+    const forwardLines = [line("1", [["a", "b", "c"]]), line("2", [["a", "b"]])];
+    const reverseLines = [line("1", [["c", "b", "a"]]), line("2", [["a", "b"]])];
+    const forward = renderSchematic(buildSchematicLayout(stations, forwardLines, pinned), stations, forwardLines, theme, { unit: 64, showNames: false });
+    const reversed = renderSchematic(buildSchematicLayout(stations, reverseLines, pinned), stations, reverseLines, theme, { unit: 64, showNames: false });
+    const marker = (result: typeof forward) => result.stations.match(/data-station-id="b"[^>]*>(.*?)<\/g>/)?.[1];
+    expect(marker(forward)).toMatch(/^<rect /);
+    expect(marker(forward)).toContain('width="28"');
+    expect(marker(reversed)).toBe(marker(forward));
+    expect(marker(forward)).toContain('<circle cx="256" cy="0" r="3" fill="#15171A"/>');
+  });
+
+  it("uses a round hub for a crossing instead of widening the two lines into a capsule", () => {
+    const stations = [station("a", 37.5, 127), station("b", 37.5, 127.01), station("c", 37.5, 127.02), station("d", 37.51, 127.01)];
+    const lines = [line("1", [["a", "b", "c"]]), line("2", [["b", "d"]])];
+    const layout = buildSchematicLayout(stations, lines, { a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, c: { x: 2, y: 0 }, d: { x: 1, y: -1 } });
+    const result = renderSchematic(layout, stations, lines, theme, { unit: 64, showNames: false });
+    const marker = result.stations.match(/data-station-id="b"[^>]*>(.*?)<\/g>/)?.[1];
+    expect(marker).toMatch(/^<circle cx="64" cy="0" r="[^"]+" fill="#FBFAF6" stroke="#15171A" stroke-width="3"\/>$/);
+  });
+
   it("draws stations, terminal line marks, names and dashed lines under construction", () => {
     const stations = [station("a", 37.5, 127), station("b", 37.5, 127.01, true), station("c", 37.5, 127.02), station("d", 37.51, 127.01)];
     const lines = [line("1", [["a", "b", "c"]]), line("2", [["d", "b"]], "building")];
@@ -103,5 +156,28 @@ describe("schematic render", () => {
     expect(result.stationPoints.size).toBe(4);
     const hidden = renderSchematic(layout, stations, lines, theme, { unit: 64, showNames: false });
     expect(hidden.labels).toBe("");
+  });
+});
+
+describe("schematic waterway", () => {
+  it("draws Seoul's water band in the selected background palette without reusing it in another city", () => {
+    const stations = [station("west", 37.55, 126.85), station("east", 37.52, 127.10)];
+    const lines = [line("1", [["west", "east"]])];
+    const layout = buildSchematicLayout(stations, lines);
+    const options = { layout, stations, unit: 64, background: "blueprint" } as const;
+    const water = buildSchematicWaterway({ ...options, cityId: "seoul" });
+    const points = [...(water?.path ?? "").matchAll(/[ML] (-?[\d.]+) (-?[\d.]+)/g)]
+      .map(([, x, y]) => [Number(x), Number(y)] as const);
+    expect(points.length).toBeGreaterThan(2);
+    for (let index = 1; index < points.length; index += 1) {
+      const dx = Math.abs(points[index][0] - points[index - 1][0]);
+      const dy = Math.abs(points[index][1] - points[index - 1][1]);
+      expect(Math.min(dx, dy, Math.abs(dx - dy))).toBeLessThanOrEqual(0.101);
+    }
+    expect(water?.path).not.toMatch(/NaN|Infinity/);
+    expect(water?.width).toBeGreaterThanOrEqual(32);
+    expect(water?.width).toBeLessThanOrEqual(40);
+    expect(water?.color).toBe("rgba(158, 208, 235, 0.18)");
+    expect(buildSchematicWaterway({ ...options, cityId: "busan" })).toBeNull();
   });
 });

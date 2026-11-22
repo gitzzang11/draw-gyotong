@@ -18,6 +18,7 @@ import { formatDate } from "../ui/displayFormatters.ts";
 import { MetroDiagramStateOwner } from "../ui/metroDiagramStateOwner.ts";
 import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type SchematicPoint, type SchematicStation } from "./schematicLayout.ts";
 import { renderSchematic } from "./schematicRender.ts";
+import { buildSchematicWaterway, type DiagramWaterway } from "./schematicWaterway.ts";
 
 export type DiagramNode = {
   id: string;
@@ -263,7 +264,15 @@ export class SchematicDialogController {
       maxX = Math.max(maxX, minX + 560);
     }
     this.contentBox = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
-    this.renderBackground();
+    // 서울일 때만 배경에 한강을 놓는다. 띠는 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
+    const waterway = buildSchematicWaterway({
+      cityId: this.callbacks.networkInfo().cityId,
+      layout,
+      stations,
+      unit: schematicDiagramUnit,
+      background: state.background,
+    });
+    this.renderBackground(waterway);
     this.applyViewBox();
     const transferCount = stations.filter((station) => station.transfer).length;
     setText(this.elements.status, `${lines.length}개 노선 · ${stations.length}개 역 · 환승 ${transferCount}개 · 손으로 옮긴 역 ${Object.keys(state.manualPositions).length}개`);
@@ -385,7 +394,7 @@ export class SchematicDialogController {
     svg.setAttribute("viewBox", `${roundSvg(view.x)} ${roundSvg(view.y)} ${roundSvg(view.width)} ${roundSvg(view.height)}`);
   }
 
-  private renderBackground() {
+  private renderBackground(waterway: DiagramWaterway | null) {
     const layer = this.elements.backgroundLayer;
     if (!layer) return;
     const theme = this.theme();
@@ -402,7 +411,11 @@ export class SchematicDialogController {
       for (let gx = Math.floor(box.x / step) * step; gx <= box.x + box.width; gx += step) gridLines.push(`<path d="M ${gx} ${box.y} V ${box.y + box.height}" stroke="${theme.grid}" stroke-width="1"/>`);
       for (let gy = Math.floor(box.y / step) * step; gy <= box.y + box.height; gy += step) gridLines.push(`<path d="M ${box.x} ${gy} H ${box.x + box.width}" stroke="${theme.grid}" stroke-width="1"/>`);
     }
-    layer.innerHTML = `<rect x="${roundSvg(x)}" y="${roundSvg(y)}" width="${roundSvg(width)}" height="${roundSvg(height)}" fill="${theme.background}"/>${gridLines.join("")}`;
+    // 수계는 격자 위, 노선(별도 층) 아래에 놓는다. 둥근 끝의 두꺼운 띠 하나로만 그려 조용한 지리 문맥이 된다.
+    const water = waterway
+      ? `<path class="diagram-water" data-waterway="han" d="${waterway.path}" fill="none" stroke="${escapeHtml(waterway.color)}" stroke-width="${waterway.width}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`
+      : "";
+    layer.innerHTML = `<rect x="${roundSvg(x)}" y="${roundSvg(y)}" width="${roundSvg(width)}" height="${roundSvg(height)}" fill="${theme.background}"/>${gridLines.join("")}${water}`;
   }
 
   private theme() {

@@ -3,12 +3,14 @@
  *
  * schematicLayout의 단위 좌표를 받아 SVG 조각을 만든다. 지도와 같은 기호를 쓴다.
  * - 노선: 노선 색 굵은 선 + 바탕색 테두리. 여러 노선이 함께 지나는 구간은 나란히(겹치지 않게) 그린다.
- * - 일반역: 바탕색 원 + 노선 색 테두리. 환승역: 더 큰 바탕색 원 + 먹 테두리(나란한 노선을 모두 덮음).
+ *   실제로 꺾이는 모서리는 10px 2차 베지어로 둥글게 잇고, casing과 색 경로는 같은 path를 쓴다.
+ * - 일반역: 바탕색 원 + 노선 색 테두리. 환승역: 바탕색 캡슐(평행) 또는 원(교차) + 먹 테두리.
  * - 급행 정차역: 역 기호 안에 먹 점. 공사 중 노선: 점선.
  * - 종착역: 역명 굵게 + 노선 끝 바깥쪽에 노선 기호(정사각형, 번호).
  * - 역명: 바탕색 테두리 글자. 선·역·다른 역명과 겹치지 않는 자리를 고른다.
  */
 import { octilinearBendOptions, octilinearBends, type SchematicEdge, type SchematicLayout, type SchematicLine, type SchematicPoint, type SchematicStation } from "./schematicLayout.ts";
+import { transferStationShape, transferStationShapeReachFrom, type TransferStationLine, type TransferStationShape } from "./transferStationShape.ts";
 
 export type SchematicTheme = {
   background: string;
@@ -43,6 +45,12 @@ type Segment = { a: SchematicPoint; b: SchematicPoint };
 const LINE_WIDTH = 9;
 const LINE_GAP = 11;
 const CASING = 4;
+/** 노선이 실제로 꺾이는 모서리의 둥글림(px). 8–12 범위의 기본값 */
+const ROUTE_FILLET = 10;
+/** 두 방향의 외적(sin)이 이보다 작으면 곧은 선으로 보고 둥글리지 않는다 */
+const FILLET_CROSS_THRESHOLD = 1e-4;
+/** 모서리가 한 구간에서 먹을 수 있는 비율. 양끝 모서리가 구간을 나눠 가져도 서로 넘치지 않는다 */
+const FILLET_SEGMENT_SHARE = 0.4;
 
 function escapeXml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
@@ -79,6 +87,56 @@ function intersectLines(p1: SchematicPoint, p2: SchematicPoint, q1: SchematicPoi
   if (Math.abs(denominator) < 1e-6) return null;
   const t = ((q1.x - p1.x) * sy - (q1.y - p1.y) * sx) / denominator;
   return { x: p1.x + rx * t, y: p1.y + ry * t };
+}
+
+/**
+ * 노선 중심선 점들로 path d를 만든다. 실제로 꺾이는 모서리만 2차 베지어로 둥글게 잇는다.
+ * - 양 방향 단위 벡터의 외적(sin)이 1e-4보다 작으면 곧은 선이라 그대로 잇는다(곧은 구간은 곧게 남는다).
+ * - 둥글림은 인접 구간 중 짧은 쪽의 40%까지만 쓴다(구간이 짧아도 두 모서리가 겹치지 않는다).
+ * - 길이 0인 구간(같은 자리에 겹친 점)은 방향이 없으므로 꺾임 계산에서 뺀다. 겹친 점이 꺾임을 가리지 않는다.
+ * - 곡선이 하나도 없으면 예전과 똑같은 1자리 문자열을 쓴다(곧은 경로의 출력이 바뀌지 않는다).
+ * - 곡선이 있으면 모든 점을 값 그대로 적는다. 자리수를 섞으면 짧게 적은 끝점과 길게 적은 둥글림 점이 어긋나 선이 되돌아간다.
+ * - 경로 양 끝은 그대로 두어 종착 표지·끊긴 구간의 방향이 바뀌지 않는다.
+ */
+function routePathData(points: SchematicPoint[]) {
+  // 겹친 점은 꺾임을 찾을 때만 빼고 본다. 꺾임은 이 점들로만 계산하므로 겹친 점 뒤에서도 모서리를 놓치지 않는다.
+  const vertices = points.filter((point, index) => {
+    const previous = points[index - 1];
+    return !previous || point.x !== previous.x || point.y !== previous.y;
+  });
+  /** 꺾이는 자리마다 둥글림이 시작·끝나는 점. 곧게 이어지는 자리는 null */
+  const corners: Array<{ entry: SchematicPoint; exit: SchematicPoint } | null> = [];
+  for (let index = 1; index < vertices.length - 1; index += 1) {
+    const previous = vertices[index - 1];
+    const corner = vertices[index];
+    const next = vertices[index + 1];
+    const inLength = Math.hypot(corner.x - previous.x, corner.y - previous.y);
+    const outLength = Math.hypot(next.x - corner.x, next.y - corner.y);
+    const inUnit = { x: (corner.x - previous.x) / inLength, y: (corner.y - previous.y) / inLength };
+    const outUnit = { x: (next.x - corner.x) / outLength, y: (next.y - corner.y) / outLength };
+    const cross = inUnit.x * outUnit.y - inUnit.y * outUnit.x;
+    const tangent = Math.min(ROUTE_FILLET, Math.min(inLength, outLength) * FILLET_SEGMENT_SHARE);
+    corners.push(Math.abs(cross) < FILLET_CROSS_THRESHOLD
+      ? null
+      : {
+          entry: { x: corner.x - inUnit.x * tangent, y: corner.y - inUnit.y * tangent },
+          exit: { x: corner.x + outUnit.x * tangent, y: corner.y + outUnit.y * tangent },
+        });
+  }
+  // 곡선이 없는 경로는 겹친 점까지 그대로 적어 예전 문자열과 같게 둔다.
+  if (!corners.some(Boolean)) return `M ${points.map((point) => `${round(point.x)} ${round(point.y)}`).join(" L ")}`;
+  // 곡선이 있으면 겹친 점을 뺀 점들을 모두 같은 정밀도(값 그대로)로 적는다.
+  const at = (point: SchematicPoint) => `${point.x} ${point.y}`;
+  const parts = [`M ${at(vertices[0])}`];
+  for (let index = 1; index < vertices.length - 1; index += 1) {
+    const corner = corners[index - 1];
+    if (corner) {
+      parts.push(`L ${at(corner.entry)}`);
+      parts.push(`Q ${at(vertices[index])} ${at(corner.exit)}`);
+    } else parts.push(`L ${at(vertices[index])}`);
+  }
+  parts.push(`L ${at(vertices[vertices.length - 1])}`);
+  return parts.join(" ");
 }
 
 function boxesOverlap(a: Box, b: Box) {
@@ -187,11 +245,14 @@ export function renderSchematic(
 
   // ----- 노선 -----
   const segmentsForLabels: Segment[] = [];
-  const stationLinePoint = new Map<string, Map<string, SchematicPoint>>();
-  const rememberStationPoint = (stationId: string, lineId: string, point: SchematicPoint) => {
-    const map = stationLinePoint.get(stationId) ?? new Map<string, SchematicPoint>();
-    if (!map.has(lineId)) map.set(lineId, point);
-    stationLinePoint.set(stationId, map);
+  const stationAnchors = new Map<string, TransferStationLine[]>();
+  const rememberStationPoint = (stationId: string, lineId: string, point: SchematicPoint, adjacent: SchematicPoint) => {
+    // 역에 닿는 선로 조각마다 하나씩 남긴다. 같은 노선이라도 공유 구간과 단독 구간의
+    // 오프셋이 다르면 역에서 중심이 바뀌므로, 먼저 온 하나만 남기면 경로 방향에 따라
+    // 표식이 달라진다. 방향도 이 조각의 실제 접선 방향을 그대로 쓴다.
+    const anchors = stationAnchors.get(stationId) ?? [];
+    anchors.push({ id: lineId, point, direction: { x: adjacent.x - point.x, y: adjacent.y - point.y } });
+    stationAnchors.set(stationId, anchors);
   };
   const terminalEnds: Array<{ lineId: string; stationId: string; outward: SchematicPoint; point: SchematicPoint }> = [];
   const casingPaths: string[] = [];
@@ -226,8 +287,8 @@ export function renderSchematic(
           }
           shifted.push({ x: polyline[k].x + n.x * offset, y: polyline[k].y + n.y * offset });
         }
-        rememberStationPoint(from, line.id, shifted[0]);
-        rememberStationPoint(to, line.id, shifted[shifted.length - 1]);
+        rememberStationPoint(from, line.id, shifted[0], shifted[1]);
+        rememberStationPoint(to, line.id, shifted[shifted.length - 1], shifted[shifted.length - 2]);
         for (let k = 1; k < shifted.length; k += 1) segmentsForLabels.push({ a: shifted[k - 1], b: shifted[k] });
         const last = points[points.length - 1];
         if (points.length === 0) points.push(...shifted);
@@ -244,8 +305,9 @@ export function renderSchematic(
         }
       }
       if (points.length < 2) continue;
-      const d = `M ${points.map((point) => `${round(point.x)} ${round(point.y)}`).join(" L ")}`;
+      const d = routePathData(points);
       const dash = line.status === "building" ? ` stroke-dasharray="14 8"` : "";
+      // casing과 색 경로는 같은 d를 쓴다(둥글림·끊김 자리가 어긋나면 테두리가 삐져나온다).
       casingPaths.push(`<path d="${d}" fill="none" stroke="${theme.background}" stroke-width="${LINE_WIDTH + CASING * 2}" stroke-linecap="round" stroke-linejoin="round"/>`);
       colorPaths.push(`<path class="diagram-route" data-route-id="${escapeXml(line.id)}" d="${d}" fill="none" stroke="${escapeXml(line.color)}" stroke-width="${LINE_WIDTH}" stroke-linecap="butt" stroke-linejoin="round"${dash}/>`);
       // 종착역(경로 양끝): 바깥쪽 방향으로 노선 기호를 둔다.
@@ -278,35 +340,34 @@ export function renderSchematic(
   const obstacles: Box[] = [];
   const stationPoints = new Map<string, SchematicPoint>();
   const stationRadius = new Map<string, number>();
+  const transferShapes = new Map<string, TransferStationShape>();
   for (const [stationId] of layout.positions) {
     const station = stationById.get(stationId);
     if (!station) continue;
-    const perLine = stationLinePoint.get(stationId) ?? new Map<string, SchematicPoint>();
-    const linePoints = [...perLine.values()];
-    const lineIds = [...perLine.keys()];
-    const transfer = station.transfer || lineIds.length > 1;
+    const anchors = stationAnchors.get(stationId) ?? [];
+    const lineIds = new Set(anchors.map((anchor) => anchor.id));
+    const transfer = station.transfer || lineIds.size > 1;
     let point = center.get(stationId)!;
     let radius = 7;
     let symbol: string;
     if (transfer) {
-      // 나란한 노선 자리를 모두 덮는 원
-      const cx = linePoints.reduce((sum, item) => sum + item.x, 0) / Math.max(1, linePoints.length) || point.x;
-      const cy = linePoints.reduce((sum, item) => sum + item.y, 0) / Math.max(1, linePoints.length) || point.y;
-      const spread = linePoints.reduce((max, item) => Math.max(max, Math.hypot(item.x - cx, item.y - cy)), 0);
-      point = { x: cx, y: cy };
-      radius = Math.max(10, spread + LINE_WIDTH / 2 + 4);
-      symbol = `<circle cx="${round(cx)}" cy="${round(cy)}" r="${round(radius)}" fill="${theme.surface}" stroke="${theme.ink}" stroke-width="3"/>`;
+      const shape = transferStationShape({ center: point, lines: anchors, surface: theme.surface, ink: theme.ink });
+      transferShapes.set(stationId, shape);
+      // 역 중심·급행 점·레이블은 배치가 정한 논리 역 중심에 두고, 캡슐/원 기하는 표식만 쓴다.
+      // 선로 중심이 비대칭이어도 경로 방향에 따라 역의 정체성이 움직이지 않는다.
+      radius = shape.kind === "capsule" ? shape.halfLength : shape.radius;
+      symbol = shape.svg;
     } else {
-      const lineId = lineIds[0];
-      point = perLine.get(lineId) ?? point;
-      const color = lineById.get(lineId)?.color ?? theme.ink;
+      const anchor = anchors[0];
+      point = anchor?.point ?? point;
+      const color = (anchor && lineById.get(anchor.id)?.color) ?? theme.ink;
       symbol = `<circle cx="${round(point.x)}" cy="${round(point.y)}" r="${radius}" fill="${theme.surface}" stroke="${escapeXml(color)}" stroke-width="3"/>`;
     }
     const express = station.express ? `<circle cx="${round(point.x)}" cy="${round(point.y)}" r="3" fill="${theme.ink}"/>` : "";
     stationSymbols.push(`<g class="diagram-station" data-station-id="${escapeXml(stationId)}" role="button" tabindex="0" aria-label="${escapeXml(station.name)} 위치 조정">${symbol}${express}</g>`);
     stationPoints.set(stationId, point);
     stationRadius.set(stationId, radius);
-    obstacles.push({ x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2 });
+    obstacles.push(transferShapes.get(stationId)?.bounds ?? { x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2 });
   }
 
   // ----- 종착 노선 기호 -----
@@ -317,7 +378,9 @@ export function renderSchematic(
     const line = lineById.get(end.lineId);
     if (!line) continue;
     const radius = stationRadius.get(end.stationId) ?? 7;
-    const distance = radius + 6 + markSize / 2;
+    const shape = transferShapes.get(end.stationId);
+    const reach = shape ? transferStationShapeReachFrom(shape, end.point, end.outward) : radius;
+    const distance = reach + 6 + markSize / 2;
     const cx = end.point.x + end.outward.x * distance;
     const cy = end.point.y + end.outward.y * distance;
     const box = { x: cx - markSize / 2, y: cy - markSize / 2, width: markSize, height: markSize };
@@ -345,7 +408,7 @@ export function renderSchematic(
       const weight = terminal || radius > 7 ? 800 : 700;
       const width = textWidth(station.name, size) + 2;
       const height = size + 2;
-      const gap = radius + 5;
+      const shape = transferShapes.get(stationId);
       // 8방향 후보: 오른쪽·왼쪽·위·아래·대각선. 앵커에 맞춰 상자 위치를 계산한다.
       const candidates = [
         { dx: 1, dy: 0 },
@@ -357,10 +420,11 @@ export function renderSchematic(
         { dx: 1, dy: 1 },
         { dx: -1, dy: 1 },
       ].map((direction, index) => {
+        const gap = (shape ? transferStationShapeReachFrom(shape, point, { x: direction.dx, y: direction.dy }) : radius) + 5;
         const diagonal = direction.dx !== 0 && direction.dy !== 0;
-        const reach = diagonal ? gap * 0.75 : gap;
-        const ax = point.x + direction.dx * reach;
-        const ay = point.y + direction.dy * reach;
+        const labelDistance = diagonal ? gap * 0.75 : gap;
+        const ax = point.x + direction.dx * labelDistance;
+        const ay = point.y + direction.dy * labelDistance;
         const x = direction.dx > 0 ? ax : direction.dx < 0 ? ax - width : ax - width / 2;
         const y = direction.dy > 0 ? ay : direction.dy < 0 ? ay - height : ay - height / 2;
         return { index, direction, box: { x, y, width, height } };
