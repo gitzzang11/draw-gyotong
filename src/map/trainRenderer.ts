@@ -24,8 +24,8 @@ export const TRAIN_SYMBOL_STYLES = ["capsule", "consist", "badge", "house"] as c
 export type TrainSymbolStyle = (typeof TRAIN_SYMBOL_STYLES)[number];
 export const TRAIN_SYMBOL_LABELS: Record<TrainSymbolStyle, string> = { capsule: "캡슐", consist: "편성", badge: "노선 배지", house: "집" };
 
-/** 지도 경계를 화면 폭·높이의 이 비율만큼 넓혀서 판단한다. 경계에 걸친 열차가 튀어 보이지 않을 만큼만. */
-export const TRAIN_VIEWPORT_MARGIN_RATIO = 0.04;
+/** 지도 경계를 화면 폭·높이의 이 비율만큼 넓혀서 판단한다. 열차 기호(폭 40px, 노선 배지 화살표 18px)가 경계에 걸쳐 보이지 않을 만큼. */
+export const TRAIN_VIEWPORT_MARGIN_RATIO = 0.1;
 
 /** `L.LatLngBounds` 중 경계 판단에 쓰는 값만. 테스트에서 가짜 지도를 넣을 수 있게 최소로 둔다. */
 export type ViewportBoundsSource = {
@@ -120,8 +120,9 @@ export class TrainRenderer {
     this.boundsProvider = provider;
   }
 
-  reconcileEntities(entities: readonly TrainRenderEntity[]) {
-    const viewport = expandViewportBounds(this.boundsProvider?.() ?? null);
+  reconcileEntities(entities: readonly TrainRenderEntity[], options: { cull?: boolean } = {}) {
+    // 확대 애니메이션처럼 마커를 저장된 좌표로 다시 그리는 동안에는 전부 갱신한다.
+    const viewport = options.cull === false ? null : expandViewportBounds(this.boundsProvider?.() ?? null);
     if (!viewport) {
       this.trains.reconcileEntities(entities);
       return;

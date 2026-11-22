@@ -126,8 +126,10 @@ export function renderSlotListHtml(
 }
 
 export type DeleteSlotFlowDeps = {
-  /** 지금 이 슬롯이 활성 세이브인지. 저장소 작업을 기다리는 동안 활성 세이브가 바뀔 수 있어 매번 다시 묻는다. */
-  isActiveSlot: () => boolean;
+  /** 삭제를 시작할 때 이 슬롯이 활성 세이브였는지(자동 저장 중지 판단). */
+  wasActiveSlot: boolean;
+  /** 지금 세션이 가리키는 슬롯. 취소는 세션 플래그만 지우므로 삭제 뒤에는 슬롯 ID로 판단한다. */
+  getActiveSlotId: () => string | undefined;
   /** 삭제 전: 진행 중 세션이면 자동 저장을 멈추고 대기 중인 쓰기를 취소한다. */
   cancelActiveSession: () => void;
   removeSlot: (slotId: string) => Promise<void>;
@@ -149,11 +151,11 @@ export type DeleteSlotFlowDeps = {
  */
 export async function deleteSaveSlotFlow(slotId: string, deps: DeleteSlotFlowDeps): Promise<boolean> {
   if (!slotId) return false;
-  if (deps.isActiveSlot()) deps.cancelActiveSession();
+  if (deps.wasActiveSlot) deps.cancelActiveSession();
   try {
     await deps.removeSlot(slotId);
     // 기다리는 사이 다른 세이브를 불러왔을 수 있다: 그때는 지금 플레이 중인 세이브를 초기화하지 않는다.
-    if (deps.isActiveSlot()) {
+    if (deps.wasActiveSlot && deps.getActiveSlotId() === slotId) {
       deps.discardActiveSession();
       deps.showStartScreen();
     }
@@ -162,7 +164,7 @@ export async function deleteSaveSlotFlow(slotId: string, deps: DeleteSlotFlowDep
     deps.notifyDeleted();
     return true;
   } catch (error) {
-    if (deps.isActiveSlot()) deps.restoreActiveSession();
+    if (deps.wasActiveSlot && deps.getActiveSlotId() === slotId) deps.restoreActiveSession();
     deps.reportError(error);
     return false;
   }
@@ -214,6 +216,7 @@ export type TitleMenuDependencies<TState, TMeta extends TitleMenuMeta> = {
   loadSlot: (slotId: string) => void;
   openSettings: () => void;
   isActiveSlot: (slotId: string) => boolean;
+  getActiveSlotId: () => string | undefined;
   flushActiveSlot: () => Promise<void>;
   readSlot: (slotId: string) => Promise<{ state: TState; meta: TMeta } | null>;
   buildMeta: (meta: TMeta, input: TitleMenuSaveEditorInput, updatedAt: number) => TMeta;
@@ -445,7 +448,8 @@ export class TitleMenuController<TState, TMeta extends TitleMenuMeta> {
 
   async deleteSlot(slotId: string) {
     await deleteSaveSlotFlow(slotId, {
-      isActiveSlot: () => this.deps.isActiveSlot(slotId),
+      wasActiveSlot: this.deps.isActiveSlot(slotId),
+      getActiveSlotId: this.deps.getActiveSlotId,
       cancelActiveSession: this.deps.cancelActiveSession,
       removeSlot: this.deps.removeSlot,
       discardActiveSession: this.deps.discardActiveSession,

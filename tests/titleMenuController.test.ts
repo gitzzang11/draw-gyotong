@@ -96,7 +96,8 @@ describe("title menu slot helpers", () => {
 function deleteDeps(overrides: Partial<Parameters<typeof deleteSaveSlotFlow>[1]> = {}) {
   const order: string[] = [];
   const deps = {
-    isActiveSlot: () => false,
+    wasActiveSlot: false,
+    getActiveSlotId: () => undefined as string | undefined,
     cancelActiveSession: () => order.push("cancel"),
     removeSlot: async (slotId: string) => { order.push(`remove:${slotId}`); },
     discardActiveSession: () => order.push("discard"),
@@ -121,7 +122,7 @@ describe("deleteSaveSlotFlow", () => {
   });
 
   it("stops the active session first and clears the world only after the save is gone", async () => {
-    const { deps, order } = deleteDeps({ isActiveSlot: () => true });
+    const { deps, order } = deleteDeps({ wasActiveSlot: true, getActiveSlotId: () => "slot-1" });
 
     await expect(deleteSaveSlotFlow("slot-1", deps)).resolves.toBe(true);
 
@@ -132,7 +133,8 @@ describe("deleteSaveSlotFlow", () => {
 
   it("restores the active session and skips refreshes when the removal fails", async () => {
     const { deps, order } = deleteDeps({
-      isActiveSlot: () => true,
+      wasActiveSlot: true,
+      getActiveSlotId: () => "slot-1",
       removeSlot: async () => { order.push("remove"); throw new Error("disk full"); },
     });
 
@@ -142,21 +144,37 @@ describe("deleteSaveSlotFlow", () => {
   });
 
   it("does not reset a game loaded while the deletion was pending", async () => {
-    let active = true;
+    let currentSlotId: string | undefined = "slot-1";
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const { deps, order } = deleteDeps({
-      isActiveSlot: () => active,
+      wasActiveSlot: true,
+      getActiveSlotId: () => currentSlotId,
       removeSlot: async (slotId: string) => { order.push(`remove:${slotId}`); await gate; },
     });
 
     const pending = deleteSaveSlotFlow("slot-1", deps);
     // 기다리는 사이 다른 세이브를 불러온다.
-    active = false;
+    currentSlotId = "slot-2";
     release();
     await expect(pending).resolves.toBe(true);
 
     expect(order).toEqual(["cancel", "remove:slot-1", "refresh", "views", "notify"]);
+  });
+
+  it("still resets the world when cancel cleared the session flag but the slot is unchanged", async () => {
+    let hasActiveGameSession = true;
+    const { deps, order } = deleteDeps({
+      wasActiveSlot: true,
+      getActiveSlotId: () => "slot-1",
+      cancelActiveSession: () => { hasActiveGameSession = false; order.push("cancel"); },
+    });
+
+    await expect(deleteSaveSlotFlow("slot-1", deps)).resolves.toBe(true);
+
+    // 자동 저장은 멈췄지만 세션의 슬롯은 그대로이므로 월드는 초기화한다.
+    expect(hasActiveGameSession).toBe(false);
+    expect(order).toEqual(["cancel", "remove:slot-1", "discard", "show-start", "refresh", "views", "notify"]);
   });
 
   it("does not touch the session when an inactive save removal fails", async () => {

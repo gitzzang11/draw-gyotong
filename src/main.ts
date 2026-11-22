@@ -8641,6 +8641,7 @@ const titleMenu = new TitleMenuController<SaveState, GameMeta>({
   loadSlot: (slotId) => { void loadSlot(slotId); },
   openSettings,
   isActiveSlot: isActiveSaveSlot,
+  getActiveSlotId: () => metaState.current.slotId,
   flushActiveSlot: flushStateSave,
   readSlot: async (slotId) => {
     const state = await readSaveSlot(slotId);
@@ -8907,7 +8908,7 @@ function reconcileMapTrains() {
     }
   }
   const visibleKeys = new Set(trainEntities.map((entity) => entity.id));
-  trainRenderer.reconcileEntities(trainEntities);
+  trainRenderer.reconcileEntities(trainEntities, { cull: !trainViewportZooming });
   for (const key of trainHitTargets.keys()) {
     if (!visibleKeys.has(key)) trainHitTargets.delete(key);
   }
@@ -8916,6 +8917,7 @@ function reconcileMapTrains() {
 
 // 지도를 끌거나 확대하면 화면에 새로 들어온 열차를 같은 프레임에 맞춘다.
 // 열차가 화면 밖에서 움직인 뒤 지도를 되돌렸을 때 옛 자리 마커가 남지 않게 한다.
+let trainViewportZooming = false;
 let trainViewportSyncHandle: number | null = null;
 function scheduleTrainViewportSync() {
   if (trainViewportSyncHandle !== null) return;
@@ -8924,7 +8926,16 @@ function scheduleTrainViewportSync() {
     reconcileMapTrains();
   });
 }
-map.on("move zoom", scheduleTrainViewportSync);
+// 확대 애니메이션은 마커를 저장된 좌표로 다시 그린다: 시작할 때 화면 밖 열차까지 위치를 맞춰 둔다.
+map.on("zoomstart", () => {
+  trainViewportZooming = true;
+  reconcileMapTrains();
+});
+map.on("zoomend", () => {
+  trainViewportZooming = false;
+  reconcileMapTrains();
+});
+map.on("move", scheduleTrainViewportSync);
 
 // 열차 기호는 매 프레임 갱신되므로 노선 혼잡 여부는 0.5초 동안 재사용한다.
 const routeCrowdingCache = new Map<string, { at: number; crowded: boolean }>();

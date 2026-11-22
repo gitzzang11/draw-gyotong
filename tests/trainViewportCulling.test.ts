@@ -170,6 +170,17 @@ describe("TrainRenderer viewport culling", () => {
     expect(marker.getLatLng()).toEqual({ lat: 36.2, lng: 128.2 });
   });
 
+  it("updates every train during a zoom even when it is off screen", () => {
+    const group = L.layerGroup();
+    const renderer = new TrainRenderer(group, "trainInteractionPane", { boundsProvider: () => seoulViewport });
+    renderer.reconcileEntities([train({ id: "train-2", position: [36, 128] })]);
+    const marker = group.getLayers()[0] as L.Marker;
+
+    renderer.reconcileEntities([train({ id: "train-2", position: [36.1, 128.1] })], { cull: false });
+
+    expect(marker.getLatLng()).toEqual({ lat: 36.1, lng: 128.1 });
+  });
+
   it("still creates and removes off-screen markers so the train count and hit targets do not change", () => {
     const group = L.layerGroup();
     const renderer = new TrainRenderer(group, "trainInteractionPane", { boundsProvider: () => seoulViewport });
