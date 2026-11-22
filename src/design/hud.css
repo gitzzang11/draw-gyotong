@@ -304,7 +304,7 @@ body[data-mode-banner="low"] .game-side-panel { top: calc(var(--hud-top) + var(-
 .game-side-panel .dg-panel__title { flex: 1; }
 .game-side-panel__expand { display: none; }
 @media (max-width: 719px) {
-  body.construction-reviewing .game-side-panel:not(.is-expanded) .dg-panel__body { display: none; }
+  body.construction-reviewing #routeSettingsCard:not(.is-expanded) .dg-panel__body { display: none; }
   body.construction-reviewing .game-side-panel .game-side-panel__expand { display: inline-grid; }
   body.construction-reviewing .game-side-panel.is-expanded .game-side-panel__expand svg { transform: rotate(180deg); }
 }
@@ -632,10 +632,12 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 }
 .game-ime-preview[hidden] { display: none; }
 .game-ime-preview__label { font: var(--type-label); font-weight: 800; color: var(--text-2); }
-.game-ime-preview__text { display: flex; align-items: center; min-height: 32px; overflow: hidden; font: var(--type-sign); font-size: 22px; line-height: 30px; white-space: pre; }
-.game-ime-preview__value { overflow: hidden; text-overflow: ellipsis; direction: ltr; }
-.game-ime-preview__value[data-placeholder="true"] { color: var(--text-3); }
-.game-ime-preview__caret { flex: none; width: 2px; height: 24px; margin-left: 2px; background: var(--text-1); animation: game-ime-caret 1s steps(1) infinite; }
+/* 글자 위를 누르거나 끌면 실제 입력칸의 커서를 그 자리로 옮긴다. 미리보기 전체가 아니라 글자 칸만 입력을 받는다. */
+.game-ime-preview__text { display: flex; align-items: center; min-height: 32px; overflow: hidden; font: var(--type-sign); font-size: 22px; line-height: 30px; white-space: pre; direction: ltr; touch-action: none; cursor: text; pointer-events: auto; }
+.game-ime-preview__before, .game-ime-preview__selected, .game-ime-preview__after { flex: none; white-space: pre; }
+.game-ime-preview__before[data-placeholder="true"] { color: var(--text-3); }
+.game-ime-preview__selected { background: var(--invert-bg); color: var(--invert-fg); }
+.game-ime-preview__caret { flex: none; width: 2px; height: 24px; margin: 0 1px; background: var(--text-1); animation: game-ime-caret 1s steps(1) infinite; }
 @keyframes game-ime-caret { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .game-ime-preview__caret { animation: none; } }
 
@@ -1088,8 +1090,8 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
     max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) * 3 - 32px - var(--hud-bottom-clear));
   }
 
-  /* 세로 화면에서는 지도 위쪽을 덜 가리게 머리글만 두고, 펼치기 버튼으로 연다. 안내는 그 아래. */
-  .game-side-panel:not(.is-expanded) .dg-panel__body { display: none; }
+  /* 노선 설정만 머리글로 접는다. 노선 목록에는 펼치기 버튼이 없다. */
+  #routeSettingsCard:not(.is-expanded) .dg-panel__body { display: none; }
   .game-side-panel .dg-panel__header { min-height: 44px; padding-block: 0; }
   .game-side-panel .game-side-panel__expand { display: inline-grid; }
   .game-side-panel.is-expanded .game-side-panel__expand svg { transform: rotate(180deg); }
