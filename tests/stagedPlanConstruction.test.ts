@@ -113,7 +113,8 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     cleanupTransferData: noop, mergeDuplicateStations: (stations: Station[]) => stations, mergeExpressConfigs: () => [],
     transitRouterCache: { invalidate: noop },
     pendingStationNameTargets: new Map(), planConversionsInFlight: new Set(),
-    describeStationNameConflict: () => null, revealStationNameConflict: noop,
+    // 계획 전환 뒤 같은 이름 알림은 이름 흐름 컨트롤러가 맡는다(여기서는 알림 없음).
+    stationNamingFlow: { describeNameConflict: () => null, revealNameConflict: noop },
     dedupeById: <T extends { id: string }>(values: T[]) => Array.from(new Map(values.map((value) => [value.id, value])).values()),
     L: { latLng }, map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
     getActivePlan: () => constructionState.plans[0], getPlanConversionSelection: () => selection,

@@ -63,3 +63,52 @@ export function pickAvailableStationName(input: {
   }
   return null;
 }
+
+export type StationNameConflictModel = {
+  /** 같은 이름의 역이 있다는 경고 한 줄(곳 수·가장 가까운 거리) */
+  title: string;
+  /** 그 역의 노선과 이름 */
+  detail: string;
+  /** 환승역으로 묶을 상대 역 */
+  targetStationId: string;
+  canTransfer: boolean;
+  /** 묶을 수 없을 때의 이유 */
+  reason?: string;
+};
+
+/** 같은 이름을 쓰는 주변 역이 있으면 역 정보 창에서 고를 선택지로 알린다. */
+export function describeStationNameConflict(input: {
+  station: StationNamePeer;
+  peers: readonly StationNamePeer[];
+  routes: readonly { id: string; name: string }[];
+  distance: StationDistance;
+  radiusM?: number;
+}): StationNameConflictModel | null {
+  const neighbors = findSameNameNeighbors({
+    stationId: input.station.id,
+    name: input.station.name,
+    position: input.station.position,
+    transferGroupId: input.station.transferGroupId,
+    peers: input.peers,
+    distance: input.distance,
+    radiusM: input.radiusM,
+  });
+  const nearest = neighbors[0];
+  if (!nearest) return null;
+  const routeNames = Array.from(new Set(nearest.connectedRouteIds))
+    .map((routeId) => input.routes.find((route) => route.id === routeId)?.name)
+    .filter((name): name is string => Boolean(name));
+  const connectedLineCount = new Set([...input.station.connectedRouteIds, ...nearest.connectedRouteIds]).size;
+  const canTransfer = connectedLineCount > 1 && !input.station.transferGroupId && !nearest.transferGroupId;
+  return {
+    title: `같은 이름의 역이 근처에 ${neighbors.length}곳 있습니다 · 가장 가까운 역 ${Math.max(1, Math.round(nearest.distanceM))}m`,
+    detail: [...routeNames, `${nearest.name}역`].join(" · "),
+    targetStationId: nearest.id,
+    canTransfer,
+    reason: canTransfer
+      ? undefined
+      : connectedLineCount <= 1
+        ? "두 역이 같은 노선만 지나가 환승역으로 묶을 수 없습니다."
+        : "이미 다른 역과 환승으로 묶여 있습니다.",
+  };
+}
