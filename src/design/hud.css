@@ -190,7 +190,7 @@ body.game-rail-compact { --hud-left-clear: calc(var(--edge-inset-left) + var(--r
   width: min(316px, calc(50vw - var(--edge-inset-right) - 4px));
   max-height: min(
     var(--keyboard-panel-space),
-    max(var(--panel-min-height), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap) * 2 - var(--plate-height) - 2px))
+    max(var(--keyboard-panel-floor), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap) * 2 - var(--plate-height) - 2px))
   );
 }
 .game-inspector .dg-panel__title { flex: 1; }
@@ -238,7 +238,7 @@ details.game-inspector__name-candidates > .game-fold__summary .dg-field__label {
   --keyboard-panel-space: calc(100dvh - var(--edge-inset-bottom) - var(--keyboard-inset));
   max-height: min(
     var(--keyboard-panel-space),
-    max(var(--panel-min-height), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap)))
+    max(var(--keyboard-panel-floor), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap)))
   );
 }
 .game-line-inspector__swatch { width: 20px; height: 20px; }
@@ -273,6 +273,9 @@ details.game-inspector__name-candidates > .game-fold__summary .dg-field__label {
 .game-stop-item small { margin-left: auto; font: var(--type-label); color: var(--text-2); }
 
 /* ===== 건설·철거 검토 (DESIGN_SYSTEM §8 모드별 재질) ===== */
+/* 키보드로 자리가 모자라면(MOBILE_UX §10) 제목·머리글부터 접고 확정 줄은 남긴다.
+   머리글의 flex-shrink를 크게 줘 본문·확정 줄보다 먼저 줄어들게 한다(확정 줄은 flex: none). */
+.game-review > .dg-panel__header { flex: 0 1000 auto; min-height: 0; overflow: hidden; }
 .game-review[data-review-mode="construction"] { border-top-color: transparent; }
 .game-review[data-review-mode="construction"]::before {
   --hazard-dark: #15171A;
@@ -1062,14 +1065,14 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
     width: auto;
     max-height: min(
       var(--keyboard-panel-space),
-      max(var(--panel-min-height), min(46dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
+      max(var(--keyboard-panel-floor), min(46dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
     );
   }
   .game-inspector { transition: max-height var(--dur-panel) var(--ease-out); }
   .game-inspector.is-sheet-expanded {
     max-height: min(
       var(--keyboard-panel-space),
-      max(var(--panel-min-height), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap)))
+      max(var(--keyboard-panel-floor), calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap)))
     );
   }
   /* 검토 중에는 위쪽에 노선 설정 상자도 있어 지도가 좁아지므로 검토 창은 36%까지(본문만 스크롤, 확정 줄 고정). */
@@ -1078,7 +1081,7 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
     bottom: calc(var(--hud-bottom-clear) + var(--keyboard-inset));
     max-height: min(
       var(--keyboard-panel-space),
-      max(var(--panel-min-height), min(36dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
+      max(var(--keyboard-panel-floor), min(36dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
     );
   }
   /* 검토 창이 낮아 경고가 본문 아래로 밀리므로, 펼친 상태에서도 머리글에 경고 개수를 보인다. */
@@ -1088,7 +1091,7 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
     body.construction-reviewing .game-review {
       max-height: min(
         var(--keyboard-panel-space),
-        max(var(--panel-min-height), min(30dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
+        max(var(--keyboard-panel-floor), min(30dvh, calc(var(--keyboard-panel-space) - var(--hud-top) - var(--hud-gap))))
       );
     }
   }

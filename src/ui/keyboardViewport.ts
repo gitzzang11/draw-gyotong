@@ -49,7 +49,6 @@ export class KeyboardInsetTracker {
   private virtualInset: number | null = null;
   private viewportInset = 0;
   private tallestViewportHeight: number;
-  private lastViewportHeight: number;
   private viewportWidth: number;
   /** 화면을 돌린 뒤 키보드가 닫히는 표본을 기다리는 중(그동안 인셋 유지) */
   private awaitingHideSample = false;
@@ -58,7 +57,6 @@ export class KeyboardInsetTracker {
   constructor(initial: { width: number; height: number }, private readonly threshold = minimumKeyboardInset) {
     this.viewportWidth = Math.max(1, Math.round(initial.width));
     this.tallestViewportHeight = Math.max(1, Math.round(initial.height));
-    this.lastViewportHeight = this.tallestViewportHeight;
   }
 
   get current() {
@@ -90,26 +88,23 @@ export class KeyboardInsetTracker {
       this.viewportWidth = roundedWidth;
       this.awaitingHideSample = this.viewportInset > 0;
       if (!this.awaitingHideSample) this.tallestViewportHeight = roundedHeight;
-      this.lastViewportHeight = roundedHeight;
       return this.settle();
     }
     if (this.awaitingHideSample) {
-      const growth = roundedHeight - this.lastViewportHeight;
-      if (growth >= this.threshold) {
-        // 키보드가 닫히는 표본: 이제 이 화면 높이가 기준이다.
+      // 기준 높이(회전 전 화면의 전체 높이)는 그대로 두고, 지금 높이와의 차이로 가려진 높이를 다시 센다.
+      // 키보드가 닫히면 여러 번의 작은 변화로 높이가 조금씩 늘어나므로, 한 번의 큰 변화가 아니라
+      // 기준 대비 남은 가려진 높이가 문턱보다 작아지는 순간을 닫힘으로 본다.
+      const covered = this.tallestViewportHeight - roundedHeight;
+      if (covered < this.threshold) {
         this.awaitingHideSample = false;
         this.tallestViewportHeight = roundedHeight;
         this.viewportInset = 0;
-      } else if (growth > 0) {
-        // 주소창이 접히는 정도의 변화는 가려진 높이를 그대로 둔다.
-        this.tallestViewportHeight = roundedHeight + this.viewportInset;
       }
     } else {
       this.tallestViewportHeight = Math.max(this.tallestViewportHeight, roundedHeight);
       const covered = this.tallestViewportHeight - roundedHeight;
       this.viewportInset = covered >= this.threshold ? covered : 0;
     }
-    this.lastViewportHeight = roundedHeight;
     return this.settle();
   }
 

@@ -118,6 +118,8 @@
   --keyboard-inset: 0px;
   /* 키보드가 열려 화면이 좁아져도 정보창·검토 창의 머리글과 확정 줄은 남기는 최소 높이. */
   --panel-min-height: 168px;
+  /* 최소 높이는 키보드가 열려 있을 때만(인셋 > 0) 지킨다. 닫혀 있으면 0이라 예전 상한 그대로다. */
+  --keyboard-panel-floor: min(var(--panel-min-height), var(--keyboard-inset));
 
   /* 형태 (§6) */
   --radius: 2px;

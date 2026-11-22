@@ -123,7 +123,21 @@ describe("KeyboardInsetTracker", () => {
     expect(tracker.observeViewport(800, 500)).toBe(300);
     // 주소창이 접히는 정도의 변화에도 가려진 높이는 그대로 둔다.
     expect(tracker.observeViewport(800, 520)).toBe(300);
-    // 키보드가 닫히는 표본(높이가 크게 늘어남)에서 새 화면 기준으로 다시 잰다.
+    // 키보드가 닫히는 표본(기준 높이 대비 가려진 높이가 문턱 아래)에서 새 화면 기준으로 다시 잰다.
+    expect(tracker.observeViewport(800, 800)).toBe(0);
+    expect(tracker.current).toBe(0);
+  });
+
+  it("clears the inset when the keyboard closes in small steps after a rotation", () => {
+    const tracker = new KeyboardInsetTracker({ width: 400, height: 800 });
+
+    expect(tracker.observeViewport(400, 500)).toBe(300);
+    // 화면을 돌린 직후: 인셋 유지.
+    expect(tracker.observeViewport(800, 520)).toBe(300);
+    // 한 번에 120px씩 늘지 않아도, 기준 높이(800) 대비 남은 가려진 높이로 닫힘을 판정한다.
+    expect(tracker.observeViewport(800, 600)).toBe(300);
+    expect(tracker.observeViewport(800, 680)).toBe(300);
+    expect(tracker.observeViewport(800, 760)).toBe(0);
     expect(tracker.observeViewport(800, 800)).toBe(0);
     expect(tracker.current).toBe(0);
   });

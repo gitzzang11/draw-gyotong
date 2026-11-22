@@ -9,6 +9,9 @@ import { describe, expect, it } from "vitest";
 
 const hudCss = readFileSync(new URL("../src/design/hud.css", import.meta.url), "utf8");
 const tokenCss = readFileSync(new URL("../src/design/tokens.css", import.meta.url), "utf8");
+const componentCss = readFileSync(new URL("../src/design/components.css", import.meta.url), "utf8");
+/** 확정 줄 높이: 위아래 여백 8+8 + 버튼 48 + 위쪽 강조선 2 */
+const footerHeight = 8 + 8 + 48 + 2;
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -29,10 +32,14 @@ function declaration(body: string, name: string): string {
   return match![1].trim();
 }
 
-function pixelToken(name: string): number {
-  const match = tokenCss.match(new RegExp(`${escapeRegExp(name)}\\s*:\\s*(-?\\d+(?:\\.\\d+)?)px`));
+function tokenExpression(name: string): string {
+  const match = tokenCss.match(new RegExp(`${escapeRegExp(name)}\\s*:\\s*([^;]+);`));
   expect(match, `${name} token`).toBeDefined();
-  return Number(match![1]);
+  return match![1].trim();
+}
+
+function pixelToken(name: string): number {
+  return evaluateCss(tokenExpression(name), {}, 0);
 }
 
 /** CSS calc/min/max 식을 숫자(px)로 푼다. */
@@ -101,7 +108,7 @@ function evaluateCss(expression: string, variables: Record<string, number>, view
  * 800×360 가로 화면에서 안전 영역은 0, 위 정보판(--hud-top)은 max(8px) + 48px + 2px = 58px.
  */
 function layout(keyboardInset: number): Record<string, number> {
-  return {
+  const variables: Record<string, number> = {
     "--panel-min-height": pixelToken("--panel-min-height"),
     "--keyboard-inset": keyboardInset,
     "--edge-inset-bottom": 12,
@@ -112,6 +119,9 @@ function layout(keyboardInset: number): Record<string, number> {
     "--portrait-rail-clear": 80,
     "--hud-bottom-clear": 138,
   };
+  // 최소 높이는 토큰 식 그대로: min(--panel-min-height, --keyboard-inset)
+  variables["--keyboard-panel-floor"] = evaluateCss(tokenExpression("--keyboard-panel-floor"), variables, 0);
+  return variables;
 }
 
 function panelMetrics(body: string, keyboardInset: number, viewportHeight: number) {
@@ -149,6 +159,30 @@ describe("keyboard-safe panel height (hud.css)", () => {
     expect(closed.bottom).toBe(12);
     expect(closed.maxHeight).toBe(224);
     expect(closed.maxHeight).toBe(360 - 58 - 16 - 48 - 2 - 12);
+  });
+
+  it("keeps the confirm footer above a 280px keyboard and leaves the closed cap alone", () => {
+    const open = panelMetrics(landscapeInspector, 280, 360);
+    // 남은 68px(360 - 12 - 280)만 쓸 수 있다: 예전 최소 높이 168px은 확정 줄을 키보드(80) 뒤로 밀었다.
+    expect(open.space).toBe(68);
+    expect(open.maxHeight).toBe(68);
+    expect(open.maxHeight).toBeGreaterThanOrEqual(footerHeight);
+    expect(360 - open.bottom - open.maxHeight).toBeGreaterThanOrEqual(0);
+
+    const closed = panelMetrics(landscapeInspector, 0, 280);
+    expect(closed.space).toBe(268);
+    // 키보드가 없으면 최소 높이가 끼어들지 않는다: 280 - 58 - 16 - 48 - 2 - 12 = 144.
+    expect(closed.maxHeight).toBe(144);
+  });
+
+  it("collapses the review header before the confirm footer when the space is tight", () => {
+    const rule = hudCss.match(/\.game-review > \.dg-panel__header \{[^}]*\}/)?.[0];
+    expect(rule, "review header rule").toBeDefined();
+    expect(rule).toContain("min-height: 0");
+    expect(rule).toMatch(/flex:\s*0\s+1000\s+auto/);
+    expect(rule).toContain("overflow: hidden");
+    // 확정 줄은 줄어들지 않아야 머리글만 접힌다.
+    expect(componentCss).toMatch(/\.dg-panel__actions \{[^}]*flex: none/);
   });
 
   it("never collapses the landscape inspector below zero on a very large keyboard", () => {
