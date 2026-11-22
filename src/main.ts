@@ -69,6 +69,7 @@ import { removeOperatingService, replaceExpressConfigForRoute, replaceOperatingS
 import { updateConstructionPlan } from "./domain/constructionMutations.ts";
 import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId } from "./domain/planConversion.ts";
 import { buildTransferGroupMutation } from "./domain/transferMutations.ts";
+import { resolveTransferStationName, transferStationNamesInOrder } from "./domain/transferNaming.ts";
 import { calculateNetworkFinancials as calculateNetworkFinancialsModel } from "./analysis/networkFinancials.ts";
 import type { ConstructionPlan, ConstructionProject, ConstructionProjectKind, ConstructionProjectStatus, ManualTransferEndpoint, PlanPriority, PlanStatus, PlannedDepot, PlannedRoute, PlannedStation } from "./domain/constructionTypes.ts";
 import { addStagedPlanSegments } from "./domain/stagedPlanRoute.ts";
@@ -3830,7 +3831,7 @@ function collectMapHitCandidates(point: L.Point, pointerType: string): MapHitCan
       candidates.push({
         id: transfer.id,
         kind: "transfer",
-        label: transferStations.map((station) => station.name).join(" / "),
+        label: resolveTransferStationName(transferStations.map((station) => station.name)),
         distancePx,
         hit: distancePx <= getTargetHitRadius("transfer", pointerType),
         data: { kind: "station", stationId: transferStations[0].id } satisfies MapSelectionData,
@@ -7177,7 +7178,7 @@ function removeTransferGroup(transferGroupId: string, focusedStationId?: string)
     ...networkState.stations.filter((station) => station.transferGroupId === transferGroupId).map((station) => station.id),
   ]);
   const members = networkState.stations.filter((station) => memberIds.has(station.id));
-  const memberNames = members.map((station) => station.name);
+  const transferName = resolveTransferStationName(transferStationNamesInOrder(members, transfer.stationIds));
   pushHistory();
   const removedTransferIds = new Set(
     networkState.transfers
@@ -7198,7 +7199,7 @@ function removeTransferGroup(transferGroupId: string, focusedStationId?: string)
   renderStationManagerIfOpen();
   if (diagramScreen && !diagramScreen.hidden) renderMetroDiagram();
   setText(facilityReadout, "환승 해제 완료 · 각 노선의 역을 개별 일반역으로 전환했습니다");
-  showToast(`${memberNames.join(" · ") || "환승역"} 환승을 해제하고 각 노선의 일반역으로 분리했습니다.`);
+  showToast(`${transferName || "환승역"} 환승을 해제하고 각 노선의 일반역으로 분리했습니다.`);
   playFeedback("demolish");
 }
 
@@ -7460,6 +7461,12 @@ function buildDiagramGraph(): DiagramGraphInternal {
   const visibleStations = networkState.stations
     .filter((station) => station.connectedRouteIds.some((routeId) => visibleRouteIds.has(routeId)))
     .sort((a, b) => a.id.localeCompare(b.id));
+  // 환승역 이름은 화면에 보이는 역만이 아니라 환승으로 묶인 역 전체에서 정한다.
+  const stationNameById = new Map(networkState.stations.map((station) => [station.id, station.name]));
+  const transferStationNames = new Map(networkState.transfers.map((transfer) => [
+    transfer.id,
+    transfer.stationIds.map((stationId) => stationNameById.get(stationId) ?? "").filter(Boolean),
+  ]));
 
   for (const station of visibleStations) {
     const key = station.transferGroupId ? `transfer:${station.transferGroupId}` : station.id;
@@ -7473,16 +7480,19 @@ function buildDiagramGraph(): DiagramGraphInternal {
       .sort();
     const latitude = members.reduce((sum, station) => sum + station.position[0], 0) / members.length;
     const longitude = members.reduce((sum, station) => sum + station.position[1], 0) / members.length;
-    const names = Array.from(new Set(members.map((station) => station.name)));
+    const transferGroupId = members.find((station) => station.transferGroupId)?.transferGroupId;
+    const name = resolveTransferStationName(
+      transferStationNames.get(transferGroupId ?? "") ?? members.map((station) => station.name),
+    );
     const representative: Station = {
       ...members[0],
       id: logicalId,
-      name: names.join(" · "),
+      name,
       position: [latitude, longitude],
       demand: members.reduce((sum, station) => sum + station.demand, 0),
       connectedRouteIds: routeIds,
       routeNodeIds: Array.from(new Set(members.flatMap((station) => station.routeNodeIds ?? []))),
-      transferGroupId: members.find((station) => station.transferGroupId)?.transferGroupId,
+      transferGroupId,
     };
     const express = operationsState.expressConfigs.some(
       (config) => config.enabled && routeIds.includes(config.routeId) && members.some((station) => config.stopStationIds.includes(station.id)),
@@ -9581,6 +9591,7 @@ async function confirmPlanConversion() {
       const current = constructionState.plans.find((item) => item.id === plan.id);
       const plannedTransfer = current?.transfers.find((transfer) => transfer.id === entry.assetId);
       if (!plannedTransfer || plannedTransfer.completed) continue;
+      // 계획역과 기존역이 섞인 환승은 기존역을 앞에 둔다. 환승역 이름도 이 순서에서 앞선 역을 따른다.
       const actualStationIds = [
         ...(plannedTransfer.actualStationIds ?? []),
         ...plannedTransfer.stationIds.map((id) => current?.stations.find((station) => station.id === id)?.actualStationId).filter((id): id is string => Boolean(id)),
@@ -11288,7 +11299,7 @@ function refreshOperationSuggestions(force = false) {
 
   for (const transfer of networkState.transfers.filter((item) => item.resistance >= 72).sort((a, b) => b.resistance - a.resistance).slice(0, 4)) {
     const transferStations = transfer.stationIds.map((id) => networkState.stations.find((station) => station.id === id)).filter(Boolean) as Station[];
-    const label = transferStations.map((station) => station.name).join("–") || "환승 연결";
+    const label = resolveTransferStationName(transferStations.map((station) => station.name)) || "환승 연결";
     add(
       "transfer-resistance",
       transfer.resistance >= 110 ? "warning" : "info",
@@ -12364,7 +12375,7 @@ function renderStationManager() {
   const transfer = transferInfo?.transferLinks[0];
   const routesForStation = transferInfo?.connectedLines ?? [];
   const operational = members.every((item) => isStationOperational(item.id));
-  const stationName = Array.from(new Set(members.map((item) => item.name))).join(" · ");
+  const stationName = transferInfo?.stationName || station.name;
   const combinedDemand = statistics.realizedDemand;
   const captureRate = statistics.potentialDemand > 0 ? combinedDemand / statistics.potentialDemand : 0;
   const reasonEntries = [

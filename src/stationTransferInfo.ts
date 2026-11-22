@@ -1,3 +1,5 @@
+import { resolveTransferStationName, transferStationNamesInOrder } from "./domain/transferNaming.ts";
+
 export type TransferInfoStation = {
   id: string;
   name: string;
@@ -121,9 +123,14 @@ export function getStationTransferInfo(input: {
       : availableLines.length < connectedLines.length
         ? "partial"
         : "operational";
+  // 이름은 화면마다 같은 순서로 세워야 한다: 이 역이 속한 환승 묶음의 저장된 구성 순서.
+  const primaryTransfer = transferLinks.find((transfer) => transfer.id === station.transferGroupId);
   return {
     stationId: station.id,
-    stationName: Array.from(new Set(members.map((member) => member.name))).join(" · "),
+    stationName: resolveTransferStationName(transferStationNamesInOrder(
+      members,
+      primaryTransfer?.stationIds ?? transferLinks.flatMap((transfer) => transfer.stationIds),
+    )),
     // A station touching multiple routes is not automatically a passenger
     // transfer. Only a transfer link explicitly created by the player should
     // promote it to the white transfer-station marker and transfer UI.

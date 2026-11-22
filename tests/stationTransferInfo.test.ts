@@ -29,10 +29,35 @@ describe("getStationTransferInfo", () => {
       passengerGroups: [],
     });
     expect(info?.isTransfer).toBe(true);
+    expect(info?.stationName).toBe("중앙");
     expect(info?.connectedLines.map((route) => route.id)).toEqual(["line-1", "line-2"]);
     expect(info?.transferPairs).toEqual([["line-1", "line-2"]]);
     expect(info?.operationalStatus).toBe("invalid");
     expect(info?.integrityIssues).toContain("missing-transfer-route:station-a:deleted-line");
+  });
+
+  it("reports one transfer name for members saved with different names", () => {
+    const legacyStations = [
+      { id: "station-a", name: "시청", connectedRouteIds: ["line-1"], transferGroupId: "transfer-1" },
+      { id: "station-b", name: "중앙", connectedRouteIds: ["line-2"], transferGroupId: "transfer-1" },
+    ];
+    const viaFirst = getStationTransferInfo({
+      stationId: "station-a",
+      stations: legacyStations,
+      routes,
+      transfers,
+      passengerGroups: [],
+    });
+    const viaSecond = getStationTransferInfo({
+      stationId: "station-b",
+      stations: legacyStations,
+      routes,
+      transfers,
+      passengerGroups: [],
+    });
+
+    expect(viaFirst?.stationName).toBe("시청");
+    expect(viaSecond?.stationName).toBe(viaFirst?.stationName);
   });
 
   it("counts only passenger journeys that actually transfer at a member station", () => {
