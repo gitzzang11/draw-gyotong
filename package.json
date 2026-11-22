@@ -10,6 +10,7 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:game": "vitest run tests/longRunSimulation.test.ts tests/transitRouting.test.ts tests/stagedPlanConstruction.test.ts tests/saveRepository.test.ts tests/shareBundleRegression.test.ts",
     "cap:add:android": "cap add android",
     "precap:sync": "npm run test:run -- tests/stagedPlanConstruction.test.ts tests/planConversion.test.ts tests/extensionChain.test.ts",
     "cap:sync": "npm run build && cap sync android && npm run cap:patch-android",
