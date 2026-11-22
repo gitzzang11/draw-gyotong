@@ -130,6 +130,7 @@ import { ListenerRegistry } from "./ui/listenerRegistry.ts";
 import { bindBackdropDismiss } from "./ui/backdropDismiss.ts";
 import { HudRenderer } from "./ui/hudRenderer.ts";
 import { installKeyboardPreview } from "./ui/keyboardPreview.ts";
+import { installKeyboardInset } from "./ui/keyboardViewport.ts";
 import { animateHeightChange, installExitMotion } from "./ui/exitMotion.ts";
 import { PanelManager } from "./ui/panelManager.ts";
 import { StationPanel } from "./ui/stationPanel.ts";
@@ -2442,6 +2443,8 @@ layerButtons.forEach((button) => {
 
 // 가상키보드가 입력칸을 가릴 때 입력 중인 내용을 화면 가운데에 보여 준다.
 installKeyboardPreview();
+// 키보드가 덮은 높이를 --keyboard-inset으로 알려 아래에 붙은 정보창·작업 막대가 가려지지 않게 한다.
+installKeyboardInset();
 installExitMotion();
 
 if ("serviceWorker" in navigator) {

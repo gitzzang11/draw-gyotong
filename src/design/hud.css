@@ -182,10 +182,10 @@ body.game-rail-compact { --hud-left-clear: calc(var(--edge-inset-left) + var(--r
 .game-inspector {
   position: fixed;
   right: var(--edge-inset-right);
-  bottom: var(--edge-inset-bottom);
+  bottom: calc(var(--edge-inset-bottom) + var(--keyboard-inset));
   /* 좁은 화면에서는 화면 절반까지만 써서 왼쪽 보조 패널과 겹치지 않는다. */
   width: min(316px, calc(50vw - var(--edge-inset-right) - 4px));
-  max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) * 2 - var(--plate-height) - 2px - var(--edge-inset-bottom));
+  max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) * 2 - var(--plate-height) - 2px - var(--edge-inset-bottom) - var(--keyboard-inset));
 }
 .game-inspector .dg-panel__title { flex: 1; }
 .game-inspector__content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -228,7 +228,7 @@ details.game-inspector__name-candidates > .game-fold__summary .dg-field__label {
 
 /* ===== 노선 inspector ===== */
 /* 여러 설정을 조정하는 확장 inspector: 시간 정보판 아래까지 올라가고 지도 컨트롤은 뒤로 숨는다 (§9). */
-.game-inspector--tall { max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--edge-inset-bottom)); }
+.game-inspector--tall { max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--edge-inset-bottom) - var(--keyboard-inset)); }
 .game-line-inspector__swatch { width: 20px; height: 20px; }
 .game-fold > .game-fold__summary { display: flex; align-items: center; min-height: var(--touch-min); list-style: none; cursor: pointer; }
 .game-fold > .game-fold__summary::-webkit-details-marker { display: none; }
@@ -319,7 +319,7 @@ body[data-mode-banner="low"] .game-side-panel { top: calc(var(--hud-top) + var(-
 .game-history-controls {
   position: fixed;
   left: var(--hud-left-clear);
-  bottom: var(--edge-inset-bottom);
+  bottom: calc(var(--edge-inset-bottom) + var(--keyboard-inset));
   transition: opacity var(--dur-fast) linear, transform var(--dur-panel) var(--ease-out), left var(--dur-panel) var(--ease-out);
 }
 .game-history-controls .dg-icon-btn:disabled { color: var(--text-3); cursor: not-allowed; }
@@ -372,7 +372,7 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-bottom-bar {
   position: fixed;
   left: calc(var(--hud-left-clear) + var(--plate-height) * 2 + 2px + var(--hud-gap));
-  bottom: var(--edge-inset-bottom);
+  bottom: calc(var(--edge-inset-bottom) + var(--keyboard-inset));
   max-width: calc(50vw - var(--hud-left-clear) - var(--plate-height) * 2 - var(--hud-gap));
 }
 .game-bottom-bar__summary { min-width: 0; }
@@ -380,7 +380,7 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-bottom-bar__range { gap: var(--space-2); }
 .game-bottom-bar__range input { width: 96px; accent-color: var(--text-1); }
 @media (max-width: 719px) {
-  .game-bottom-bar { left: var(--hud-left-clear); bottom: var(--hud-bottom-clear); max-width: calc(50vw - var(--hud-left-clear) - 4px); }
+  .game-bottom-bar { left: var(--hud-left-clear); bottom: calc(var(--hud-bottom-clear) + var(--keyboard-inset)); max-width: calc(50vw - var(--hud-left-clear) - 4px); }
 }
 
 /* ===== 확인 대화상자 ===== */
@@ -803,7 +803,7 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-title__sheet-bar h2 { flex: 1; margin: 0; font: var(--type-sign); }
 .game-title__sheet-bar .dg-icon-btn { color: var(--invert-fg); background: transparent; border-color: transparent; }
 .game-title__sheet-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-2); padding: var(--space-3) var(--edge-inset-right) var(--space-3) var(--space-4); }
-.game-title__sheet-actions { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-2) var(--edge-inset-right) max(var(--space-2), env(safe-area-inset-bottom)) var(--space-4); border-top: var(--line-strong) solid var(--text-1); }
+.game-title__sheet-actions { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-2) var(--edge-inset-right) calc(max(var(--space-2), env(safe-area-inset-bottom)) + var(--keyboard-inset)) var(--space-4); border-top: var(--line-strong) solid var(--text-1); }
 .game-title__sheet-actions .dg-btn--primary { min-width: 150px; }
 @media (max-width: 719px) {
   .game-title__panel { width: 50%; padding-right: var(--space-3); }
@@ -1031,11 +1031,11 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
   }
 
   /* 실행 취소: 레일 위 왼쪽. 아래쪽 작업 막대는 그 오른쪽. */
-  .game-history-controls { left: var(--edge-inset-left); bottom: var(--portrait-rail-clear); }
+  .game-history-controls { left: var(--edge-inset-left); bottom: calc(var(--portrait-rail-clear) + var(--keyboard-inset)); }
   .game-bottom-bar {
     left: calc(var(--edge-inset-left) + var(--plate-height) * 2 + 2px + var(--hud-gap));
     right: var(--edge-inset-right);
-    bottom: var(--portrait-rail-clear);
+    bottom: calc(var(--portrait-rail-clear) + var(--keyboard-inset));
     max-width: none;
   }
 
@@ -1045,22 +1045,22 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
   .game-inspector--tall {
     left: var(--edge-inset-left);
     right: var(--edge-inset-right);
-    bottom: var(--portrait-rail-clear);
+    bottom: calc(var(--portrait-rail-clear) + var(--keyboard-inset));
     width: auto;
-    max-height: min(46dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--portrait-rail-clear)));
+    max-height: min(46dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--portrait-rail-clear) - var(--keyboard-inset)));
   }
   .game-inspector { transition: max-height var(--dur-panel) var(--ease-out); }
-  .game-inspector.is-sheet-expanded { max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--portrait-rail-clear)); }
+  .game-inspector.is-sheet-expanded { max-height: calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--portrait-rail-clear) - var(--keyboard-inset)); }
   /* 검토 중에는 위쪽에 노선 설정 상자도 있어 지도가 좁아지므로 검토 창은 36%까지(본문만 스크롤, 확정 줄 고정). */
   body.construction-reviewing .game-review {
-    bottom: var(--hud-bottom-clear);
-    max-height: min(36dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--hud-bottom-clear)));
+    bottom: calc(var(--hud-bottom-clear) + var(--keyboard-inset));
+    max-height: min(36dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--hud-bottom-clear) - var(--keyboard-inset)));
   }
   /* 검토 창이 낮아 경고가 본문 아래로 밀리므로, 펼친 상태에서도 머리글에 경고 개수를 보인다. */
   .game-review:not(.game-review--minimized) .game-review__alert:not([hidden]) { display: inline-flex; }
   /* 짧은 세로 화면(높이 800 미만)에서는 검토 창을 30%까지로 줄여 그린 노선이 보이는 지도를 남긴다. */
   @media (max-height: 799px) {
-    body.construction-reviewing .game-review { max-height: min(30dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--hud-bottom-clear))); }
+    body.construction-reviewing .game-review { max-height: min(30dvh, calc(100dvh - var(--hud-top) - var(--hud-gap) - var(--hud-bottom-clear) - var(--keyboard-inset))); }
   }
   .game-sheet-grip {
     display: grid;

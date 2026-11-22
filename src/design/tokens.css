@@ -113,6 +113,9 @@
   --edge-inset-right: max(12px, env(safe-area-inset-right));
   --edge-inset-bottom: max(12px, env(safe-area-inset-bottom));
   --edge-inset-left: max(12px, env(safe-area-inset-left));
+  /* 가상키보드가 덮은 높이(CSS px). src/ui/keyboardViewport.ts가 키보드가 열려 있을 때만 채우고,
+     닫혀 있으면 0px이라 아래에 붙은 표면은 평소 위치 그대로다. */
+  --keyboard-inset: 0px;
 
   /* 형태 (§6) */
   --radius: 2px;
