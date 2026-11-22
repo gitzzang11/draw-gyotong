@@ -1,13 +1,10 @@
 /**
  * 자동 노선도의 수계(물) 표현.
  *
- * 서울 노선도에만 한강을 놓는다. 기준선은 실제 한강 중심선을 단순화한 [위도, 경도] 목록이고,
+ * 도시별 수계 기준선은 실제 하천을 단순화한 [위도, 경도] 목록이고,
  * 배치와 같은 위도 보정 평면으로 옮긴 뒤 지도에 놓인 역들의 실제 위치와 노선도 위치 사이의
  * 최소자승 유사변환(회전·축척·이동)을 구해 겹쳐 놓는다. 그래서 역을 손으로 옮기거나 노선망이
  * 바뀌어 배치가 달라져도 강은 역들과 같은 지리적 관계를 유지한다.
- *
- * 다른 도시에는 이 기준선을 쓰지 않는다. 부산·대전·광주 등은 강 이름과 기준선이 없으므로
- * 강을 그리지 않는다(도시별 수계 기준선을 추가할 때까지의 한계).
  */
 import type { MetroDiagramState } from "../ui/metroDiagramStateOwner.ts";
 import { octilinearBends, type SchematicLayout, type SchematicPoint, type SchematicStation } from "./schematicLayout.ts";
@@ -64,6 +61,16 @@ export const HAN_RIVER_REFERENCE: ReadonlyArray<readonly [number, number]> = [
   [37.5266, 127.2793],
 ];
 
+const WATERWAY_REFERENCES = new Map<string, ReadonlyArray<readonly [number, number]>>([
+  ["seoul", HAN_RIVER_REFERENCE],
+  // 수영강: 원동교(GeoNames) → 좌수영교(Mapcarta 16304070) → 민락교(물환경측정망) → 하구(Mapcarta 16016762).
+  ["busan", [[35.19413, 129.11423], [35.17479, 129.12099], [35.16168, 129.13214], [35.1563, 129.13777]]],
+  // 갑천: 갑천대교·대덕대교·엑스포다리·둔산대교·원촌교의 지도상 횡단점.
+  ["daejeon", [[36.35901, 127.3587], [36.37291, 127.37957], [36.37261, 127.38805], [36.37291, 127.39348], [36.37851, 127.4098]]],
+  // 광주천: 양림교 주변 → 광주교(광주 인문지리) → 광천교(Mapcarta 16310826) → 하류(Mapcarta 16310776).
+  ["gwangju", [[35.1413, 126.9174], [35.14804, 126.91022], [35.1615, 126.8882], [35.16783, 126.88501]]],
+]);
+
 /** 배경 선택에 맞는 수계 색. 앱 테마를 따를 때는 지도 수면 토큰(`--map-water`)을 읽는다. */
 export function schematicWaterColor(background: MetroDiagramState["background"]): string {
   if (background === "light") return WATER_BAND_COLORS.light;
@@ -77,7 +84,7 @@ export function schematicWaterColor(background: MetroDiagramState["background"])
 }
 
 /**
- * 서울 노선도에 놓을 한강 띠. 다른 도시이거나 역이 2개 미만이라 유사변환을 구할 수 없으면 null.
+ * 도시의 기준선 또는 이를 맞출 역이 부족하면 수계 밴드를 표시하지 않는다.
  */
 export function buildSchematicWaterway(options: {
   cityId: string;
@@ -88,13 +95,14 @@ export function buildSchematicWaterway(options: {
   background: MetroDiagramState["background"];
 }): DiagramWaterway | null {
   // 도시 정체성은 제목이 아니라 저장된 도시 id로만 판단한다.
-  if (options.cityId !== "seoul") return null;
+  const reference = WATERWAY_REFERENCES.get(options.cityId);
+  if (!reference) return null;
   const latitude0 = options.stations.reduce((sum, station) => sum + station.geo[0], 0) / options.stations.length;
   const transform = fitLayoutTransform(options.layout, options.stations, latitude0);
   if (!transform) return null;
 
   const cosLatitude = Math.cos((latitude0 * Math.PI) / 180);
-  const points = HAN_RIVER_REFERENCE.map(([lat, lng]) => {
+  const points = reference.map(([lat, lng]) => {
     const projected = project({ x: lng * 111_320 * cosLatitude, y: -lat * 110_540 }, transform);
     return { x: projected.x * options.unit, y: projected.y * options.unit };
   });

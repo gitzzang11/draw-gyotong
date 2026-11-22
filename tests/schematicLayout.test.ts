@@ -160,7 +160,7 @@ describe("schematic render", () => {
 });
 
 describe("schematic waterway", () => {
-  it("draws Seoul's water band in the selected background palette without reusing it in another city", () => {
+  it("draws Seoul's water band in the selected background palette but skips unknown cities", () => {
     const stations = [station("west", 37.55, 126.85), station("east", 37.52, 127.10)];
     const lines = [line("1", [["west", "east"]])];
     const layout = buildSchematicLayout(stations, lines);
@@ -178,6 +178,18 @@ describe("schematic waterway", () => {
     expect(water?.width).toBeGreaterThanOrEqual(32);
     expect(water?.width).toBeLessThanOrEqual(40);
     expect(water?.color).toBe("rgba(158, 208, 235, 0.18)");
-    expect(buildSchematicWaterway({ ...options, cityId: "busan" })).toBeNull();
+    expect(buildSchematicWaterway({ ...options, cityId: "unknown" })).toBeNull();
+  });
+
+  it.each([
+    ["busan", 35.17479, 129.12099],
+    ["daejeon", 36.37261, 127.38805],
+    ["gwangju", 35.14804, 126.91022],
+  ] as const)("aligns the %s water band at the mapped river crossing", (cityId, latitude, longitude) => {
+    const stations = [station("west", latitude, longitude - 0.005), station("east", latitude, longitude + 0.005)];
+    const lines = [line("1", [["west", "east"]])];
+    const layout = buildSchematicLayout(stations, lines, { west: { x: -2, y: 0 }, east: { x: 2, y: 0 } });
+    const water = buildSchematicWaterway({ layout, stations, unit: 64, background: "light", cityId });
+    expect(water?.path).toMatch(/\bL 0 0(?: |$)/);
   });
 });
