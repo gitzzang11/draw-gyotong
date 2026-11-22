@@ -24,10 +24,70 @@ export const TRAIN_SYMBOL_STYLES = ["capsule", "consist", "badge", "house"] as c
 export type TrainSymbolStyle = (typeof TRAIN_SYMBOL_STYLES)[number];
 export const TRAIN_SYMBOL_LABELS: Record<TrainSymbolStyle, string> = { capsule: "캡슐", consist: "편성", badge: "노선 배지", house: "집" };
 
+/** 지도 경계를 화면 폭·높이의 이 비율만큼 넓혀서 판단한다. 경계에 걸친 열차가 튀어 보이지 않을 만큼만. */
+export const TRAIN_VIEWPORT_MARGIN_RATIO = 0.04;
+
+/** `L.LatLngBounds` 중 경계 판단에 쓰는 값만. 테스트에서 가짜 지도를 넣을 수 있게 최소로 둔다. */
+export type ViewportBoundsSource = {
+  getSouth(): number;
+  getWest(): number;
+  getNorth(): number;
+  getEast(): number;
+};
+
+export type ViewportBounds = { south: number; west: number; north: number; east: number };
+
+export type TrainViewportProvider = () => ViewportBoundsSource | null | undefined;
+
+/**
+ * 지도 경계를 여유분만큼 넓힌다. 경계를 알 수 없으면(지도가 아직 중심·줌을 받기 전) null을 돌려
+ * 호출 쪽이 화면 밖 판단을 하지 않게 한다.
+ */
+export function expandViewportBounds(
+  bounds: ViewportBoundsSource | null | undefined,
+  marginRatio = TRAIN_VIEWPORT_MARGIN_RATIO,
+): ViewportBounds | null {
+  if (!bounds) return null;
+  const south = bounds.getSouth();
+  const west = bounds.getWest();
+  const north = bounds.getNorth();
+  const east = bounds.getEast();
+  if (![south, west, north, east].every(Number.isFinite)) return null;
+  const latMargin = Math.abs(north - south) * marginRatio;
+  // 경도 경계가 날짜 변경선을 넘으면(west > east) 폭은 한 바퀴 기준으로 잰다.
+  const lngSpan = east >= west ? east - west : east - west + 360;
+  const lngMargin = lngSpan * marginRatio;
+  return {
+    south: south - latMargin,
+    west: west - lngMargin,
+    north: north + latMargin,
+    east: east + lngMargin,
+  };
+}
+
+/**
+ * 좌표가 화면 경계(여유분 포함) 안에 있는지. 좌표가 수가 아니면 감출 근거가 없으므로 안쪽으로 본다.
+ * 여유분 때문에 조금 넓게 잡히는 쪽으로만 틀리므로, 갱신을 건너뛰어 위치가 굳는 일은 없다.
+ */
+export function isPositionInViewport(position: readonly [number, number], viewport: ViewportBounds): boolean {
+  const [lat, lng] = position;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return true;
+  if (lat < viewport.south || lat > viewport.north) return false;
+  return viewport.west <= viewport.east
+    ? lng >= viewport.west && lng <= viewport.east
+    : lng >= viewport.west || lng <= viewport.east;
+}
+
 export class TrainRenderer {
   private readonly trains: EntityRenderer<TrainRenderEntity, L.Marker>;
+  private boundsProvider: TrainViewportProvider | null;
 
-  constructor(private readonly layer: L.LayerGroup, private readonly pane = "trainInteractionPane") {
+  constructor(
+    private readonly layer: L.LayerGroup,
+    private readonly pane = "trainInteractionPane",
+    options: { boundsProvider?: TrainViewportProvider } = {},
+  ) {
+    this.boundsProvider = options.boundsProvider ?? null;
     this.trains = new EntityRenderer({
       create: (entity) => {
         const marker = L.marker(entity.position, this.options(entity)).addTo(this.layer);
@@ -55,8 +115,28 @@ export class TrainRenderer {
     });
   }
 
+  /** 화면 경계를 알려 주는 함수. 없으면 모든 열차를 매 프레임 갱신한다. */
+  setBoundsProvider(provider: TrainViewportProvider | null) {
+    this.boundsProvider = provider;
+  }
+
   reconcileEntities(entities: readonly TrainRenderEntity[]) {
-    this.trains.reconcileEntities(entities);
+    const viewport = expandViewportBounds(this.boundsProvider?.() ?? null);
+    if (!viewport) {
+      this.trains.reconcileEntities(entities);
+      return;
+    }
+    const visible = new Set<string>();
+    for (const entity of entities) {
+      visible.add(entity.id);
+      // 처음 보는 열차는 화면 밖이어도 만든다(그룹 구성·개수·히트테스트 계약 유지). 위치·아이콘 갱신만 건너뛴다.
+      if (!this.trains.has(entity.id)) this.trains.createEntity(entity);
+      // 경계 밖 열차는 다음에 들어올 때 그 프레임에 바로 갱신된다(보관된 이전 값과 달라졌으므로).
+      else if (isPositionInViewport(entity.position, viewport)) this.trains.updateEntity(entity);
+    }
+    for (const id of this.trains.renderedIds) {
+      if (!visible.has(id)) this.trains.removeEntity(id);
+    }
   }
 
   clear() {
