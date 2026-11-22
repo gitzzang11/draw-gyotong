@@ -2,6 +2,7 @@ import L, { type GeoJSON, type LatLng, type LatLngExpression, type TileLayer } f
 import { SoundFeedback, type SoundKind } from "./audio/soundFeedback.ts";
 import { BackNavigationController } from "./ui/backNavigationController.ts";
 import { SettingsDialogController } from "./ui/settingsDialogController.ts";
+import { buildEventSiteArea, SiteEventController } from "./events/siteEventController.ts";
 import { bindUiSoundFeedback } from "./audio/uiSoundFeedback.ts";
 import "./legacy.css";
 import "./design/tokens.css";
@@ -20,7 +21,7 @@ import { SubmissionGuard } from "./domain/submissionGuard.ts";
 import { maxShareFileBytes, validateSharedGameBundle, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
 import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
-import { buildSiteEventCandidates, readSiteFeatures, type SiteEventCandidate, type SiteFeature } from "./events/siteEvents.ts";
+import { type SiteEventCandidate } from "./events/siteEvents.ts";
 import { extensionAttachesToLine, extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, type ExtensionChainMember, type ExtensionPieceLabel } from "./domain/extensionChain.ts";
 import type { StationNameMatch } from "./stationNaming.ts";
 import { StationNamingFlowController, type ApplyAutomaticStationNameInput, type NearbyStationNames } from "./controllers/stationNamingFlowController.ts";
@@ -10027,118 +10028,35 @@ function updateNewsEventsForDay(dispatch = true) {
 
 // ===== 실제 장소·지형 기반 이벤트 =====
 // 운영 중인 노선을 따라가는 띠 안의 OpenStreetMap 장소를 받아 두고(브라우저 저장소에 보관),
-// 이벤트를 실제 장소 이름·위치로 만든다(src/events/siteEvents.ts). 공개 서버가 붐벼도 받을 수 있게 다섯 묶음으로
-// 나눠 작은 질의로 차례로 받고, 받은 묶음부터 쓴다. 실패한 묶음은 2분 뒤 다시 시도. 아무것도 없으면 예전 방식으로 대신한다.
-const eventSiteStorageKey = "draw-gyotong-event-sites-v2";
-const eventSiteGroups: Array<{ id: string; statements: (points: string) => string[] }> = [
-  { id: "venues", statements: (points) => [
-    `nwr(around:900,${points})["name"]["leisure"~"^(stadium|park)$"];`,
-    `nwr(around:900,${points})["name"]["amenity"~"^(theatre|concert_hall|university|college|marketplace)$"];`,
-  ] },
-  { id: "sights", statements: (points) => [
-    `nwr(around:800,${points})["name"]["tourism"~"^(attraction|museum|theme_park|zoo|aquarium)$"];`,
-    `nwr(around:800,${points})["name"]["historic"~"^(palace|castle)$"];`,
-  ] },
-  { id: "shops", statements: (points) => [`nwr(around:600,${points})["name"]["shop"~"^(mall|department_store)$"];`] },
-  { id: "roads", statements: (points) => [`way(around:250,${points})["name"]["highway"~"^(trunk|primary)$"];`] },
-  { id: "places", statements: (points) => [`node(around:1200,${points})["name"]["place"~"^(suburb|quarter|neighbourhood)$"];`] },
-  { id: "hubs", statements: (points) => [
-    `nwr(around:1500,${points})["name"]["aeroway"="aerodrome"];`,
-    `nwr(around:600,${points})["name"]["railway"="station"]["station"!="subway"];`,
-    `nwr(around:600,${points})["name"]["amenity"="bus_station"];`,
-    `nwr(around:800,${points})["name"]["amenity"~"^(conference_centre|exhibition_centre)$"];`,
-    `way(around:1500,${points})["name"]["landuse"="industrial"];`,
-  ] },
-];
-let eventSiteFeatures: SiteFeature[] = [];
-let eventSiteKey = "";
-let eventSiteDone: string[] = [];
-let eventSiteFetching = false;
-let eventSiteRetryAt = 0;
-
-/** 운영 중인 노선마다 최대 30점으로 줄인 경로(질의용)와, 노선망이 바뀌었는지 가리는 열쇠 */
-function eventSiteArea() {
-  const routes = networkState.routes.filter((route) => isRouteOperational(route.id) && route.coordinates.length >= 2);
-  if (routes.length === 0) return null;
-  const polylines = routes.map((route) => {
-    const coordinates = route.coordinates;
-    const count = Math.min(30, coordinates.length);
-    const step = (coordinates.length - 1) / Math.max(1, count - 1);
-    return Array.from({ length: count }, (_, index) => coordinates[Math.round(index * step)])
-      .map(([lat, lng]) => `${lat.toFixed(4)},${lng.toFixed(4)}`).join(",");
-  });
-  // 노선 경로를 약 1km 격자로 뭉뚱그린 값을 열쇠로 써서, 작은 수정에는 다시 받지 않는다.
-  const cells = new Set(routes.flatMap((route) => route.coordinates.map(([lat, lng]) => `${Math.round(lat * 100)}:${Math.round(lng * 100)}`)));
-  return { key: `${metaState.current.cityId}:${[...cells].sort().join("|")}`, polylines };
-}
-
-/** 장소 데이터가 지금 노선망과 맞는지 확인하고, 아니면 저장소에서 꺼내거나 빠진 묶음을 하나씩 받는다(비동기, 한 번에 하나). */
-function ensureEventSiteFeatures() {
-  const area = eventSiteArea();
-  if (!area) return;
-  if (area.key !== eventSiteKey) {
-    eventSiteKey = area.key;
-    eventSiteFeatures = [];
-    eventSiteDone = [];
-    eventSiteRetryAt = 0;
-    try {
-      const cached = JSON.parse(localStorage.getItem(eventSiteStorageKey) ?? "null") as { key: string; features: SiteFeature[]; done: string[] } | null;
-      if (cached?.key === area.key && Array.isArray(cached.features)) {
-        eventSiteFeatures = cached.features;
-        eventSiteDone = Array.isArray(cached.done) ? cached.done : [];
-      }
-    } catch {
-      // 저장소를 읽지 못하면 새로 받는다.
-    }
-  }
-  const group = eventSiteGroups.find((item) => !eventSiteDone.includes(item.id));
-  if (!group || eventSiteFetching || Date.now() < eventSiteRetryAt) return;
-  eventSiteFetching = true;
-  const key = area.key;
-  const query = `[out:json][timeout:30];(${area.polylines.flatMap((points) => group.statements(points)).join("")});out center tags;`;
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 120000);
-  void fetchOverpass(query, controller.signal, 40000)
-    .then((data) => {
-      if (key !== eventSiteKey) return;
-      const known = new Set(eventSiteFeatures.map((feature) => `${feature.kind}:${feature.name}`));
-      eventSiteFeatures = [...eventSiteFeatures, ...readSiteFeatures(data?.elements ?? []).filter((feature) => !known.has(`${feature.kind}:${feature.name}`))];
-      eventSiteDone = [...eventSiteDone, group.id];
-      try {
-        localStorage.setItem(eventSiteStorageKey, JSON.stringify({ key, features: eventSiteFeatures, done: eventSiteDone }));
-      } catch {
-        // 저장소가 가득 차면 이번 세션 동안만 쓴다.
-      }
-      // 다음 묶음은 서버에 무리가 가지 않게 잠깐 쉬었다가 받는다.
-      window.setTimeout(ensureEventSiteFeatures, 3000);
-    })
-    .catch(() => {
-      eventSiteRetryAt = Date.now() + 2 * 60 * 1000;
-    })
-    .finally(() => {
-      eventSiteFetching = false;
-      window.clearTimeout(timeout);
-    });
-}
-
-function currentSiteEventCandidates(): SiteEventCandidate[] {
-  if (eventSiteFeatures.length === 0) return [];
-  const stations = networkState.stations
-    .filter((station) => isStationOperational(station.id))
-    .map((station) => ({ id: station.id, name: station.name, position: station.position, routeIds: station.connectedRouteIds.filter(isRouteOperational) }));
-  const routes = networkState.routes
-    .filter((route) => isRouteOperational(route.id))
-    .map((route) => ({
-      id: route.id,
-      name: route.name,
-      coordinates: route.coordinates,
-      riverCrossingPositions: (route.segments ?? []).flatMap((segment) => (segment.riverCrossings ?? []).map((crossing) => crossing.position)),
-      mountainSegments: route.mountainSegments ?? 0,
-    }));
-  // 진행 중이거나 최근 6개 이벤트에 나온 장소는 잠시 빼서 같은 장소가 연달아 나오지 않게 한다.
-  const recentTitles = new Set([...getActiveNewsEvents(), ...newsEventState.current.slice(-6)].map((event) => event.title));
-  return buildSiteEventCandidates(eventSiteFeatures, stations, routes).filter((candidate) => !recentTitles.has(candidate.title));
-}
+// 이벤트를 실제 장소 이름·위치로 만든다(src/events/siteEvents.ts). 받기·보관·후보 만들기는
+// src/events/siteEventController.ts가 맡고, 여기서는 지금 노선망과 역·노선 목록만 꺼내 준다.
+const eventSiteController = new SiteEventController({
+  storage: localStorage,
+  fetchOverpass: (query, signal, timeoutMs) => fetchOverpass(query, signal, timeoutMs),
+  setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+  clearTimeout: (handle) => window.clearTimeout(handle),
+  now: () => Date.now(),
+  getArea: () => buildEventSiteArea(
+    metaState.current.cityId,
+    networkState.routes.filter((route) => isRouteOperational(route.id)),
+  ),
+  getCandidatesContext: () => ({
+    stations: networkState.stations
+      .filter((station) => isStationOperational(station.id))
+      .map((station) => ({ id: station.id, name: station.name, position: station.position, routeIds: station.connectedRouteIds.filter(isRouteOperational) })),
+    routes: networkState.routes
+      .filter((route) => isRouteOperational(route.id))
+      .map((route) => ({
+        id: route.id,
+        name: route.name,
+        coordinates: route.coordinates,
+        riverCrossingPositions: (route.segments ?? []).flatMap((segment) => (segment.riverCrossings ?? []).map((crossing) => crossing.position)),
+        mountainSegments: route.mountainSegments ?? 0,
+      })),
+    // 진행 중이거나 최근 6개 이벤트에 나온 장소는 잠시 빼서 같은 장소가 연달아 나오지 않게 한다.
+    recentTitles: [...getActiveNewsEvents(), ...newsEventState.current.slice(-6)].map((event) => event.title),
+  }),
+});
 
 function createNewsEvent(day: number): NewsEvent {
   // City development is not generated from railway performance. Legacy
@@ -10161,15 +10079,15 @@ function createNewsEvent(day: number): NewsEvent {
   const seed = hashNewsSeed(day, `${metaState.current.slotId}:${metaState.current.cityId}:${newsEventState.length}`);
   const opportunity = seed % 100 < 62;
   // 세이브를 막 불러온 직후에도 받아 둔 장소 데이터를 쓰도록 먼저 꺼내 둔다(받기는 비동기라 이번에는 기다리지 않는다).
-  ensureEventSiteFeatures();
+  eventSiteController.ensureFeatures();
   // 실제 장소·노선 후보 중 이번 성격(기회/도시 변화)에 맞는 것. 최근에 나온 종류는 다른 종류가 있으면 뺀다.
   // 신호 장애는 모든 노선에 생길 수 있어 후보가 많으므로 세 번에 한 번만 후보로 둔다.
-  const toneCandidates = currentSiteEventCandidates()
+  const toneCandidates = eventSiteController.currentCandidates()
     .filter((candidate) => (newsEventCatalog[candidate.kind].tone === "opportunity") === opportunity)
     .filter((candidate) => candidate.kind !== "signal-failure" || (seed >>> 13) % 3 === 0);
   const freshCandidates = toneCandidates.filter((candidate) => !recentKinds.has(candidate.kind));
   const siteCandidates = freshCandidates.length > 0 ? freshCandidates : toneCandidates;
-  const hasSiteData = eventSiteFeatures.length > 0;
+  const hasSiteData = eventSiteController.hasFeatures();
   // 기회: 장소 후보 + 도시 전역 기회. 도시 변화: 장소·노선 후보와 도시 전역 변화를 반반(한쪽으로 쏠리지 않게).
   const choices: Array<SiteEventCandidate | NewsEventKind> = !hasSiteData
     ? freshKinds(opportunity ? [...opportunityKinds, ...allCityWideOpportunityKinds] : [...changeKinds, ...allCityWideChangeKinds])
@@ -11997,7 +11915,7 @@ const dailySettlementContext: DailySettlementRuntimeContext<OperationAnalysisSta
     recordDemandSnapshot();
     // 운영 분석 제안은 조언이라 바로 필요하지 않다. 하루가 넘어가는 프레임을 가볍게 하려고 한가할 때 갱신한다.
     scheduleIdle(() => {
-      ensureEventSiteFeatures();
+      eventSiteController.ensureFeatures();
       refreshOperationSuggestions(true);
       const criticalCount = analysisStateOwner.current.suggestions.filter((suggestion) => suggestion.status === "active" && suggestion.severity === "critical").length;
       if (criticalCount > 0 && analysisStateOwner.current.lastNotifiedDay !== gameDay) {
