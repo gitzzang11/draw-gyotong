@@ -1,16 +1,12 @@
-import { readFileSync } from "node:fs";
-import { createContext, runInContext } from "node:vm";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { Depot } from "../src/domain/networkTypes";
-import { getDepotExpansionQuote, maxDepotLevel } from "../src/domain/depotExpansion";
+import type { NetworkState } from "../src/domain/networkState";
+import type { OperationsState } from "../src/domain/operationsState";
+import { OperationsState as OperationsStateClass } from "../src/domain/operationsState";
+import type { DepotPanel, DepotPanelView } from "../src/ui/depotPanel";
+import { FleetOperationsController } from "../src/ui/fleetOperationsController";
 
-const mainText = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-const mainAst = ts.createSourceFile("main.ts", mainText, ts.ScriptTarget.Latest, true);
-const functions = new Map(mainAst.statements.filter(ts.isFunctionDeclaration)
-  .filter((node) => node.name).map((node) => [node.name!.text, node.getText(mainAst)]));
-const noop = () => {};
-
+/** 차량기지 확장 흐름을 실제 컨트롤러로 돌리기 위한 가짜 게임 상태·화면. */
 function depotContext(options: {
   mode?: "career" | "sandbox"; cash?: number; areaHa?: number; level?: number;
   cityMultiplier?: number; difficultyMultiplier?: number; operational?: boolean;
@@ -20,47 +16,122 @@ function depotContext(options: {
     areaHa: options.areaHa ?? 2, level: options.level ?? 1, capacity: 10,
     maintenanceCost: 610, connectedRouteIds: [], constructionCost: 500,
   };
-  const networkState = { depots: [depot] };
+  const networkState = { depots: [depot], routes: [], stations: [], transfers: [] };
   const financeState = { economy: { cash: options.cash ?? 5000, constructionSpent: 50 } };
   const constructionState = { projects: options.operational === false ? [{ depotIds: ["depot"], status: "building" }] : [] };
   const errors: string[] = [];
   const toasts: string[] = [];
+  const sounds: string[] = [];
   const decisions: Array<{ message: string; warning: string; label: string; confirm: () => unknown }> = [];
-  const context = createContext({
-    // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
-    subsidizedCost: (cost: number) => cost, constructionSubsidyRate: () => 0, constructionSubsidy: () => 0,
-    structuredClone, console, Date, Error, networkState, financeState, constructionState,
-    hasActiveGameSession: true, getDepotExpansionQuote, maxDepotLevel,
-    metaState: { current: { mode: options.mode ?? "career", cityId: "seoul", difficulty: "normal", slotId: "slot-a" } },
-    cityConfigs: { seoul: { constructionMultiplier: options.cityMultiplier ?? 1 } },
-    difficultyConfigs: { normal: { costMultiplier: options.difficultyMultiplier ?? 1 } },
-    selectedDepotManagerId: "depot", selectedDepotId: "depot",
-    undoStack: [{ marker: "undo-before" }], redoStack: [{ marker: "redo-before" }], maxHistory: 30,
-    depotExpansionsInFlight: new Set<string>(),
-    requestStateSave: noop, flushStateSave: async () => {}, requestUpdate: noop, requestUpdateDomains: noop,
-    renderDepotManager: noop, closeDepotManager: noop, playFeedback: noop,
-    showError: (message: string) => errors.push(message), showToast: (message: string) => toasts.push(message),
-    formatCost: (value: number) => `${value}억`,
-    openDecisionDialog: (message: string, warning: string, label: string, confirm: () => unknown) => decisions.push({ message, warning, label, confirm }),
+  const undoStack: unknown[] = [{ marker: "undo-before" }];
+  const redoStack: unknown[] = [{ marker: "redo-before" }];
+  const depotExpansionsInFlight = new Set<string>();
+  const depotViews: DepotPanelView[] = [];
+  const metaState = { current: { mode: options.mode ?? "career", cityId: "seoul", difficulty: "normal", slotId: "slot-a" } };
+  const cityConfigs = { seoul: { constructionMultiplier: options.cityMultiplier ?? 1 } };
+  const difficultyConfigs = { normal: { costMultiplier: options.difficultyMultiplier ?? 1 } };
+  const operations = new OperationsStateClass();
+  let selectedDepotManagerId: string | null = "depot";
+  let hasActiveGameSession = true;
+  let flushStateSave: () => Promise<void> = async () => {};
+  let panelAction: ((event: Event) => void) | null = null;
+  const isDepotOperational = (depotId: string) =>
+    !constructionState.projects.some((project) => project.status === "building" && project.depotIds.includes(depotId));
+  const capture = () => structuredClone({ depots: networkState.depots, economy: financeState.economy });
+
+  const controller = new FleetOperationsController<ReturnType<typeof capture>>({
+    state: {
+      getOperations: () => operations as unknown as OperationsState,
+      getNetwork: () => networkState as unknown as NetworkState,
+      getEconomy: () => financeState.economy as never,
+      setEconomy: (economy) => { financeState.economy = economy as typeof financeState.economy; },
+      getGameMode: () => metaState.current.mode as "career" | "sandbox",
+      getSlotId: () => metaState.current.slotId,
+      getCityId: () => metaState.current.cityId,
+      getCostMultiplier: () => cityConfigs[metaState.current.cityId].constructionMultiplier * difficultyConfigs[metaState.current.difficulty].costMultiplier,
+      // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
+      getSubsidyRate: () => 0,
+      hasActiveSession: () => hasActiveGameSession,
+      isDepotOperational: (depotId) => isDepotOperational(depotId),
+      getDepotExpansionsInFlight: () => depotExpansionsInFlight,
+    },
+    selection: {
+      getServiceId: () => null,
+      getFleetId: () => null,
+      getSetNumber: () => null,
+      getOperationRouteId: () => "",
+      getDepotId: () => selectedDepotManagerId,
+      setDepotId: (depotId) => { selectedDepotManagerId = depotId; },
+      getEditingServiceId: () => null,
+      getSelectedRouteId: () => null,
+    },
+    rules: {
+      getRouteTrainType: () => "heavy",
+      getServiceOperation: () => { throw new Error("not used"); },
+      calculateForecast: () => { throw new Error("not used"); },
+      getLatestDailyRecord: () => undefined,
+      getExpressConfig: () => { throw new Error("not used"); },
+      getPathOption: () => undefined,
+    },
+    ui: {
+      getTrainPanel: () => null,
+      getDepotPanel: () => ({
+        renderView: (view: DepotPanelView, onAction: (event: Event) => void) => {
+          depotViews.push(view);
+          panelAction = onAction;
+        },
+        close: () => undefined,
+      }) as unknown as DepotPanel,
+      getTrainPanelContent: () => null,
+      getFacilityReadout: () => null,
+      getCarCountInput: () => null,
+      getSetCountInput: () => null,
+      getServiceEditor: () => null,
+      getServiceStopList: () => null,
+      getServiceNameInput: () => null,
+      isStopMapEditActive: () => false,
+      renderStopMapOverlay: () => undefined,
+      renderStopMapEditChrome: () => undefined,
+      setTool: () => undefined,
+      getActiveTool: () => "pan",
+      updateExpressButton: () => undefined,
+    },
+    runtime: {
+      requestStateSave: () => undefined,
+      requestUpdate: () => undefined,
+      requestUpdateDomains: () => undefined,
+      updateEconomyHud: () => undefined,
+      showToast: (message) => toasts.push(message),
+      showError: (message) => errors.push(message),
+      playFeedback: (kind) => sounds.push(kind),
+      openDecisionDialog: (message, warning, label, confirm) => decisions.push({ message, warning, label, confirm }),
+      demolishDepots: () => undefined,
+      pushHistory: () => undefined,
+      recordUndoSnapshot: (snapshot) => { undoStack.push(snapshot); },
+      clearRedo: () => { redoStack.length = 0; },
+      captureSnapshot: capture,
+      flushStateSave: () => flushStateSave(),
+      createId: (prefix) => `${prefix}-id`,
+    },
   });
-  context.cloneState = () => structuredClone({ depots: networkState.depots, economy: financeState.economy });
-  context.pushHistory = () => { context.undoStack = [...context.undoStack, context.cloneState()]; };
-  context.applyState = (snapshot: { depots: Depot[]; economy: typeof financeState.economy }) => {
-    networkState.depots = structuredClone(snapshot.depots);
-    financeState.economy = structuredClone(snapshot.economy);
+
+  const snapshot = () => structuredClone({ depots: networkState.depots, economy: financeState.economy, undo: undoStack, redo: redoStack });
+  const clickExpand = () => {
+    controller.openDepotManager("depot");
+    panelAction?.({ target: { closest: () => ({ dataset: { depotManagerAction: "expand" } }) } } as unknown as Event);
   };
-  context.stateRecoveryCoordinator = { recover: (snapshot: Parameters<typeof context.applyState>[0]) => context.applyState(snapshot) };
-  const names = ["expandDepot", "handleDepotManagerClick", "calculateDepotCapacity", "calculateDepotMaintenance", "isDepotOperational"];
-  for (const optional of ["getCurrentDepotExpansionQuote", "requestDepotExpansion"]) if (functions.has(optional)) names.push(optional);
-  const code = ts.transpileModule(names.map((name) => {
-    const text = functions.get(name);
-    if (!text) throw new Error(`Missing main.ts function: ${name}`);
-    return text;
-  }).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInContext(code, context);
-  const snapshot = () => structuredClone({ depots: networkState.depots, economy: financeState.economy, undo: context.undoStack, redo: context.redoStack });
-  const clickExpand = () => context.handleDepotManagerClick({ target: { closest: () => ({ dataset: { depotManagerAction: "expand" } }) } });
-  return { context, networkState, financeState, errors, toasts, decisions, snapshot, clickExpand };
+  const context = {
+    controller,
+    metaState,
+    sounds,
+    depotExpansionsInFlight,
+    setFlush: (next: () => Promise<void>) => { flushStateSave = next; },
+    setActiveSession: (active: boolean) => { hasActiveGameSession = active; },
+  };
+  return {
+    context, networkState, financeState, constructionState, errors, toasts, sounds, decisions, depotViews,
+    snapshot, clickExpand, undoStack, redoStack,
+  };
 }
 
 describe("depot expansion rules", () => {
@@ -72,7 +143,7 @@ describe("depot expansion rules", () => {
   ])("charges $cost for the quoted area, current level, city and difficulty", async (input) => {
     const { context, financeState, networkState } = depotContext(input);
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(financeState.economy.cash).toBe(5000 - input.cost);
     expect(financeState.economy.constructionSpent).toBe(50 + input.cost);
@@ -83,7 +154,7 @@ describe("depot expansion rules", () => {
   it("increments capacity and maintenance using the existing calculations", async () => {
     const { context, networkState } = depotContext();
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(networkState.depots[0]).toMatchObject({ level: 2, capacity: 14, maintenanceCost: 3.12 });
   });
@@ -92,7 +163,7 @@ describe("depot expansion rules", () => {
     const { context, snapshot } = depotContext({ cash: 543 });
     const before = snapshot();
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(snapshot()).toEqual(before);
   });
@@ -100,7 +171,7 @@ describe("depot expansion rules", () => {
   it("allows career cash exactly equal to the quoted cost", async () => {
     const { context, networkState, financeState } = depotContext({ cash: 544 });
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(networkState.depots[0].level).toBe(2);
     expect(financeState.economy.cash).toBe(0);
@@ -109,7 +180,7 @@ describe("depot expansion rules", () => {
   it("charges sandbox cash even when it becomes negative", async () => {
     const { context, financeState } = depotContext({ mode: "sandbox", cash: 100 });
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(financeState.economy).toMatchObject({ cash: -444, constructionSpent: 594 });
   });
@@ -118,7 +189,7 @@ describe("depot expansion rules", () => {
     const { context, snapshot } = depotContext({ mode: "sandbox", level });
     const before = snapshot();
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(snapshot()).toEqual(before);
   });
@@ -127,7 +198,7 @@ describe("depot expansion rules", () => {
     const { context, snapshot } = depotContext({ operational: false });
     const before = snapshot();
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(snapshot()).toEqual(before);
   });
@@ -178,7 +249,7 @@ describe("depot manager expansion confirmation", () => {
     if (change === "slot") context.metaState.current.slotId = "slot-b";
     const afterChange = snapshot();
 
-    await context.expandDepot("depot", expected);
+    await context.controller.expandDepot("depot", expected);
 
     expect(snapshot()).toEqual(afterChange);
   });
@@ -187,28 +258,27 @@ describe("depot manager expansion confirmation", () => {
 describe("depot expansion persistence", () => {
   it("plays the construction result only after a successful save, and stays silent on failure", async () => {
     const { context } = depotContext();
-    const sounds: string[] = [];
-    context.playFeedback = (kind: string) => sounds.push(kind);
+    const sounds = context.sounds;
     let finishSave!: () => void;
-    context.flushStateSave = () => new Promise<void>((resolve) => { finishSave = resolve; });
-    const action = context.expandDepot("depot");
+    context.setFlush(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    const action = context.controller.expandDepot("depot");
     expect(sounds).toEqual([]);
     finishSave();
     await action;
     expect(sounds).toEqual(["build"]);
 
     sounds.length = 0;
-    context.flushStateSave = async () => { throw new Error("disk full"); };
-    await context.expandDepot("depot");
+    context.setFlush(async () => { throw new Error("disk full"); });
+    await context.controller.expandDepot("depot");
     expect(sounds).toEqual([]);
   });
 
   it("restores depot fields, cash, spending and history after storage fails", async () => {
     const { context, snapshot, errors, toasts } = depotContext();
     const before = snapshot();
-    context.flushStateSave = async () => { throw new Error("disk full"); };
+    context.setFlush(async () => { throw new Error("disk full"); });
 
-    await context.expandDepot("depot");
+    await context.controller.expandDepot("depot");
 
     expect(snapshot()).toEqual(before);
     expect(errors.length).toBeGreaterThan(0);
@@ -221,8 +291,8 @@ describe("depot expansion persistence", () => {
     let failSave!: (error: Error) => void;
     const saveGate = new Promise<void>((_resolve, reject) => { failSave = reject; });
     let saveAttempts = 0;
-    context.flushStateSave = () => ++saveAttempts === 1 ? saveGate : Promise.resolve();
-    const expansion = context.expandDepot("depot");
+    context.setFlush(() => ++saveAttempts === 1 ? saveGate : Promise.resolve());
+    const expansion = context.controller.expandDepot("depot");
     try {
       expect(saveAttempts).toBe(1);
       financeState.economy.cash -= 25;
@@ -244,9 +314,9 @@ describe("depot expansion persistence", () => {
     const { context, networkState, financeState } = depotContext();
     let finishSave!: () => void;
     const saveGate = new Promise<void>((resolve) => { finishSave = resolve; });
-    context.flushStateSave = () => saveGate;
-    const first = context.expandDepot("depot");
-    const second = context.expandDepot("depot");
+    context.setFlush(() => saveGate);
+    const first = context.controller.expandDepot("depot");
+    const second = context.controller.expandDepot("depot");
     finishSave();
 
     await Promise.all([first, second]);

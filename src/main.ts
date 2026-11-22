@@ -9,6 +9,7 @@ import "./design/tokens.css";
 import "./design/components.css";
 import "./design/hud.css";
 import { lineMarkHtml, lineMarkLabel, metricRowsHtml } from "./ui/inspectorMarkup.ts";
+import { renderOperatingForecastTable } from "./ui/operatingForecastTable.ts";
 import { getGameShellHtml, SCREEN_ORIENTATION_SETTINGS, type ScreenOrientationSetting } from "./ui/gameShellHtml.ts";
 import type { SchematicDialogController, DiagramGraph, DiagramNode, DiagramPath } from "./diagram/schematicDialogController.ts";
 import { schematicDiagramUnit } from "./diagramCanvasUnit.ts";
@@ -37,6 +38,7 @@ import { type ServiceCapacity } from "./congestion.ts";
 import {
   calculateOperatingForecast,
   calculatePassengerSatisfaction,
+  type DemandResponsiveForecast,
   type OperatingForecast,
 } from "./operatingForecast.ts";
 import {
@@ -77,7 +79,7 @@ import type { Branch, ConstructionMode, Depot, RouteLine, RouteNode, RouteNodeKi
 import { NetworkState } from "./domain/networkState.ts";
 import { ConstructionState } from "./domain/constructionState.ts";
 import { OperationsState, type ExpressConfig, type TrainFleet } from "./domain/operationsState.ts";
-import { removeOperatingService, replaceExpressConfigForRoute, replaceOperatingService } from "./domain/operationsMutations.ts";
+import { removeOperatingService, replaceOperatingService } from "./domain/operationsMutations.ts";
 import { updateConstructionPlan } from "./domain/constructionMutations.ts";
 import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId } from "./domain/planConversion.ts";
 import { buildTransferGroupMutation } from "./domain/transferMutations.ts";
@@ -85,7 +87,8 @@ import { resolveTransferStationName, transferStationNamesInOrder } from "./domai
 import { calculateNetworkFinancials as calculateNetworkFinancialsModel } from "./analysis/networkFinancials.ts";
 import type { ConstructionPlan, ConstructionProject, ConstructionProjectKind, ConstructionProjectStatus, ManualTransferEndpoint, PlanPriority, PlanStatus, PlannedDepot, PlannedRoute, PlannedStation } from "./domain/constructionTypes.ts";
 import { addStagedPlanSegments } from "./domain/stagedPlanRoute.ts";
-import { getDepotExpansionQuote, maxDepotLevel } from "./domain/depotExpansion.ts";
+import { calculateDepotCapacity, calculateDepotMaintenance } from "./domain/depotExpansion.ts";
+import { getFleetCapacityPerSet, getFleetMaintenanceCost, updateFleetSetCount } from "./domain/fleetMetrics.ts";
 import type { EconomyState, Loan, StatisticsState } from "./domain/financeStateTypes.ts";
 import { FinanceState } from "./domain/financeState.ts";
 import { ApplicationMetaState } from "./domain/applicationMetaState.ts";
@@ -112,13 +115,10 @@ import {
   normalizeServiceStops,
 } from "./simulation/expressService.ts";
 import {
-  applyStopPreset,
   calculateOperatingServiceOperation,
   circularTrainProgress,
   normalizeOperatingService,
-  toggleOperatingServiceStop,
   type OperatingService,
-  type StopPreset,
 } from "./operatingService.ts";
 import { mergeOdPassengerGroup } from "./simulation/passengerAssignment.ts";
 import { measureTask } from "./dev/performanceMonitor.ts";
@@ -133,6 +133,7 @@ import { installKeyboardPreview } from "./ui/keyboardPreview.ts";
 import { animateHeightChange, installExitMotion } from "./ui/exitMotion.ts";
 import { PanelManager } from "./ui/panelManager.ts";
 import { StationPanel } from "./ui/stationPanel.ts";
+import { FleetOperationsController, type OperatingServicePathOption } from "./ui/fleetOperationsController.ts";
 import { LinePanel } from "./ui/linePanel.ts";
 import { TrainPanel } from "./ui/trainPanel.ts";
 import { DepotPanel } from "./ui/depotPanel.ts";
@@ -163,7 +164,7 @@ import {
 import { LoanStateOwner } from "./simulation/finance/loanStateOwner.ts";
 import { LayerManager } from "./map/layerManager.ts";
 import { checkTrainRules, trainConstructionRules, turnAngles } from "./domain/trainConstructionRules.ts";
-import { clampCars, defaultCars, DEFAULT_TRAIN_TYPE, normalizeTrainType, roundCost, trainCatalog, type TrainType } from "./domain/trainTypes.ts";
+import { defaultCars, DEFAULT_TRAIN_TYPE, normalizeTrainType, roundCost, trainCatalog, type TrainType } from "./domain/trainTypes.ts";
 import { LineRenderer, type LineRenderEntity } from "./map/lineRenderer.ts";
 import {
   StationRenderer,
@@ -1572,7 +1573,6 @@ let selectedTrainFleetId: string | null = null;
 let selectedTrainSetNumber: number | null = null;
 let selectedOperatingServiceId: string | null = null;
 let editingOperatingServiceId: string | null = null;
-let operatingServiceDraftPreset: StopPreset = "all";
 let operatingServiceMapEditActive = false;
 let operatingServiceMapEditInitialStops: string[] = [];
 let selectedColor = routeColors[0];
@@ -1639,6 +1639,78 @@ let selectedPlannedStationManager: { planId: string; stationId: string } | null 
 
 let selectedStationManagerId: string | null = null;
 let selectedOperationRouteId = "";
+/**
+ * 열차 편성·운행 계통·차량기지 패널의 그리기와 조작. 게임 상태는 접근자로 넘기고,
+ * 저장·지도·HUD 갱신은 아래 콜백이 맡는다(자세한 규칙은 src/ui/fleetOperationsController.ts).
+ */
+const fleetOperations = new FleetOperationsController<SaveState>({
+  state: {
+    getOperations: () => operationsState,
+    getNetwork: () => networkState,
+    getEconomy: () => financeState.economy,
+    setEconomy: (economy) => { financeState.economy = economy; },
+    getGameMode: () => metaState.current.mode,
+    getSlotId: () => metaState.current.slotId,
+    getCityId: () => metaState.current.cityId,
+    getCostMultiplier: () => cityConfigs[metaState.current.cityId].constructionMultiplier * difficultyConfigs[metaState.current.difficulty].costMultiplier,
+    getSubsidyRate: () => constructionSubsidyRate(),
+    hasActiveSession: () => hasActiveGameSession,
+    isDepotOperational: (depotId) => isDepotOperational(depotId),
+    getDepotExpansionsInFlight: () => depotExpansionsInFlight,
+  },
+  selection: {
+    getServiceId: () => selectedOperatingServiceId,
+    getFleetId: () => selectedTrainFleetId,
+    getSetNumber: () => selectedTrainSetNumber,
+    getOperationRouteId: () => selectedOperationRouteId,
+    getDepotId: () => selectedDepotManagerId,
+    setDepotId: (depotId) => { selectedDepotManagerId = depotId; },
+    getEditingServiceId: () => editingOperatingServiceId,
+    getSelectedRouteId: () => selectedRouteId,
+  },
+  rules: {
+    getRouteTrainType: (route) => routeTrainType(route),
+    getServiceOperation: (service) => getOperatingServiceOperation(service),
+    calculateForecast: (fleetSource) => calculateDemandResponsiveForecast(fleetSource),
+    getLatestDailyRecord: () => financeState.statistics.dailyRecords.at(-1),
+    getExpressConfig: (routeId) => getExpressConfig(routeId),
+    getPathOption: () => currentOperatingServicePathOption(),
+  },
+  ui: {
+    getTrainPanel: () => trainPanel,
+    getDepotPanel: () => depotPanel,
+    getTrainPanelContent: () => trainManagerContent,
+    getFacilityReadout: () => facilityReadout,
+    getCarCountInput: () => carCountInput,
+    getSetCountInput: () => setCountInput,
+    getServiceEditor: () => operatingServiceEditor,
+    getServiceStopList: () => operatingServiceStopList,
+    getServiceNameInput: () => operatingServiceNameInput,
+    isStopMapEditActive: () => operatingServiceMapEditActive,
+    renderStopMapOverlay: (service, changedStationId) => renderOperatingServiceMapOverlay(service, changedStationId),
+    renderStopMapEditChrome: (stopIds) => updateOperatingServiceMapEditChrome(stopIds),
+    setTool: (tool) => setTool(tool),
+    getActiveTool: () => activeTool,
+    updateExpressButton: () => updateExpressButton(),
+  },
+  runtime: {
+    requestStateSave: (kind) => requestStateSave(kind),
+    requestUpdate: (reason, selectedId) => requestUpdate(reason, selectedId),
+    requestUpdateDomains: (domains, selectedId) => requestUpdateDomains(domains, selectedId),
+    updateEconomyHud: () => updateEconomyHud(),
+    showToast: (message) => showToast(message),
+    showError: (message) => showError(message),
+    playFeedback: (kind) => playFeedback(kind),
+    openDecisionDialog: (message, warning, confirmLabel, action, intent, title) => openDecisionDialog(message, warning, confirmLabel, action, intent, title),
+    demolishDepots: (depotIds) => demolishDepots(depotIds),
+    pushHistory: () => pushHistory(),
+    recordUndoSnapshot: (snapshot) => { undoStack = [...undoStack, snapshot].slice(-maxHistory); },
+    clearRedo: () => { redoStack = []; },
+    captureSnapshot: () => cloneState(),
+    flushStateSave: () => flushStateSave(),
+    createId: (prefix) => createId(prefix),
+  },
+});
 let simSpeed = 0;
 let activeStatisticsTab: "overview" | "routes" | "stations" | "city" = "overview";
 let selectedStatisticsRouteId = "";
@@ -2107,27 +2179,17 @@ cancelLineManagerButton?.addEventListener("click", () => {
 openTrainManagerFromLineCardButton?.addEventListener("click", openTrainManagerModal);
 addOperatingServiceButton?.addEventListener("click", () => openOperatingServiceEditor());
 cancelOperatingServiceButton?.addEventListener("click", closeOperatingServiceEditor);
-operatingServicePathSelect?.addEventListener("change", () => renderOperatingServiceStopChoices());
+operatingServicePathSelect?.addEventListener("change", () => fleetOperations.renderStopChoices());
 editOperatingServiceStopsOnMapButton?.addEventListener("click", beginOperatingServiceMapEdit);
 cancelOperatingServiceMapEditButton?.addEventListener("click", cancelOperatingServiceMapEdit);
 applyOperatingServiceMapEditButton?.addEventListener("click", applyOperatingServiceMapEdit);
-operatingServiceStopList?.addEventListener("change", () => {
-  operatingServiceDraftPreset = "custom";
-  operatingServiceEditor?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => button.classList.remove("active"));
-  renderOperatingServiceStopChoices(
-    Array.from(operatingServiceStopList.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      .filter((input) => input.checked)
-      .map((input) => input.value),
-  );
-});
 operatingServiceEditor?.addEventListener("submit", (event) => {
   event.preventDefault();
   saveOperatingServiceEditor();
 });
 operatingServiceList?.addEventListener("click", handleOperatingServiceListClick);
-operatingServiceEditor?.querySelectorAll<HTMLButtonElement>("[data-service-preset]").forEach((button) => {
-  button.addEventListener("click", () => applyOperatingServicePreset(button.dataset.servicePreset as StopPreset));
-});
+// 정차역 목록·정차 프리셋 버튼은 편성/운행 컨트롤러가 한 번만 연결한다.
+fleetOperations.install();
 deleteOperatingServiceButton?.addEventListener("click", deleteSelectedOperatingService);
 closeTrainManagerButton?.addEventListener("click", closeTrainManagerModal);
 if (trainManagerDialog) bindBackdropDismiss(trainManagerDialog, closeTrainManagerModal);
@@ -2194,8 +2256,8 @@ menuReturnTitleButton?.addEventListener("click", () => {
 });
 menuResumeGameButton?.addEventListener("click", closeInGameMenu);
 
-buyTrainButton?.addEventListener("click", buyTrainsForSelectedRoute);
-expressButton?.addEventListener("click", toggleExpressForSelectedRoute);
+buyTrainButton?.addEventListener("click", () => fleetOperations.buyTrainsForSelectedRoute());
+expressButton?.addEventListener("click", () => fleetOperations.toggleExpressForSelectedRoute());
 analysisButton?.addEventListener("click", openAnalysisScreen);
 closeAnalysisButton?.addEventListener("click", closeAnalysisScreen);
 refreshAnalysisButton?.addEventListener("click", () => {
@@ -2210,7 +2272,7 @@ statisticsButton?.addEventListener("click", openStatisticsScreen);
 closeStatisticsButton?.addEventListener("click", closeStatisticsScreen);
 
 closeStationManagerButton?.addEventListener("click", closeStationManager);
-closeDepotManagerButton?.addEventListener("click", closeDepotManager);
+closeDepotManagerButton?.addEventListener("click", () => fleetOperations.closeDepotManager());
 newsButton?.addEventListener("click", openNewsScreen);
 closeNewsButton?.addEventListener("click", closeNewsScreen);
 newsFilter?.addEventListener("change", renderNewsFeed);
@@ -2902,7 +2964,7 @@ function activateMapSelection(data: MapSelectionData) {
     openStationManager(data.stationId);
   } else if (data.kind === "depot") {
     selectedDepotId = data.depotId;
-    openDepotManager(data.depotId);
+    fleetOperations.openDepotManager(data.depotId);
   } else if (data.kind === "route") {
     selectRoute(data.routeId);
     openLineManager();
@@ -2948,7 +3010,7 @@ const mapSelectionApplicationController = new MapSelectionApplicationController<
   clearSelection: () => {
     selectRoute(null);
     closeStationManager();
-    closeDepotManager();
+    fleetOperations.closeDepotManager();
   },
   openAlternatives: (candidates) => openMapTargetChoice(candidates),
   activateSelection: (selection) => {
@@ -3851,7 +3913,7 @@ function demolishBuiltAssets(selection: { routeHits: Map<string, Set<number>>; s
   const refund = Math.round(removedLength * baseCostPerKm * 0.35);
   financeState.economy = { ...financeState.economy, cash: financeState.economy.cash + refund, constructionSpent: Math.max(0, financeState.economy.constructionSpent - refund) };
   if (selectedStationManagerId && !stationIds.has(selectedStationManagerId)) closeStationManager();
-  if (selectedDepotManagerId && !depotIds.has(selectedDepotManagerId)) closeDepotManager();
+  if (selectedDepotManagerId && !depotIds.has(selectedDepotManagerId)) fleetOperations.closeDepotManager();
   if (selectedRouteId && !networkState.routes.some((route) => route.id === selectedRouteId)) selectedRouteId = networkState.routes[0]?.id ?? null;
   redoStack = [];
   requestStateSave("immediate");
@@ -8335,8 +8397,8 @@ function flushUpdates(selectedId?: string) {
     if (domains.has("active-panel")) {
       updateSelectedLinePanel();
       renderStationManagerIfOpen();
-      if (selectedDepotManagerId && depotManagerDialog && !depotManagerDialog.hidden) renderDepotManager();
-      if (trainManagerDialog && !trainManagerDialog.hidden) renderTrainManager();
+      if (selectedDepotManagerId && depotManagerDialog && !depotManagerDialog.hidden) fleetOperations.renderDepotManager();
+      if (trainManagerDialog && !trainManagerDialog.hidden) fleetOperations.renderTrainManager();
       if (statisticsScreen && !statisticsScreen.hidden) renderStatisticsScreen();
       refreshOperationSuggestions();
     }
@@ -8413,7 +8475,7 @@ function resetWorld() {
   selectedConnectionChoice = "merge";
   selectedColor = routeColors[0];
   draftRouteName = "";
-  operatingServiceDraftPreset = "all";
+  fleetOperations.resetPreset();
   networkState.reset();
   demandState.reset();
   demandRuntimeCache.invalidate();
@@ -8461,7 +8523,7 @@ function closeSlotScopedSurfaces() {
   closeLineManager();
   closeTrainManagerModal();
   closeStationManager();
-  closeDepotManager();
+  fleetOperations.closeDepotManager();
   if (constructionPreviewPanel) constructionPreviewPanel.hidden = true;
   if (routeSettingsCard) routeSettingsCard.hidden = true;
   document.body.classList.remove("construction-reviewing");
@@ -9006,15 +9068,6 @@ function getTrainServicePaths(route: RouteLine) {
   return paths.filter((path) => path.length > 1);
 }
 
-type OperatingServicePathOption = {
-  id: string;
-  label: string;
-  routeIds: string[];
-  branchIds: string[];
-  points: LatLng[];
-  stationIds: string[];
-};
-
 function serviceStationsAlongPath(points: LatLng[], routeIds: string[]) {
   return networkState.stations
     .filter((station) => station.connectedRouteIds.some((routeId) => routeIds.includes(routeId)))
@@ -9115,125 +9168,6 @@ function getOperatingServiceOperation(service: OperatingService, fleetSource = o
       speedKph: trainCatalog[fleet.trainType].speedKmh,
     })),
   });
-}
-
-function getFleetCapacityPerSet(fleet: TrainFleet) {
-  return trainCatalog[fleet.trainType].capacityPerCar * fleet.cars;
-}
-
-function getFleetMaintenanceCost(fleet: TrainFleet) {
-  return roundCost(trainCatalog[fleet.trainType].maintenancePerCar * fleet.cars * fleet.sets);
-}
-
-function updateFleetSetCount(fleet: TrainFleet, sets: number): TrainFleet {
-  const normalizedSets = Math.max(0, Math.round(sets));
-  const spec = trainCatalog[fleet.trainType];
-  return {
-    ...fleet,
-    sets: normalizedSets,
-    capacity: spec.capacityPerCar * fleet.cars * normalizedSets,
-    purchaseCost: spec.pricePerCar * fleet.cars * normalizedSets,
-    maintenanceCost: roundCost(spec.maintenancePerCar * fleet.cars * normalizedSets),
-  };
-}
-
-function buyTrainsForSelectedRoute() {
-  const routeId = selectedOperationRouteId || networkState.routes[0]?.id;
-  const route = networkState.routes.find((item) => item.id === routeId);
-  if (!route) {
-    setText(facilityReadout, "열차를 배정할 노선이 없습니다. 먼저 노선을 건설해 주세요.");
-    showToast("열차를 배정할 노선이 없습니다. 먼저 노선을 건설해 주세요.");
-    return;
-  }
-  const connectedDepotCapacity = networkState.depots
-    .filter((depot) => isDepotOperational(depot.id) && depot.connectedRouteIds.includes(route.id))
-    .reduce((sum, depot) => sum + depot.capacity, 0);
-  const currentSets = operationsState.fleets.filter((fleet) => fleet.routeId === route.id).reduce((sum, fleet) => sum + fleet.sets, 0);
-  const trainType = routeTrainType(route);
-  const cars = clampCars(trainType, Number(carCountInput?.value ?? defaultCars(trainType)));
-  const sets = clampInteger(Number(setCountInput?.value ?? 1), 1, 30);
-  if (connectedDepotCapacity === 0) {
-    setText(facilityReadout, "차량기지가 노선과 연결되지 않았습니다. 기지 경계를 노선 가까이에 지정해 주세요.");
-    showToast("차량기지가 노선과 연결되지 않았습니다. 기지 경계를 노선 가까이에 지정해 주세요.");
-    return;
-  }
-  if (currentSets + sets > connectedDepotCapacity) {
-    const available = Math.max(0, connectedDepotCapacity - currentSets);
-    setText(facilityReadout, `차량기지 수용량이 부족합니다. 현재 추가 가능한 편성은 ${available}개입니다.`);
-    showToast(`차량기지 수용량이 부족합니다. 구매 수량을 ${available}편성 이하로 줄이거나 기지를 확장해 주세요.`);
-    return;
-  }
-
-  const spec = trainCatalog[trainType];
-  pushHistory();
-  operationsState.fleets = [
-    ...operationsState.fleets,
-    {
-      id: createId("fleet"),
-      routeId: route.id,
-      trainType,
-      cars,
-      sets,
-      capacity: spec.capacityPerCar * cars * sets,
-      purchaseCost: Math.round(spec.pricePerCar * cars * sets),
-      maintenanceCost: roundCost(spec.maintenancePerCar * cars * sets),
-    },
-  ];
-  const latestFleet = operationsState.fleets[operationsState.fleets.length - 1];
-  financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - latestFleet.purchaseCost, trainSpent: financeState.economy.trainSpent + latestFleet.purchaseCost };
-  playFeedback("confirm");
-  redoStack = [];
-  requestStateSave();
-  requestUpdate("fleet-service", route.id);
-}
-
-function toggleExpressForSelectedRoute() {
-  const routeId = selectedOperationRouteId || networkState.routes[0]?.id;
-  if (!routeId) {
-    setText(facilityReadout, "급행을 설정할 노선 필요");
-    return;
-  }
-
-  const existing = getExpressConfig(routeId);
-  const routeStationIds = networkState.stations
-    .filter((station) => station.connectedRouteIds.includes(routeId))
-    .map((station) => station.id);
-  if (!existing.unlocked) {
-    pushHistory();
-    operationsState.expressConfigs = replaceExpressConfigForRoute(operationsState.expressConfigs, routeId, {
-      ...existing,
-      unlocked: true,
-      enabled: true,
-      stopStationIds: normalizeServiceStops(routeStationIds, []),
-    });
-    setTool("expressStop");
-  } else if (existing.enabled && activeTool !== "expressStop") {
-    // Keep the service running while opening the stop editor.
-    setTool("expressStop");
-    return;
-  } else if (existing.enabled) {
-    pushHistory();
-    operationsState.expressConfigs = operationsState.expressConfigs.map((config) => (config.routeId === routeId ? { ...config, enabled: false } : config));
-    setTool("pan");
-  } else {
-    pushHistory();
-    operationsState.expressConfigs = operationsState.expressConfigs.map((config) => (config.routeId === routeId ? { ...config, enabled: true } : config));
-    setTool("expressStop");
-  }
-  const enabled = operationsState.expressConfigs.find((config) => config.routeId === routeId)?.enabled ?? !existing.enabled;
-  networkState.routes = networkState.routes.map((route) =>
-    route.id === routeId
-      ? {
-          ...route,
-          expressServiceEnabled: enabled,
-          servicePatterns: (route.servicePatterns ?? []).map((pattern) => (pattern.kind === "express" ? { ...pattern, enabled } : pattern)),
-        }
-      : route,
-  );
-  redoStack = [];
-  requestStateSave();
-  updateExpressButton();
-  requestUpdate("express-stops", routeId);
 }
 
 function toggleExpressStopAt(point: L.Point) {
@@ -9885,7 +9819,7 @@ function focusDepotOnMap(depotId: string, openManager = false) {
       { padding: [56, 56], maxZoom: 16, animate: true },
     );
   }
-  if (openManager) openDepotManager(depot.id);
+  if (openManager) fleetOperations.openDepotManager(depot.id);
   return true;
 }
 
@@ -10902,70 +10836,6 @@ function handleStationManagerClick(event: Event, forcedAction?: string) {
   showToast("역 이름을 저장했습니다.");
 }
 
-function openDepotManager(depotId: string) {
-  const depot = networkState.depots.find((item) => item.id === depotId);
-  if (!depot || !depotPanel) return;
-  selectedDepotManagerId = depot.id;
-  renderDepotManager();
-}
-
-function closeDepotManager() {
-  depotPanel?.close();
-}
-
-function renderDepotManager() {
-  const depot = networkState.depots.find((item) => item.id === selectedDepotManagerId);
-  if (!depot || !depotPanel) {
-    closeDepotManager();
-    return;
-  }
-  const connectedRoutes = depot.connectedRouteIds.map((id) => networkState.routes.find((route) => route.id === id)).filter(Boolean) as RouteLine[];
-  const assignedSets = operationsState.fleets
-    .filter((fleet) => depot.connectedRouteIds.includes(fleet.routeId))
-    .reduce((sum, fleet) => sum + fleet.sets, 0);
-  const operational = isDepotOperational(depot.id);
-  const expansion = getCurrentDepotExpansionQuote(depot);
-  const availableSets = Math.max(0, depot.capacity - assignedSets);
-  depotPanel.renderView({
-    entityId: depot.id,
-    title: depot.name,
-    operational,
-    level: depot.level,
-    area: depot.areaHa.toFixed(1),
-    capacity: depot.capacity,
-    assignedSets,
-    availableSets,
-    maintenance: formatCost(depot.maintenanceCost),
-    routes: connectedRoutes.map((route) => ({ name: route.name, color: route.color })),
-    maxLevel: maxDepotLevel,
-    expansionCost: formatCost(expansion.cost),
-    expansionDisabled: Boolean(expansion.reason),
-    expansionDescription: expansion.reason ?? `레벨 ${depot.level} → ${expansion.nextLevel} · ${depot.capacity} → ${calculateDepotCapacity(depot.areaHa, expansion.nextLevel)}편성 · 즉시 반영`,
-  }, handleDepotManagerClick);
-}
-
-function handleDepotManagerClick(event: Event) {
-  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-depot-manager-action]");
-  const action = target?.dataset.depotManagerAction;
-  if (!action || !selectedDepotManagerId) return;
-  const depot = networkState.depots.find((item) => item.id === selectedDepotManagerId);
-  if (!depot) return;
-  if (action === "delete") {
-    openDecisionDialog(
-      `“${depot.name}” 차량기지를 철거할까요?`,
-      `${depot.connectedRouteIds.length > 0 ? `연결 노선 ${depot.connectedRouteIds.length}개의 차량기지 참조가 해제됩니다.` : "차량기지와 관련 공사 참조를 정리합니다."}`,
-      "차량기지 철거",
-      () => {
-        closeDepotManager();
-        demolishDepots([depot.id]);
-      },
-    );
-    return;
-  }
-  if (action !== "expand") return;
-  requestDepotExpansion(depot.id);
-}
-
 function demolishDepots(depotIdsToRemove: string[]) {
   const removedIds = new Set(depotIdsToRemove);
   if (removedIds.size === 0) return;
@@ -11791,10 +11661,6 @@ function calculateStationServiceDemand(
   });
 }
 
-type DemandResponsiveForecast = OperatingForecast & {
-  captureRate: number;
-};
-
 function calculateDemandResponsiveForecast(
   fleetSource = operationsState.fleets,
   fare = financeState.economy.fare,
@@ -12170,7 +12036,7 @@ const financeDialogController = new FinanceDialogController(
     repayLoan,
     calculateAutoFare,
     calculateDemandResponsiveForecast,
-    renderOperatingForecastComparison,
+    renderOperatingForecastComparison: (forecast) => renderOperatingForecastTable(forecast, financeState.statistics.dailyRecords.at(-1)),
     formatCost,
     formatSignedCost,
     updateEconomyHud,
@@ -12370,86 +12236,6 @@ function updateExpressButton() {
   const label = config?.unlocked ? (config.enabled ? "급행중" : "급행") : "급행 해금";
   if (expressButtonLabel) expressButtonLabel.textContent = label;
   else expressButton.textContent = label;
-}
-
-function getCurrentDepotExpansionQuote(depot: Depot) {
-  return getDepotExpansionQuote(depot, {
-    mode: metaState.current.mode,
-    // 견적은 사업비와 자금을 비교하므로, 국비 보조를 뺀 실부담 기준으로 자금을 환산해 넘긴다.
-    cash: financeState.economy.cash / Math.max(0.01, 1 - constructionSubsidyRate()),
-    costMultiplier: cityConfigs[metaState.current.cityId].constructionMultiplier * difficultyConfigs[metaState.current.difficulty].costMultiplier,
-    operational: isDepotOperational(depot.id),
-    busy: depotExpansionsInFlight.size > 0,
-  });
-}
-
-function requestDepotExpansion(id: string) {
-  const depot = networkState.depots.find((item) => item.id === id);
-  if (!depot) return;
-  const quote = getCurrentDepotExpansionQuote(depot);
-  if (quote.reason) { showToast(quote.reason); renderDepotManager(); return; }
-  const expected = { level: depot.level, cost: quote.cost, slotId: metaState.current.slotId };
-  closeDepotManager();
-  openDecisionDialog(
-    `“${depot.name}” 차량기지를 레벨 ${depot.level} → ${quote.nextLevel}로 확장할까요?`,
-    `사업비 ${formatCost(quote.cost)}${constructionSubsidyRate() > 0 ? ` (국비 −${formatCost(constructionSubsidy(quote.cost, constructionSubsidyRate()))})` : ""} · 확장 후 잔액 ${formatCost(financeState.economy.cash - subsidizedCost(quote.cost))}. ` +
-      `수용량 ${depot.capacity} → ${calculateDepotCapacity(depot.areaHa, quote.nextLevel)}편성 · 월 유지비 ${formatCost(depot.maintenanceCost)} → ${formatCost(calculateDepotMaintenance(depot.areaHa, quote.nextLevel))}. ` +
-      "기존 부지의 설비 개량으로 즉시 반영하며 운행을 유지합니다. 저장 완료 후 실행 취소할 수 있습니다.",
-    `${formatCost(quote.cost)} · 확장 확정`,
-    () => { void expandDepot(id, expected); },
-    "build",
-  );
-}
-
-async function expandDepot(id: string, expected?: { level: number; cost: number; slotId: string }): Promise<boolean> {
-  const depot = networkState.depots.find((item) => item.id === id);
-  if (!depot || !hasActiveGameSession || depotExpansionsInFlight.size > 0) return false;
-  const quote = getCurrentDepotExpansionQuote(depot);
-  if (expected && (expected.slotId !== metaState.current.slotId || expected.level !== depot.level || expected.cost !== quote.cost)) {
-    showToast("기지 또는 비용이 변경됐습니다. 확장 내용을 다시 검토해 주세요.");
-    renderDepotManager();
-    return false;
-  }
-  if (quote.reason) { showToast(quote.reason); renderDepotManager(); return false; }
-  const before = cloneState();
-  const slotId = metaState.current.slotId;
-  const cityId = metaState.current.cityId;
-  depotExpansionsInFlight.add(id);
-  try {
-    networkState.depots = networkState.depots.map((item) => item.id !== id ? item : {
-      ...item, level: quote.nextLevel,
-      capacity: calculateDepotCapacity(item.areaHa, quote.nextLevel),
-      maintenanceCost: calculateDepotMaintenance(item.areaHa, quote.nextLevel),
-      constructionCost: (item.constructionCost ?? 0) + quote.cost,
-    });
-    financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - subsidizedCost(quote.cost), constructionSpent: financeState.economy.constructionSpent + subsidizedCost(quote.cost) };
-    requestUpdateDomains(["capacity", "finance", "hud-finance", "hud-status", "active-panel"]);
-    await flushStateSave();
-    if (!hasActiveGameSession || metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return false;
-    undoStack = [...undoStack, before].slice(-maxHistory);
-    redoStack = [];
-    showToast("차량기지를 확장했습니다.");
-    playFeedback("build");
-    return true;
-  } catch (error) {
-    if (!hasActiveGameSession || metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return false;
-    networkState.depots = networkState.depots.map((item) => item.id !== id ? item : {
-      ...item, level: depot.level, capacity: depot.capacity, maintenanceCost: depot.maintenanceCost, constructionCost: depot.constructionCost,
-    });
-    financeState.economy = { ...financeState.economy, cash: financeState.economy.cash + quote.cost, constructionSpent: financeState.economy.constructionSpent - quote.cost };
-    let message = "확장을 저장하지 못해 기지와 비용을 복구했습니다.";
-    try { await flushStateSave(); }
-    catch { message += " 복구 상태 저장도 실패했습니다. 저장 장치를 확인해 주세요."; }
-    showError(message);
-    console.error("[depot] 확장 저장 실패", error);
-    return false;
-  } finally {
-    depotExpansionsInFlight.delete(id);
-    if (hasActiveGameSession && metaState.current.slotId === slotId && metaState.current.cityId === cityId) {
-      requestUpdateDomains(["capacity", "finance", "hud-finance", "hud-status", "active-panel"]);
-      renderDepotManager();
-    }
-  }
 }
 
 function updateHud(selectedId?: string) {
@@ -12779,7 +12565,7 @@ function renderOperatingServiceMapOverlay(service?: OperatingService, changedSta
       }),
     }).addTo(layer);
     if (operatingServiceMapEditActive) {
-      marker.on("click", () => toggleOperatingServiceMapStation(stationId));
+      marker.on("click", () => fleetOperations.toggleStopOnMap(stationId));
     }
     if (!stop) continue;
     const stationIndex = service.stationIds.indexOf(stationId);
@@ -12815,13 +12601,7 @@ function renderOperatingServiceList(routeId: string) {
   if (operatingServiceTrainAction) operatingServiceTrainAction.hidden = !selectedOperatingServiceId;
 }
 
-function getOperatingServiceDraftStopIds() {
-  return Array.from(operatingServiceStopList?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])
-    .filter((input) => input.checked)
-    .map((input) => input.value);
-}
-
-function updateOperatingServiceMapEditChrome(stopIds = getOperatingServiceDraftStopIds()) {
+function updateOperatingServiceMapEditChrome(stopIds = fleetOperations.draftStopIds()) {
   const option = currentOperatingServicePathOption();
   const stopCount = option ? option.stationIds.filter((id) => stopIds.includes(id)).length : 0;
   setText(operatingServiceMapEditCount, `정차 ${stopCount} · 통과 ${Math.max(0, (option?.stationIds.length ?? 0) - stopCount)}`);
@@ -12856,14 +12636,14 @@ function beginOperatingServiceMapEdit() {
   }
   setTool("pan");
   operatingServiceMapEditActive = true;
-  operatingServiceMapEditInitialStops = getOperatingServiceDraftStopIds();
+  operatingServiceMapEditInitialStops = fleetOperations.draftStopIds();
   document.body.classList.add("operating-service-map-editing");
   if (operatingServiceMapEditBar) operatingServiceMapEditBar.hidden = false;
   if (operatingServicePathSelect) operatingServicePathSelect.disabled = true;
   updateOperatingServiceMapEditChrome(operatingServiceMapEditInitialStops);
   hudRenderer.update("tool", `${operatingServiceNameInput?.value.trim() || "운행 계통"} · 정차역 편집`);
   setHint(["역을 터치해 정차·통과 전환", "빈 지도를 드래그해 이동"]);
-  renderOperatingServiceStopChoices(operatingServiceMapEditInitialStops);
+  fleetOperations.renderStopChoices(operatingServiceMapEditInitialStops);
   playFeedback("select");
 }
 
@@ -12871,37 +12651,17 @@ function cancelOperatingServiceMapEdit() {
   if (!operatingServiceMapEditActive) return;
   const initialStops = [...operatingServiceMapEditInitialStops];
   finishOperatingServiceMapEdit();
-  renderOperatingServiceStopChoices(initialStops);
+  fleetOperations.renderStopChoices(initialStops);
   showToast("지도 정차역 변경을 취소했습니다.");
 }
 
 function applyOperatingServiceMapEdit() {
   if (!operatingServiceMapEditActive) return;
-  const stops = getOperatingServiceDraftStopIds();
+  const stops = fleetOperations.draftStopIds();
   finishOperatingServiceMapEdit();
-  renderOperatingServiceStopChoices(stops);
+  fleetOperations.renderStopChoices(stops);
   showToast(`정차 ${stops.length}개를 계통 초안에 적용했습니다.`);
   playFeedback("confirm");
-}
-
-function toggleOperatingServiceMapStation(stationId: string) {
-  if (!operatingServiceMapEditActive) return;
-  const option = currentOperatingServicePathOption();
-  if (!option) return;
-  const station = networkState.stations.find((item) => item.id === stationId);
-  const result = toggleOperatingServiceStop(option.stationIds, getOperatingServiceDraftStopIds(), stationId);
-  if (result.locked) {
-    showToast(`${station?.name ?? "기점·종점"}은 필수 정차역입니다.`);
-    playFeedback("select");
-    return;
-  }
-  if (!result.changed) return;
-  operatingServiceDraftPreset = "custom";
-  operatingServiceEditor?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => button.classList.remove("active"));
-  renderOperatingServiceStopChoices(result.stopStationIds, stationId);
-  const isStop = result.stopStationIds.includes(stationId);
-  showToast(`${station?.name ?? stationId} · ${isStop ? "정차" : "통과"}`);
-  playFeedback("select");
 }
 
 function closeOperatingServiceEditor() {
@@ -12930,62 +12690,21 @@ function openOperatingServiceEditor(serviceId?: string) {
     : options[0]?.id ?? "";
   operatingServicePathSelect.value = selectedOptionId;
   setEditableValue(operatingServiceNameInput, service?.name ?? `${route.name} 계통 ${operationsState.services.filter((item) => item.ownerRouteId === route.id).length + 1}`);
-  operatingServiceDraftPreset = service?.preset ?? "all";
+  fleetOperations.selectPreset(service?.preset ?? "all");
   rightLineControlCard?.classList.add("service-mode");
   setText(lineManagerTitle, service ? "운행 계통 관리" : "운행 계통 추가");
   if (selectedLineTitle) selectedLineTitle.textContent = service?.name ?? "새 운행 계통";
   if (selectedLineMeta) selectedLineMeta.textContent = service ? `${service.stopStationIds.length}개 역 정차 · ${service.routeIds.length}개 노선 경유` : "경로와 정차역을 설정하세요";
-  operatingServiceEditor.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => button.classList.toggle("active", button.dataset.servicePreset === operatingServiceDraftPreset));
   setText(operatingServiceEditorTitle, service ? `${service.name} 관리` : "새 운행 계통");
   if (deleteOperatingServiceButton) deleteOperatingServiceButton.hidden = !service;
   operatingServiceEditor.hidden = false;
-  renderOperatingServiceStopChoices(service?.stopStationIds);
+  fleetOperations.renderStopChoices(service?.stopStationIds);
 }
 
 function currentOperatingServicePathOption() {
   const routeId = selectedRouteId;
   if (!routeId) return undefined;
   return getOperatingServicePathOptions(routeId).find((option) => option.id === operatingServicePathSelect?.value);
-}
-
-function renderOperatingServiceStopChoices(selectedStopIds?: string[], changedStationId?: string) {
-  const option = currentOperatingServicePathOption();
-  if (!operatingServiceStopList || !option) {
-    if (operatingServiceStopList) operatingServiceStopList.innerHTML = `<p class="game-inspector__note">선택 가능한 경로가 없습니다.</p>`;
-    return;
-  }
-  const transferIds = new Set(networkState.transfers.flatMap((transfer) => transfer.stationIds));
-  const selectedStops = selectedStopIds ?? applyStopPreset(operatingServiceDraftPreset, option.stationIds, transferIds);
-  const stops = option.stationIds.filter((id, index) => selectedStops.includes(id) || index === 0 || index === option.stationIds.length - 1);
-  operatingServiceStopList.innerHTML = option.stationIds.map((stationId, index) => {
-    const station = networkState.stations.find((item) => item.id === stationId);
-    const terminal = index === 0 || index === option.stationIds.length - 1;
-    return `<label class="game-check game-stop-item"><input type="checkbox" value="${stationId}" ${stops.includes(stationId) || terminal ? "checked" : ""} ${terminal ? "disabled" : ""}/><span>${escapeHtml(station?.name ?? stationId)}</span><small>${terminal ? "기점·종점 (필수)" : transferIds.has(stationId) ? "환승역" : "통과 가능"}</small></label>`;
-  }).join("");
-  updateOperatingServiceMapEditChrome(stops);
-  const preview: OperatingService = {
-    id: editingOperatingServiceId ?? "preview",
-    name: operatingServiceNameInput?.value ?? "preview",
-    ownerRouteId: selectedRouteId ?? "",
-    routeIds: option.routeIds,
-    branchIds: option.branchIds,
-    pathOptionId: option.id,
-    pathCoordinates: option.points.map((point) => [point.lat, point.lng]),
-    stationIds: option.stationIds,
-    stopStationIds: stops,
-    preset: operatingServiceDraftPreset,
-    createdAt: Date.now(),
-  };
-  renderOperatingServiceMapOverlay(preview, changedStationId);
-}
-
-function applyOperatingServicePreset(preset: StopPreset) {
-  operatingServiceDraftPreset = preset;
-  operatingServiceEditor?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.servicePreset === preset);
-    button.setAttribute("aria-pressed", String(button.dataset.servicePreset === preset));
-  });
-  renderOperatingServiceStopChoices();
 }
 
 function saveOperatingServiceEditor() {
@@ -13010,7 +12729,7 @@ function saveOperatingServiceEditor() {
     pathCoordinates: option.points.map((point) => [roundCoord(point.lat), roundCoord(point.lng)]),
     stationIds: option.stationIds,
     stopStationIds,
-    preset: operatingServiceDraftPreset,
+    preset: fleetOperations.draftPreset,
     createdAt: existing?.createdAt ?? Date.now(),
   };
   pushHistory();
@@ -13250,231 +12969,12 @@ function openTrainManagerForFleet(fleetId: string, setNumber: number) {
 
 function showTrainManagerModal() {
   if (!trainPanel) return;
-  renderTrainManager();
+  fleetOperations.renderTrainManager();
   playFeedback("select");
 }
 
 function closeTrainManagerModal() {
   trainPanel?.close();
-}
-
-type OperatingComparisonMetric = "demand" | "captureRate" | "crowding" | "waitMin" | "satisfaction" | "revenue" | "netProfit";
-
-function operatingMetricText(metric: OperatingComparisonMetric, value: number | undefined) {
-  if (value === undefined || !Number.isFinite(value)) return "-";
-  if (metric === "demand") return `${Math.round(value).toLocaleString("ko-KR")}명`;
-  if (metric === "captureRate") return `${Math.round(value * 100)}%`;
-  if (metric === "crowding") return `${Math.round(value * 100)}%`;
-  if (metric === "waitMin") return `${value.toFixed(1)}분`;
-  if (metric === "satisfaction") return `${Math.round(value)}점`;
-  if (metric === "revenue") return formatCost(value);
-  return formatSignedCost(value);
-}
-
-function renderOperatingForecastComparison(forecast: DemandResponsiveForecast) {
-  const confirmed = financeState.statistics.dailyRecords.at(-1);
-  const confirmedValues = {
-    demand: confirmed?.passengers,
-    captureRate: confirmed?.captureRate,
-    crowding: confirmed?.crowding,
-    waitMin: confirmed?.waitMin,
-    satisfaction: confirmed?.satisfaction,
-    revenue: confirmed?.revenue,
-    netProfit: confirmed ? confirmed.revenue - confirmed.expenses : undefined,
-  };
-  const forecastValues = {
-    demand: forecast.demand,
-    captureRate: forecast.captureRate,
-    crowding: forecast.crowding,
-    waitMin: forecast.waitMin,
-    satisfaction: forecast.satisfaction,
-    revenue: forecast.revenue,
-    netProfit: forecast.netProfit,
-  };
-  const labels: Record<OperatingComparisonMetric, string> = {
-    demand: "실제 이용객",
-    captureRate: "철도 이용 전환율",
-    crowding: "혼잡도",
-    waitMin: "대기시간",
-    satisfaction: "만족도",
-    revenue: "운임 수익",
-    netProfit: "순이익",
-  };
-  return `<section class="dg-panel__section" aria-label="운영 설정 예상 효과">
-    <h3 class="dg-panel__section-label">운영 예상 효과</h3>
-    <p class="game-inspector__note">경로는 유지하고 수송력만 다시 계산합니다.</p>
-    <table class="dg-table">
-      <thead><tr><th scope="col">지표</th><th scope="col" class="dg-num">전일 확정</th><th scope="col" class="dg-num">현재 예상</th></tr></thead>
-      <tbody>${(Object.keys(labels) as Array<keyof typeof labels>).map((metric) => `
-        <tr><th scope="row">${labels[metric]}</th><td class="dg-num">${operatingMetricText(metric, confirmedValues[metric])}</td><td class="dg-num" data-operating-forecast="${metric}">${operatingMetricText(metric, forecastValues[metric])}</td></tr>`).join("")}
-      </tbody>
-    </table>
-  </section>`;
-}
-
-function updateOperatingForecastComparison(forecast: DemandResponsiveForecast) {
-  for (const metric of ["demand", "captureRate", "crowding", "waitMin", "satisfaction", "revenue", "netProfit"] as const) {
-    const element = trainManagerContent?.querySelector<HTMLElement>(`[data-operating-forecast="${metric}"]`);
-    setText(element ?? null, operatingMetricText(metric, forecast[metric]));
-  }
-}
-
-function renderTrainManager() {
-  if (!trainPanel) return;
-  const service = operationsState.services.find((item) => item.id === selectedOperatingServiceId);
-  const route = networkState.routes.find((item) => item.id === service?.ownerRouteId);
-  if (!route || !service) {
-    trainPanel.render("none", `<div class="dg-panel__body"><p class="dg-panel__section game-inspector__note">선택된 운행 계통이 없습니다.</p></div>`, handleTrainPanelClick, handleTrainPanelChange);
-    return;
-  }
-
-  const routeFleets = operationsState.fleets.filter((fleet) => fleet.serviceId === service.id);
-  const totalSets = routeFleets.reduce((sum, f) => sum + f.sets, 0);
-  const connectedDepotCapacity = networkState.depots
-    .filter((depot) => isDepotOperational(depot.id) && depot.connectedRouteIds.some((routeId) => service.routeIds.includes(routeId)))
-    .reduce((sum, depot) => sum + depot.capacity, 0);
-  const operation = getOperatingServiceOperation(service);
-  const selectedFleet = routeFleets.find((fleet) => fleet.id === selectedTrainFleetId);
-  const operatingForecast = calculateDemandResponsiveForecast();
-  const routeType = routeTrainType(route);
-  const defaultSpec = trainCatalog[routeType];
-  const routeDefaultCars = defaultCars(routeType);
-  trainPanel.renderView({
-    entityId: service.id,
-    serviceName: service.name,
-    color: route.color,
-    selectedTrain: selectedFleet ? `${trainCatalog[selectedFleet.trainType].label} · ${selectedFleet.cars}량${selectedTrainSetNumber ? ` · ${selectedTrainSetNumber}편성` : ""}` : undefined,
-    operating: operation.enabled,
-    totalSets,
-    headway: operation.headwayMin > 0 ? `${operation.headwayMin.toFixed(1)}분` : "-",
-    hourlyCapacity: operation.hourlyCapacity,
-    stopCount: service.stopStationIds.length,
-    depotCapacity: connectedDepotCapacity,
-    forecastHtml: renderOperatingForecastComparison(operatingForecast),
-    fleets: routeFleets.map((fleet) => {
-      const spec = trainCatalog[fleet.trainType];
-      return {
-        id: fleet.id,
-        label: spec.label,
-        cars: fleet.cars,
-        capacity: spec.capacityPerCar * fleet.cars,
-        speedKmh: spec.speedKmh,
-        sets: fleet.sets,
-        addCost: formatCost(Math.round(spec.pricePerCar * fleet.cars)),
-      };
-    }),
-    // 선택 상자의 기본값(노선 차종 기본 편성)과 같은 구입비
-    addCost: formatCost(Math.round(defaultSpec.pricePerCar * routeDefaultCars)),
-    trainTypeLabel: defaultSpec.label,
-    trainTypeSummary: `${defaultSpec.capacityPerCar}명/량 · ${defaultSpec.speedKmh}km/h · ${defaultSpec.minCars}~${defaultSpec.maxCars}량`,
-    carOptions: Array.from({ length: defaultSpec.maxCars - defaultSpec.minCars + 1 }, (_, index) => defaultSpec.minCars + index),
-    defaultCars: routeDefaultCars,
-  }, handleTrainPanelClick, handleTrainPanelChange);
-}
-
-function handleTrainPanelChange(event: Event) {
-  const target = event.target as HTMLSelectElement;
-  if (target.id !== "modalCarCountSelect") return;
-  const service = operationsState.services.find((item) => item.id === selectedOperatingServiceId);
-  const route = networkState.routes.find((item) => item.id === service?.ownerRouteId);
-  if (!route || !service) return;
-  const trainType = routeTrainType(route);
-  const cars = clampCars(trainType, Number(document.querySelector<HTMLSelectElement>("#modalCarCountSelect")?.value ?? defaultCars(trainType)));
-  const spec = trainCatalog[trainType];
-  setText(document.querySelector<HTMLElement>("#modalAddFleetButton [data-add-cost]"), formatCost(Math.round(spec.pricePerCar * cars)));
-  const previewFleet: TrainFleet = {
-    id: "forecast-preview",
-    routeId: route.id,
-    serviceId: service.id,
-    trainType,
-    cars,
-    sets: 1,
-    capacity: spec.capacityPerCar * cars,
-    purchaseCost: spec.pricePerCar * cars,
-    maintenanceCost: roundCost(spec.maintenancePerCar * cars),
-  };
-  updateOperatingForecastComparison(calculateDemandResponsiveForecast([...operationsState.fleets, previewFleet]));
-}
-
-function handleTrainPanelClick(event: Event) {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
-  if (!button) return;
-  const service = operationsState.services.find((item) => item.id === selectedOperatingServiceId);
-  const route = networkState.routes.find((item) => item.id === service?.ownerRouteId);
-  if (!route || !service) return;
-  const connectedDepotCapacity = networkState.depots
-    .filter((depot) => isDepotOperational(depot.id) && depot.connectedRouteIds.some((routeId) => service.routeIds.includes(routeId)))
-    .reduce((sum, depot) => sum + depot.capacity, 0);
-  if (button.dataset.fleetStep === "1") {
-    const fleet = operationsState.fleets.find((item) => item.id === button.dataset.fleetId);
-    if (!fleet) return;
-    const currentRouteSets = operationsState.fleets.filter((item) => item.serviceId === service.id).reduce((sum, item) => sum + item.sets, 0);
-    if (currentRouteSets >= connectedDepotCapacity) {
-      showToast("차량기지 수용량이 부족합니다. 기지를 확장하거나 연결 상태를 확인하세요.");
-      return;
-    }
-    const purchaseCost = Math.round(trainCatalog[fleet.trainType].pricePerCar * fleet.cars);
-    if (metaState.current.mode === "career" && purchaseCost > financeState.economy.cash) {
-      showToast(`편성 구입 자금이 ${formatCost(purchaseCost - financeState.economy.cash)} 부족합니다.`);
-      return;
-    }
-    pushHistory();
-    operationsState.fleets = operationsState.fleets.map((item) => item.id === fleet.id ? updateFleetSetCount(item, item.sets + 1) : item);
-    financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - purchaseCost, trainSpent: financeState.economy.trainSpent + purchaseCost };
-    redoStack = [];
-    requestStateSave();
-    renderTrainManager();
-    requestUpdate("fleet-service", route.id);
-    showToast(`${service.name}에 열차 1편성을 추가했습니다.`);
-    return;
-  }
-  if (button.dataset.fleetStep === "-1") {
-    const fleet = operationsState.fleets.find((item) => item.id === button.dataset.fleetId);
-    if (!fleet) return;
-    pushHistory();
-    operationsState.fleets = fleet.sets > 1
-      ? operationsState.fleets.map((item) => item.id === fleet.id ? updateFleetSetCount(item, item.sets - 1) : item)
-      : operationsState.fleets.filter((item) => item.id !== fleet.id);
-    redoStack = [];
-    requestStateSave();
-    renderTrainManager();
-    requestUpdate("fleet-service", route.id);
-    showToast(`${service.name}의 열차 편성을 감축했습니다.`);
-    return;
-  }
-  if (button.dataset.trainAction !== "add") return;
-  const trainType = routeTrainType(route);
-  const cars = clampCars(trainType, Number(document.querySelector<HTMLSelectElement>("#modalCarCountSelect")?.value ?? defaultCars(trainType)));
-  const spec = trainCatalog[trainType];
-  const currentRouteSets = operationsState.fleets.filter((fleet) => fleet.serviceId === service.id).reduce((sum, fleet) => sum + fleet.sets, 0);
-  if (currentRouteSets >= connectedDepotCapacity) {
-    showToast("차량기지 수용량이 부족합니다. 기지를 확장하거나 연결 상태를 확인하세요.");
-    return;
-  }
-  const purchaseCost = Math.round(spec.pricePerCar * cars);
-    if (metaState.current.mode === "career" && purchaseCost > financeState.economy.cash) {
-    showToast(`편성 구입 자금이 ${formatCost(purchaseCost - financeState.economy.cash)} 부족합니다.`);
-    return;
-  }
-  pushHistory();
-  operationsState.replaceFleets([...operationsState.fleets, {
-    id: createId("fleet"),
-    routeId: route.id,
-    serviceId: service.id,
-    trainType,
-    cars,
-    sets: 1,
-    capacity: spec.capacityPerCar * cars,
-    purchaseCost,
-    maintenanceCost: roundCost(spec.maintenancePerCar * cars),
-  }]);
-  financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - purchaseCost, trainSpent: financeState.economy.trainSpent + purchaseCost };
-  redoStack = [];
-  requestStateSave();
-  renderTrainManager();
-  requestUpdate("fleet-service", route.id);
-  playFeedback("confirm");
-  showToast(`${service.name}에 신규 ${cars}량 ${spec.label} 1편성을 배정했습니다.`);
 }
 
 /** keepOpen: 이름 칸 엔터 저장처럼 창을 닫지 않고 저장만 한다. */
@@ -15564,19 +15064,6 @@ function calculatePolygonAreaHa(points: LatLng[]) {
     area += projected[i].x * next.y - next.x * projected[i].y;
   }
   return Math.round((Math.abs(area) / 2 / 10000) * 10) / 10;
-}
-
-function calculateDepotCapacity(areaHa: number, level: number) {
-  return Math.max(4, Math.floor(areaHa * 3.2) + level * 4);
-}
-
-/**
- * 차량기지 월 유지비(억). 정산은 하루에 1/30씩 뺀다.
- * 예전 식(면적 × 95 + 레벨 × 420)을 매일 빼서 18ha 기지 하나가 하루 운임 수입의 수백 배였다(2026-10-11 조정).
- * 지금은 18ha·레벨 1 기지가 월 약 7.8억(하루 약 0.26억) — 열차 1량 하루 운영비(중전철 0.008억)와 같은 크기.
- */
-function calculateDepotMaintenance(areaHa: number, level: number) {
-  return Math.round((areaHa * 0.36 + level * 1.2) * 100) / 100;
 }
 
 function polylinePixelLength(points: L.Point[]) {

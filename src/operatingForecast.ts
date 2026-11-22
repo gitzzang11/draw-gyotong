@@ -40,6 +40,11 @@ export type OperatingForecast = {
   groupMetrics: Array<{ crowding: number; waitMin: number; satisfaction: number }>;
 };
 
+/** 운영 예측에 철도 이용 전환율을 더한 값(운영 설정 화면 비교표). */
+export type DemandResponsiveForecast = OperatingForecast & {
+  captureRate: number;
+};
+
 export function calculatePassengerSatisfaction(
   waitMin: number,
   crowding: number,
