@@ -26,8 +26,8 @@ export const TRAIN_SYMBOL_LABELS: Record<TrainSymbolStyle, string> = { capsule: 
 
 /** 화면 크기를 모를 때 쓰는 경계 여유 비율(폴백). */
 export const TRAIN_VIEWPORT_MARGIN_RATIO = 0.1;
-/** 열차 기호가 경계에 걸치지 않도록 화면 픽셀 기준으로 넓히는 여유. 가장 넓은 편성(5칸 66px)이 회전·hover 확대되어도 반폭을 덮는다. */
-export const TRAIN_MARKER_MARGIN_PX = 44;
+/** 열차 기호가 경계에 걸치지 않도록 화면 픽셀 기준으로 넓히는 여유. 가장 넓은 편성(5칸 66px)이 앵커에서 11.5px 치우친 채 회전·hover 확대되어도(≈52px) 덮는다. */
+export const TRAIN_MARKER_MARGIN_PX = 64;
 
 /** `L.LatLngBounds` 중 경계 판단에 쓰는 값만. 테스트에서 가짜 지도를 넣을 수 있게 최소로 둔다. */
 export type ViewportBoundsSource = {

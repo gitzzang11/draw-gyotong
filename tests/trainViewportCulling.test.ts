@@ -195,7 +195,7 @@ describe("TrainRenderer viewport culling", () => {
     expect(marker.getLatLng().lng).toBeCloseTo(lng, 10);
   });
 
-  it("keeps a wide consist glyph inside the pixel margin", () => {
+  it("keeps an off-center consist glyph inside the pixel margin", () => {
     const group = L.layerGroup();
     const renderer = new TrainRenderer(group, "trainInteractionPane", {
       boundsProvider: () => seoulViewport,
@@ -203,8 +203,8 @@ describe("TrainRenderer viewport culling", () => {
     });
     renderer.reconcileEntities([train({ position: [37.05, 126.5] })]);
     const marker = group.getLayers()[0] as L.Marker;
-    // 160px 폭에서 36px 서쪽: 5칸 편성(폭 66px)이 회전해도 기호가 걸칠 수 있는 거리.
-    const lng = 127 - 0.2 * (36 / 160);
+    // 160px 폭에서 52px 서쪽: 5칸 편성(66px)이 앵커에서 치우친 채 회전·hover 확대되어도 닿는 거리.
+    const lng = 127 - 0.2 * (52 / 160);
 
     renderer.reconcileEntities([train({ position: [37.05, lng] })]);
 
