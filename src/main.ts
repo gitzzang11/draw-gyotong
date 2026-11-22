@@ -10,7 +10,9 @@ import "./design/components.css";
 import "./design/hud.css";
 import { lineMarkHtml, lineMarkLabel, metricRowsHtml } from "./ui/inspectorMarkup.ts";
 import { getGameShellHtml, SCREEN_ORIENTATION_SETTINGS, type ScreenOrientationSetting } from "./ui/gameShellHtml.ts";
-import { SchematicDialogController, schematicDiagramUnit, type DiagramGraph, type DiagramNode, type DiagramPath } from "./diagram/schematicDialogController.ts";
+import type { SchematicDialogController, DiagramGraph, DiagramNode, DiagramPath } from "./diagram/schematicDialogController.ts";
+import { schematicDiagramUnit } from "./diagramCanvasUnit.ts";
+import { LazyInstance } from "./ui/lazyInstance.ts";
 import { downloadTextFile, safeFilename } from "./ui/fileDownload.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
@@ -1476,55 +1478,76 @@ const networkState = new NetworkState();
 const constructionState = new ConstructionState();
 const operationsState = new OperationsState();
 const diagramStateOwner = new MetroDiagramStateOwner();
-const diagramDialog = new SchematicDialogController(
-  {
-    screen: diagramScreen,
-    body: document.body,
-    closeButton: document.querySelector<HTMLButtonElement>("#closeDiagramButton"),
-    routeFilter: document.querySelector<HTMLSelectElement>("#diagramRouteFilter"),
-    backgroundSelect: document.querySelector<HTMLSelectElement>("#diagramBackgroundSelect"),
-    labelsToggle: document.querySelector<HTMLInputElement>("#diagramLabelsToggle"),
-    companyToggle: document.querySelector<HTMLInputElement>("#diagramCompanyToggle"),
-    resetLayoutButton: document.querySelector<HTMLButtonElement>("#resetDiagramLayoutButton"),
-    saveSvgButton: document.querySelector<HTMLButtonElement>("#saveDiagramSvgButton"),
-    fitButton: document.querySelector<HTMLButtonElement>("#fitDiagramButton"),
-    exportShareButton: document.querySelector<HTMLButtonElement>("#exportShareJsonButton"),
-    importShareButton: document.querySelector<HTMLButtonElement>("#importShareJsonButton"),
-    importShareInput: document.querySelector<HTMLInputElement>("#importShareJsonInput"),
-    companyName: byId("diagramCompanyName"),
-    svg: document.querySelector<SVGSVGElement>("#metroDiagramSvg"),
-    backgroundLayer: document.querySelector<SVGGElement>("#diagramBackgroundLayer"),
-    routeLayer: document.querySelector<SVGGElement>("#diagramRouteLayer"),
-    stationLayer: document.querySelector<SVGGElement>("#diagramStationLayer"),
-    labelLayer: document.querySelector<SVGGElement>("#diagramLabelLayer"),
-    companyLayer: document.querySelector<SVGGElement>("#diagramCompanyLayer"),
-    emptyState: byId("diagramEmptyState"),
-    status: byId("diagramStatus"),
-    routeLegend: byId("diagramRouteLegend"),
+/**
+ * 노선도 화면 컨트롤러는 처음 열 때(또는 노선도 공유 데이터를 만들 때) 불러온다.
+ * 배치·SVG 그리기 코드(schematicLayout·schematicRender)를 첫 청크에 넣지 않기 위해서다.
+ * 한 번 만들면 캐시해 두고, 실패하면 토스트로 알린 뒤 다음에 다시 시도한다.
+ */
+const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
+  async () => {
+    const { SchematicDialogController: Controller } = await import("./diagram/schematicDialogController.ts");
+    return new Controller(
+      {
+        screen: diagramScreen,
+        body: document.body,
+        closeButton: document.querySelector<HTMLButtonElement>("#closeDiagramButton"),
+        routeFilter: document.querySelector<HTMLSelectElement>("#diagramRouteFilter"),
+        backgroundSelect: document.querySelector<HTMLSelectElement>("#diagramBackgroundSelect"),
+        labelsToggle: document.querySelector<HTMLInputElement>("#diagramLabelsToggle"),
+        companyToggle: document.querySelector<HTMLInputElement>("#diagramCompanyToggle"),
+        resetLayoutButton: document.querySelector<HTMLButtonElement>("#resetDiagramLayoutButton"),
+        saveSvgButton: document.querySelector<HTMLButtonElement>("#saveDiagramSvgButton"),
+        fitButton: document.querySelector<HTMLButtonElement>("#fitDiagramButton"),
+        exportShareButton: document.querySelector<HTMLButtonElement>("#exportShareJsonButton"),
+        importShareButton: document.querySelector<HTMLButtonElement>("#importShareJsonButton"),
+        importShareInput: document.querySelector<HTMLInputElement>("#importShareJsonInput"),
+        companyName: byId("diagramCompanyName"),
+        svg: document.querySelector<SVGSVGElement>("#metroDiagramSvg"),
+        backgroundLayer: document.querySelector<SVGGElement>("#diagramBackgroundLayer"),
+        routeLayer: document.querySelector<SVGGElement>("#diagramRouteLayer"),
+        stationLayer: document.querySelector<SVGGElement>("#diagramStationLayer"),
+        labelLayer: document.querySelector<SVGGElement>("#diagramLabelLayer"),
+        companyLayer: document.querySelector<SVGGElement>("#diagramCompanyLayer"),
+        emptyState: byId("diagramEmptyState"),
+        status: byId("diagramStatus"),
+        routeLegend: byId("diagramRouteLegend"),
+      },
+      {
+        state: diagramStateOwner,
+        buildGraph: buildDiagramGraph,
+        listRoutes: () => networkState.routes,
+        routeStatus: (routeId) => (isRouteOperational(routeId) ? "operational" : "building"),
+        networkInfo: () => ({
+          title: getNetworkTitle(),
+          cityName: cityConfigs[metaState.current.cityId].name,
+          cityId: metaState.current.cityId,
+          gameVersion,
+          cityDataVersion,
+        }),
+        onOpen: syncWorkspaceClocks,
+        requestStateSave,
+        saveSlot: (label) => {
+          void saveCurrentSlot(label);
+        },
+        notify: showToast,
+        exportShare: () => {
+          void exportShareBundle();
+        },
+        importShare: importShareBundle,
+        createShareId: () => createId("share-diagram"),
+      },
+    );
   },
-  {
-    state: diagramStateOwner,
-    buildGraph: buildDiagramGraph,
-    listRoutes: () => networkState.routes,
-    routeStatus: (routeId) => (isRouteOperational(routeId) ? "operational" : "building"),
-    networkInfo: () => ({
-      title: getNetworkTitle(),
-      cityName: cityConfigs[metaState.current.cityId].name,
-      cityId: metaState.current.cityId,
-      gameVersion,
-      cityDataVersion,
-    }),
-    onOpen: syncWorkspaceClocks,
-    requestStateSave,
-    saveSlot: (label) => {
-      void saveCurrentSlot(label);
-    },
-    notify: showToast,
-    exportShare: exportShareBundle,
-    importShare: importShareBundle,
-    createShareId: () => createId("share-diagram"),
+  (error) => {
+    console.error("[diagram] 노선도 화면을 불러오지 못했습니다", error);
+    showToast("노선도 화면을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
   },
 );
+
+/** 노선도 화면 컨트롤러를 준비한다(첫 호출에만 모듈을 불러온다). 실패하면 null. */
+async function ensureDiagramDialog(): Promise<SchematicDialogController | null> {
+  return diagramDialogLoader.ensure();
+}
 const analysisStateOwner = new AnalysisStateOwner<OperationAnalysisState>({ ...defaultAnalysisState, demandHistory: [], suggestions: [], decisions: {} });
 
 const newsEventState = new NewsEventStateOwner(80);
@@ -6068,7 +6091,7 @@ function removeTransferGroup(transferGroupId: string, focusedStationId?: string)
     requestStateSave();
     requestUpdate("network-structure", focusedStationId);
     renderStationManagerIfOpen();
-    diagramDialog.refreshIfOpen();
+    diagramDialogLoader.current?.refreshIfOpen();
     setText(facilityReadout, "남아 있던 환승 정보를 정리하고 각 노선의 일반역으로 분리했습니다");
     showToast("손상된 환승 연결을 복구하고 일반역으로 분리했습니다.");
     playFeedback("demolish");
@@ -6099,7 +6122,7 @@ function removeTransferGroup(transferGroupId: string, focusedStationId?: string)
   requestStateSave();
   requestUpdate("network-structure", focusedStationId);
   renderStationManagerIfOpen();
-  diagramDialog.refreshIfOpen();
+  diagramDialogLoader.current?.refreshIfOpen();
   setText(facilityReadout, "환승 해제 완료 · 각 노선의 역을 개별 일반역으로 전환했습니다");
   showToast(`${transferName || "환승역"} 환승을 해제하고 각 노선의 일반역으로 분리했습니다.`);
   playFeedback("demolish");
@@ -6116,7 +6139,7 @@ function removeStandaloneMultiRouteStation(station: Station) {
   requestStateSave();
   requestUpdate("network-structure", station.id);
   renderStationManagerIfOpen();
-  diagramDialog.refreshIfOpen();
+  diagramDialogLoader.current?.refreshIfOpen();
   setText(facilityReadout, "잔존 환승역을 각 노선의 개별 일반역으로 분리했습니다");
   showToast(`${station.name}역의 남아 있던 환승 취급을 해제했습니다.`);
   playFeedback("demolish");
@@ -6275,11 +6298,14 @@ function refreshTransferMetrics() {
   });
 }
 
-function openDiagramScreen() {
+async function openDiagramScreen() {
   if (!diagramScreen) return;
+  // 불러오지 못하면 화면 상태를 건드리지 않고 그대로 둔다(토스트는 로더가 알린다).
+  const dialog = await ensureDiagramDialog();
+  if (!dialog) return;
   setTool("pan");
   if (startScreen) startScreen.hidden = true;
-  diagramDialog.open();
+  dialog.open();
 }
 
 function buildDiagramGraph(): DiagramGraph {
@@ -6441,28 +6467,40 @@ function buildRouteDesignShareData(): RouteDesignShareData {
   };
 }
 
-function buildShareBundle(): GameShareBundle {
+/**
+ * 공유 JSON 묶음. 노선도 부분은 노선도 컨트롤러가 만든다.
+ * 노선도를 한 번도 열지 않았어도 내보낼 수 있게, 여기서 컨트롤러를 준비한 뒤 만든다.
+ */
+async function buildShareBundle(): Promise<GameShareBundle> {
+  const dialog = await ensureDiagramDialog();
+  if (!dialog) throw new Error("노선도 데이터를 만들지 못해 공유 파일을 저장하지 않았습니다.");
   return {
     kind: "draw-gyotong-share",
     shareId: createId("share"),
     gameVersion,
     cityDataVersion,
     requiredExtensions: [],
-    diagram: diagramDialog.buildShareData(),
+    diagram: dialog.buildShareData(),
     routeDesign: buildRouteDesignShareData(),
   };
 }
 
-function exportShareBundle() {
-  const bundle = buildShareBundle();
-  downloadTextFile(`${safeFilename(getNetworkTitle())}-공유.json`, JSON.stringify(bundle, null, 2), "application/json");
+async function exportShareBundle() {
+  try {
+    const bundle = await buildShareBundle();
+    downloadTextFile(`${safeFilename(getNetworkTitle())}-공유.json`, JSON.stringify(bundle, null, 2), "application/json");
+  } catch (error) {
+    showError(error instanceof Error ? error.message : "공유 데이터를 만들지 못했습니다.");
+  }
 }
 
 let shareImportInProgress = false;
 
 async function importShareBundle() {
-  const file = diagramDialog.shareImportFile();
-  if (!file || shareImportInProgress) return;
+  // 가져오기는 노선도 화면에서 시작하므로 컨트롤러가 이미 있다. 없으면 할 일이 없다.
+  const dialog = diagramDialogLoader.current;
+  const file = dialog?.shareImportFile() ?? null;
+  if (!dialog || !file || shareImportInProgress) return;
   shareImportInProgress = true;
   const slotId = metaState.current.slotId;
   const cityId = metaState.current.cityId;
@@ -6493,7 +6531,7 @@ async function importShareBundle() {
     diagramStateOwner.mergeManualPositions(importedPositions);
     constructionState.replacePlans([...constructionState.plans, ...importedPlans]);
     activePlanId = importedPlans[0]?.id ?? activePlanId;
-    diagramDialog.render();
+    dialog.render();
     renderPlanningDialog();
     requestUpdate("blueprint-preview");
     await flushStateSave();
@@ -6511,7 +6549,7 @@ async function importShareBundle() {
       undoStack = previousUndoStack;
       redoStack = previousRedoStack;
       requestUpdate("blueprint-preview");
-      try { diagramDialog.render(); renderPlanningDialog(); }
+      try { dialog.render(); renderPlanningDialog(); }
       catch (renderError) { console.error("[share] 화면 복구 실패", renderError); }
       try { await flushStateSave(); }
       catch { message += " 현재 게임은 복구했지만 저장 장치 오류로 복구 상태를 저장하지 못했습니다."; }
@@ -6519,7 +6557,7 @@ async function importShareBundle() {
     showError(message);
   } finally {
     shareImportInProgress = false;
-    diagramDialog.clearShareImportSelection();
+    dialog.clearShareImportSelection();
   }
 }
 
@@ -10438,7 +10476,7 @@ function saveNetworkTitle() {
   requestStateSave();
   void saveCurrentSlot("철도망 제목 저장");
   renderStatisticsScreen();
-  diagramDialog.refreshIfOpen();
+  diagramDialogLoader.current?.refreshIfOpen();
   showToast(value ? "철도망 제목을 저장했습니다." : `${cityConfigs[metaState.current.cityId].name} 철도망을 기본 제목으로 사용합니다.`);
   playFeedback("confirm");
 }

@@ -21,6 +21,25 @@ export default defineConfig({
           const moduleId = normalizeModuleId(id);
           if (moduleId.includes("/src/data/worldPopKorea2020.ts")) return "worldpop-data";
           if (moduleId.includes("/node_modules/leaflet/")) return "leaflet-vendor";
+          // 노선도 화면은 처음 열 때 불러온다(main.ts ensureDiagramDialog). 배치·SVG 그리기 코드가
+          // 첫 청크에 섞이지 않도록 세 모듈을 한 이름으로 묶어 둔다.
+          if (
+            moduleId.includes("/src/diagram/schematicDialogController.ts") ||
+            moduleId.includes("/src/diagram/schematicLayout.ts") ||
+            moduleId.includes("/src/diagram/schematicRender.ts")
+          ) return "schematic-diagram";
+          // 묶음에 넣은 모듈이 함께 쓰는 모듈까지 이 청크로 끌어오면, 첫 화면도 그 청크를 정적으로
+          // 불러와 지연 로딩이 풀린다. 첫 화면과 노선도가 함께 쓰는 모듈은 여기서 먼저 떼어 둔다
+          // (노선도 컨트롤러에 새 공용 모듈을 더하면 이 목록에도 넣어야 한다).
+          if (
+            moduleId.includes("/src/diagramCanvasUnit.ts") ||
+            moduleId.includes("/src/map/mapPalette.ts") ||
+            moduleId.includes("/src/shareBundle.ts") ||
+            moduleId.includes("/src/ui/displayFormatters.ts") ||
+            moduleId.includes("/src/ui/fileDownload.ts") ||
+            moduleId.includes("/src/ui/inspectorMarkup.ts") ||
+            moduleId.includes("/src/ui/metroDiagramStateOwner.ts")
+          ) return "app-core";
           if (moduleId.includes("/node_modules/")) return "vendor";
           return undefined;
         },

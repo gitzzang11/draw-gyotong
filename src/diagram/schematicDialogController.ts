@@ -8,6 +8,7 @@
  * 게임 상태가 필요한 일은 콜백으로 넘긴다.
  */
 import type { LatLng } from "leaflet";
+import { schematicDiagramUnit } from "../diagramCanvasUnit.ts";
 import { mapPalette } from "../map/mapPalette.ts";
 import type { RouteLine } from "../domain/networkTypes.ts";
 import type { DiagramShareRoute, MetroDiagramShareData } from "../shareBundle.ts";
@@ -17,9 +18,6 @@ import { formatDate } from "../ui/displayFormatters.ts";
 import { MetroDiagramStateOwner } from "../ui/metroDiagramStateOwner.ts";
 import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type SchematicPoint, type SchematicStation } from "./schematicLayout.ts";
 import { renderSchematic } from "./schematicRender.ts";
-
-/** 노선도 1칸(역 간격)의 화면 크기. 손으로 옮긴 역 위치는 칸 단위로 저장한다(layoutVersion 4). */
-export const schematicDiagramUnit = 64;
 
 export type DiagramNode = {
   id: string;

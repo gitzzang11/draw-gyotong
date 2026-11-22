@@ -31,7 +31,8 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
     copyConstructionPlan, validateSharedGameBundle, maxShareFileBytes, shareImportInProgress: false,
     createId: (prefix: string) => `${prefix}-new-${++sequence}`,
     renderPlanningDialog: noop, requestUpdate: noop, schematicDiagramUnit: 64,
-    diagramDialog: { render: noop, shareImportFile: () => null, clearShareImportSelection: noop },
+    // 노선도 화면은 지연 로딩이라 main.ts가 로더의 현재 인스턴스를 본다.
+    diagramDialogLoader: { current: { render: noop, shareImportFile: () => null, clearShareImportSelection: noop } },
     requestStateSave: noop, pushHistory: noop, showToast: noop,
     ...globals,
   });
@@ -351,10 +352,12 @@ function importContext() {
     constructionState, diagramStateOwner, activePlanId: original.id,
     undoStack: [{ marker: "undo-before" }], redoStack: [{ marker: "redo-before" }], maxHistory: 30,
     importShareJsonInput: importInput,
-    diagramDialog: {
-      render: noop,
-      shareImportFile: () => importInput.files[0] ?? null,
-      clearShareImportSelection: () => { importInput.value = ""; },
+    diagramDialogLoader: {
+      current: {
+        render: noop,
+        shareImportFile: () => importInput.files[0] ?? null,
+        clearShareImportSelection: () => { importInput.value = ""; },
+      },
     },
     flushStateSave: async () => { throw new Error("disk full"); },
     showError: (message: string) => errors.push(message),
@@ -390,8 +393,8 @@ describe("failed shared bundle import", () => {
     const { context, capture, errors } = importContext();
     const before = capture();
     context.flushStateSave = async () => {};
-    // 노선도 다시 그리기는 이제 대화상자 컨트롤러가 맡는다(main.ts diagramDialog.render).
-    const target = method === "diagramRender" ? context.diagramDialog : context;
+    // 노선도 다시 그리기는 이제 대화상자 컨트롤러가 맡는다(main.ts diagramDialogLoader.current.render).
+    const target = method === "diagramRender" ? context.diagramDialogLoader.current : context;
     const key = method === "diagramRender" ? "render" : method;
     const original = target[key];
     let attempted = false;
