@@ -10,6 +10,8 @@ import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type Sc
 import { renderSchematic } from "./diagram/schematicRender.ts";
 import { applyMapTheme, MAP_THEME_LABELS, MAP_THEMES, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
+import { overlappingPlanRoots } from "./domain/planOverlap.ts";
+import { previewPlanRouteCounts } from "./domain/planRouteCountPreview.ts";
 import { SubmissionGuard } from "./domain/submissionGuard.ts";
 import { maxShareFileBytes, validateSharedGameBundle, type DiagramShareRoute, type MetroDiagramShareData, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
 import { selectPassengerDestinations } from "./destinationSelection.ts";
@@ -9282,7 +9284,7 @@ function openPlanConversionDialog() {
         <label class="game-conversion__item">
           <input type="checkbox" checked data-line-toggle />
           ${lineMark}
-          <span class="game-route-item__text"><strong>${escapeHtml(lineName)}</strong><small>${meta}</small></span>
+          <span class="game-route-item__text"><strong>${escapeHtml(lineName)}</strong><small>${rootPlanned ? `본선 ${plan.routes.indexOf(rootPlanned) + 1} · ` : ""}${meta}</small></span>
           <span class="game-conversion__cost">${formatCost(lineCost)}</span>
         </label>
         <details class="game-fold game-conversion__segments">
@@ -9311,7 +9313,7 @@ function openPlanConversionDialog() {
         <label class="game-conversion__item">
           <input type="checkbox" checked data-route-toggle="${route.id}" />
           ${lineMarkHtml(route, "sm", "plan")}
-          <span class="game-route-item__text"><strong>${escapeHtml(route.name)}</strong><small>${remainingSegments.length}개 구간 · ${routeLength.toFixed(2)}km</small></span>
+          <span class="game-route-item__text"><strong>${escapeHtml(route.name)}</strong><small>${!route.parentBlueprintId && !route.actualExtension && !route.actualBranch ? `본선 ${plan.routes.indexOf(route) + 1} · ` : ""}${remainingSegments.length}개 구간 · ${routeLength.toFixed(2)}km</small></span>
           <span class="game-conversion__cost">${formatCost(routeCost)}</span>
         </label>
         <details class="game-fold game-conversion__segments">
@@ -9429,7 +9431,15 @@ function setAllPlanConversionSelection(checked: boolean) {
   playFeedback("select");
 }
 
+let conversionComparisonMap: L.Map | null = null;
+
+function clearConversionComparisonMap() {
+  conversionComparisonMap?.remove();
+  conversionComparisonMap = null;
+}
+
 function closePlanConversionDialog() {
+  clearConversionComparisonMap();
   if (planConversionDialog) planConversionDialog.hidden = true;
 }
 
@@ -9454,6 +9464,12 @@ function renderPlanConversionSummary() {
   // 연장 조각은 뿌리 노선과 한 노선으로 센다.
   const routeCount = new Set(selection.filter((item) => item.kind === "segment").map((item) => planLineKey(item.routeId, plan))).size;
   const cost = calculatePlanConversionCost(plan, selection);
+  const overlaps = overlappingPlanRoots(plan.routes, selection);
+  const pendingParents = new Map(constructionState.projects.flatMap(project =>
+    project.sourcePlanId === plan.id && project.blueprintId && project.pendingExtension
+      ? [[project.blueprintId, project.pendingExtension] as const] : []));
+  const forecast = previewPlanRouteCounts({ routes: plan.routes, connections: plan.connections, selection, actualRoutes: networkState.routes, pendingParents });
+  clearConversionComparisonMap();
   // 국비 보조를 뺀 실부담으로 자금 부족을 판단한다.
   const payable = subsidizedCost(cost);
   const subsidy = Math.max(0, cost - payable);
@@ -9499,7 +9515,15 @@ function renderPlanConversionSummary() {
           : { tone: "dg-notice--ok", lead: "✓ 건설 가능", message: "확정하면 선택 항목이 실제 건설 프로젝트로 등록됩니다." };
   planConversionSummary.innerHTML = `
     <h3 class="dg-panel__section-label">선택 요약 <span class="game-inspector__section-meta">${selection.length} / ${availableCount}개 항목</span></h3>
+    ${metricRowsHtml([
+      { label: "완공 후 예상 노선 수", value: forecast.after === null ? "계산 불가" : `현재 ${forecast.current}개 → ${forecast.after}개` },
+      ...(forecast.after === null ? [] : [{ label: "노선 수 변화", value: `신설 +${forecast.created}개 · 병합 −${forecast.merged}개` }]),
+    ])}
+    ${[...new Set(forecast.uncertainties.map(note => note.message))].map(message => `<p class="game-inspector__note">${escapeHtml(message)}</p>`).join("")}
     <div class="dg-notice ${notice.tone}"><span class="dg-notice__lead">${notice.lead}</span><span>${notice.message}</span></div>
+    ${overlaps.length ? `<div class="dg-notice"><span class="dg-notice__lead">중복 선로 확인</span><span>이름과 선로가 겹치는 본선이 선택됐습니다. 별도 노선이 필요하지 않으면 한쪽을 선택 해제하세요.</span></div>
+      ${overlaps.map(([a,b], index) => `<button type="button" class="dg-btn dg-btn--secondary" data-compare-pair="${index}">${escapeHtml(plan.routes.find(r => r.id === a)!.name)} · 본선 ${plan.routes.findIndex(r=>r.id===a)+1} / ${plan.routes.findIndex(r=>r.id===b)+1} 지도 비교</button>`).join("")}
+      <div data-comparison-host hidden></div>` : ""}
     ${metricRowsHtml([
       { label: "선택 공사비", value: formatCost(cost) },
       ...(subsidy > 0 ? [{ label: `국비 보조 (${Math.round(constructionSubsidyRate() * 100)}%)`, value: `−${formatCost(subsidy)}` }, { label: "실부담", value: formatCost(payable) }] : []),
@@ -9511,6 +9535,28 @@ function renderPlanConversionSummary() {
       { label: "환승 연결", value: `${transferCount}개` },
       { label: "연결 공사", value: `${connectionCount}개` },
     ])}`;
+  const host = planConversionSummary.querySelector<HTMLElement>("[data-comparison-host]");
+  planConversionSummary.querySelectorAll<HTMLButtonElement>("[data-compare-pair]").forEach(button => {
+    button.onclick = () => {
+      if (!host) return;
+      clearConversionComparisonMap();
+      host.hidden = false;
+      const pair = overlaps[Number(button.dataset.comparePair)];
+      host.innerHTML = `<p class="game-inspector__note">본선 ${plan.routes.findIndex(r=>r.id===pair[0])+1}: 굵은 실선 · 본선 ${plan.routes.findIndex(r=>r.id===pair[1])+1}: 가는 점선</p><div style="height:180px" aria-label="선택한 두 본선의 경로 비교 지도"></div>`;
+      const mini = L.map(host.lastElementChild as HTMLElement, { zoomControl: false, scrollWheelZoom: false });
+      conversionComparisonMap = mini;
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap 기여자" }).addTo(mini);
+      const bounds = L.latLngBounds([]);
+      pair.forEach((id, index) => {
+        const ids = new Set(selection.filter(s => s.kind === "segment" && s.routeId === id).map(s => s.assetId));
+        const paths = plan.routes.find(r => r.id === id)!.segments.filter(s => ids.has(s.id)).map(s => s.coordinates);
+        const line = L.polyline(paths, { color: index ? "#fff" : "#17467b", weight: index ? 3 : 8, opacity: 1, dashArray: index ? "5 5" : undefined, interactive: false }).addTo(mini);
+        bounds.extend(line.getBounds());
+      });
+      mini.fitBounds(bounds, { padding: [12,12], maxZoom: 17 });
+      host.scrollIntoView({ block: "nearest" });
+    };
+  });
   setText(planConversionDialog?.querySelector<HTMLElement>("#planConversionCost") ?? null, formatCost(payable));
   if (confirmPlanConversionButton)
     confirmPlanConversionButton.disabled = selection.length === 0 || invalidFacilities > 0 || (metaState.current.mode === "career" && shortfall > 0);
