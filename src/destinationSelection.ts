@@ -28,9 +28,9 @@ function hashUnit(seed: string) {
   return ((hash >>> 0) + 1) / 4294967297;
 }
 
-function percentile(values: number[], ratio: number) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
+/** Nearest-rank percentile of an ascending list; callers sort the distances once and reuse them. */
+function percentileOfSorted(sorted: number[], ratio: number) {
+  if (sorted.length === 0) return 0;
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * ratio)))];
 }
 
@@ -50,9 +50,10 @@ export function selectPassengerDestinations(
   if (candidates.length === 0) return [];
 
   const distances = candidates.map((candidate) => candidate.distanceKm);
-  const nearLimit = Math.max(1, percentile(distances, 0.45));
-  const middleLimit = Math.max(nearLimit + 0.5, percentile(distances, 0.82));
-  const decayScale = Math.max(2.5, percentile(distances, 0.55) * 0.9);
+  const sortedDistances = [...distances].sort((left, right) => left - right);
+  const nearLimit = Math.max(1, percentileOfSorted(sortedDistances, 0.45));
+  const middleLimit = Math.max(nearLimit + 0.5, percentileOfSorted(sortedDistances, 0.82));
+  const decayScale = Math.max(2.5, percentileOfSorted(sortedDistances, 0.55) * 0.9);
 
   const rawWeighted = candidates.map(({ station, distanceKm }) => {
     const band: DestinationChoice["band"] = distanceKm <= nearLimit ? "near" : distanceKm <= middleLimit ? "middle" : "far";
@@ -63,10 +64,8 @@ export function selectPassengerDestinations(
     const weight = centreReach * distanceDecay * accessibility * timeAreaFactor;
     return { destinationId: station.id, distanceKm, band, weight };
   });
-  const bandTotals = rawWeighted.reduce(
-    (totals, candidate) => ({ ...totals, [candidate.band]: totals[candidate.band] + candidate.weight }),
-    { near: 0, middle: 0, far: 0 },
-  );
+  const bandTotals: Record<DestinationChoice["band"], number> = { near: 0, middle: 0, far: 0 };
+  for (const candidate of rawWeighted) bandTotals[candidate.band] += candidate.weight;
   const bandPriors = { near: 0.5, middle: 0.34, far: 0.16 };
   const weighted = rawWeighted.map((candidate) => {
     const weight = candidate.weight * bandPriors[candidate.band] / Math.max(1e-9, bandTotals[candidate.band]);

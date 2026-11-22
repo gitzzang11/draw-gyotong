@@ -169,6 +169,7 @@ import {
   buildDepotRenderEntities,
 } from "./map/renderEntityBuilders.ts";
 import { getRoutePathCoordinates } from "./map/routePathBuilder.ts";
+import { cachedPolylineLengthMeters, pointAtProgress, stationNearProgress, TrainPathGeometryCache, type TrainPathGeometry } from "./map/trainPathGeometry.ts";
 import { getLodMode } from "./map/lod.ts";
 import { MapSelectionGestureController } from "./map/mapSelectionGestureController.ts";
 import { BlueprintRenderer, type BlueprintRenderEntity } from "./map/blueprintRenderer.ts";
@@ -10724,6 +10725,27 @@ function reconcileMapDepots(selectedId?: string) {
   }));
 }
 
+// 열차 기호는 매 프레임 갱신되므로 경로 누적 거리와 정차역 투영은 노선·정차역·역 위치가 바뀔 때만 다시 만든다.
+const trainPathGeometryCache = new TrainPathGeometryCache();
+
+/** 열차 경로 캐시가 무효화될 때만 쓰는 역 위치 조회기. */
+function findStationPosition(stationId: string) {
+  return networkState.stations.find((station) => station.id === stationId)?.position;
+}
+
+/** 기호 회전을 계산할, 진행 방향으로 경로 비율 0.004 만큼 앞선 지점. */
+function pointAhead(geometry: TrainPathGeometry, travelProgress: number, forward: boolean) {
+  const [latitude, longitude] = pointAtProgress(geometry, travelProgress + (forward ? 0.004 : -0.004));
+  return L.latLng(latitude, longitude);
+}
+
+/**
+ * 지도가 쓰는 것과 같은 구면 거리. 35 m 경계의 부동소수 판정만 이 정확한 식으로 확정한다.
+ */
+function leafletDistanceMeters(from: [number, number], to: [number, number]) {
+  return map.distance(L.latLng(from[0], from[1]), L.latLng(to[0], to[1]));
+}
+
 function reconcileMapTrains() {
   mapLayers.setVisible("trains", map.getZoom() >= 14);
   if (performance.now() < trainInteractionLockedUntil) return;
@@ -10746,11 +10768,13 @@ function reconcileMapTrains() {
     if (!operation.enabled || totalSets === 0 || service.pathCoordinates.length < 2) continue;
 
     const displaySets = Math.min(totalSets, maxVisiblePerService);
-    const routePoints = service.pathCoordinates.map(([lat, lng]) => L.latLng(lat, lng));
-    const stopPositions = operation.stopStationIds
-      .map((stationId) => networkState.stations.find((station) => station.id === stationId))
-      .filter((station): station is Station => Boolean(station))
-      .map((station) => L.latLng(station.position[0], station.position[1]));
+    const geometry = trainPathGeometryCache.get({
+      serviceId: service.id,
+      coordinates: service.pathCoordinates,
+      stopStationIds: operation.stopStationIds,
+      stationsToken: networkState.stations,
+      resolveStationPosition: findStationPosition,
+    });
     for (let index = 0; index < displaySets; index += 1) {
       const displayedTrain = displayedFleetSets[index];
       if (!displayedTrain) continue;
@@ -10760,8 +10784,9 @@ function reconcileMapTrains() {
       const loopPosition = circular ? circularTrainProgress(progressBase, index, displaySets) : null;
       const forward = loopPosition?.forward ?? progress <= 0.5;
       const travelProgress = loopPosition?.progress ?? (progress <= 0.5 ? progress * 2 : (1 - progress) * 2);
-      const position = interpolateAlongRoute(routePoints, travelProgress);
-      const nearStation = stopPositions.some((stationPosition) => map.distance(position, stationPosition) <= 35);
+      const [latitude, longitude] = pointAtProgress(geometry, travelProgress);
+      const position = L.latLng(latitude, longitude);
+      const nearStation = stationNearProgress(geometry, travelProgress, leafletDistanceMeters);
       const key = `${service.id}:${displayedTrain.fleet.id}:${displayedTrain.setNumber}`;
       trainHitTargets.set(key, {
         key,
@@ -10785,7 +10810,7 @@ function reconcileMapTrains() {
         label: `${service.name} ${displayedTrain.setNumber}편성 열차`,
         title: `${service.name} · ${displayedTrain.fleet.cars}량 ${displayedTrain.setNumber}편성`,
         state: !circular && (progress < 0.02 || Math.abs(progress - 0.5) < 0.02) ? "turning" : nearStation ? "stopped" : "running",
-        ...trainSymbolFields(ownerRoute, routePoints, position, travelProgress, forward, displayedTrain.fleet.cars),
+        ...trainSymbolFields(ownerRoute, position, pointAhead(geometry, travelProgress, forward), displayedTrain.fleet.cars),
       });
     }
   }
@@ -10862,7 +10887,7 @@ function reconcileLegacyMapTrains() {
         label: `${route.name} ${displayedTrain.setNumber}편성 열차`,
         title: `${route.name} · ${displayedTrain.fleet.cars}량 ${displayedTrain.setNumber}편성`,
         state: progress < 0.02 || Math.abs(progress - 0.5) < 0.02 ? "turning" : nearStation ? "stopped" : "running",
-        ...trainSymbolFields(route, routePoints, position, travelProgress, progress <= 0.5, displayedTrain.fleet.cars),
+        ...trainSymbolFields(route, position, interpolateAlongRoute(routePoints, travelProgress + (progress <= 0.5 ? 0.004 : -0.004)), displayedTrain.fleet.cars),
       });
     }
   }
@@ -10887,8 +10912,7 @@ function isRouteCrowdedCached(routeId: string) {
 }
 
 /** 지도 열차 기호에 넣는 값: 설정한 모양, 화면 기준 진행 방향, 편성 량수, 노선 혼잡, 노선 표기 */
-function trainSymbolFields(route: RouteLine, routePoints: LatLng[], position: LatLng, travelProgress: number, forward: boolean, cars: number) {
-  const ahead = interpolateAlongRoute(routePoints, Math.min(1, Math.max(0, travelProgress + (forward ? 0.004 : -0.004))));
+function trainSymbolFields(route: RouteLine, position: LatLng, ahead: LatLng, cars: number) {
   const from = map.latLngToContainerPoint(position);
   const to = map.latLngToContainerPoint(ahead);
   return {
@@ -11011,7 +11035,7 @@ function getOperatingServicePathOptions(ownerRouteId: string): OperatingServiceP
 }
 
 function servicePathLengthKm(service: OperatingService) {
-  return polylineLengthMeters(service.pathCoordinates) / 1000;
+  return cachedPolylineLengthMeters(service.pathCoordinates) / 1000;
 }
 
 function getOperatingServiceOperation(service: OperatingService, fleetSource = operationsState.fleets) {
@@ -16941,6 +16965,7 @@ function synchronizeGraphReferences() {
     .filter((service) => service.stationIds.length >= 2 && service.pathCoordinates.length >= 2);
   const validServiceIds = new Set(operationsState.services.map((service) => service.id));
   operationsState.fleets = operationsState.fleets.filter((fleet) => !fleet.serviceId || validServiceIds.has(fleet.serviceId));
+  trainPathGeometryCache.invalidate();
   reportIntegrityIssues();
 }
 

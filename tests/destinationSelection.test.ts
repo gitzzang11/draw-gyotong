@@ -41,6 +41,57 @@ describe("passenger destination selection", () => {
     expect(destinationIds.size).toBeGreaterThan(24);
   });
 
+  it("classifies every candidate with the sorted distance percentiles", () => {
+    const line = Array.from({ length: 20 }, (_, index) => ({
+      id: `l${index}`,
+      demand: 1000,
+      position: [37.5, 126.8 + index * 0.01] as [number, number],
+      accessibility: 1,
+    }));
+    const lineDistance = (from: (typeof line)[number], to: (typeof line)[number]) =>
+      Math.abs(Number(from.id.slice(1)) - Number(to.id.slice(1)));
+    const origin = line[0];
+    const distances = line.slice(1).map((station) => lineDistance(origin, station)).sort((left, right) => left - right);
+    const at = (ratio: number) => distances[Math.floor((distances.length - 1) * ratio)];
+    const nearLimit = Math.max(1, at(0.45));
+    const middleLimit = Math.max(nearLimit + 0.5, at(0.82));
+
+    const choices = selectPassengerDestinations(origin, line, { seed: "bands", maxDestinations: 19, distanceKm: lineDistance });
+    expect(choices).toHaveLength(19);
+    for (const choice of choices) {
+      expect(choice.band).toBe(choice.distanceKm <= nearLimit ? "near" : choice.distanceKm <= middleLimit ? "middle" : "far");
+    }
+    expect(choices.reduce((sum, choice) => sum + choice.share, 0)).toBeCloseTo(1, 12);
+    expect(choices.every((choice) => choice.share > 0)).toBe(true);
+  });
+
+  it("normalizes each distance band independently of its demand scale", () => {
+    const line = Array.from({ length: 13 }, (_, index) => ({
+      id: `l${index}`,
+      demand: 1000,
+      position: [37.5, 126.8 + index * 0.01] as [number, number],
+      accessibility: 1,
+    }));
+    const lineDistance = (from: (typeof line)[number], to: (typeof line)[number]) =>
+      Math.abs(Number(from.id.slice(1)) - Number(to.id.slice(1)));
+    const origin = line[0];
+    const distances = line.slice(1).map((station) => lineDistance(origin, station)).sort((left, right) => left - right);
+    const nearLimit = Math.max(1, distances[Math.floor((distances.length - 1) * 0.45)]);
+    const nearIds = new Set(line.filter((station) => station.id !== origin.id && lineDistance(origin, station) <= nearLimit).map((station) => station.id));
+    expect(nearIds.size).toBeGreaterThan(1);
+
+    const scaled = line.map((station) => (nearIds.has(station.id) ? { ...station, demand: station.demand * 4 } : station));
+    const base = selectPassengerDestinations(origin, line, { seed: "scale", maxDestinations: 12, distanceKm: lineDistance });
+    const scaledChoices = selectPassengerDestinations(origin, scaled, { seed: "scale", maxDestinations: 12, distanceKm: lineDistance });
+    expect(scaledChoices.map((choice) => [choice.destinationId, choice.band]))
+      .toEqual(base.map((choice) => [choice.destinationId, choice.band]));
+    scaledChoices.forEach((choice, index) => {
+      expect(choice.weight).toBeCloseTo(base[index].weight, 9);
+      expect(choice.share).toBeCloseTo(base[index].share, 9);
+    });
+    expect(base.some((choice) => choice.band === "near")).toBe(true);
+  });
+
   it("selects a high-demand centre more often than a comparable neighbour", () => {
     const counts = new Map<string, number>();
     for (let seed = 0; seed < 120; seed += 1) {

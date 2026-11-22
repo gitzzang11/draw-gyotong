@@ -1,3 +1,5 @@
+import { PriorityQueue } from "./priorityQueue.ts";
+
 export type Coordinate = [number, number];
 export type TransitServiceKind = "local" | "express";
 
@@ -199,19 +201,18 @@ export class TransitRouter {
     const destinationServices = new Set((this.servicesByStation.get(destinationStationId) ?? []).map((service) => service.id));
     const distances = new Map<string, number>();
     const previous = new Map<string, Previous>();
-    const queue: Array<{ node: string; distance: number }> = [];
+    const queue = new PriorityQueue<{ node: string; distance: number }>();
 
     for (const service of originServices) {
       const node = stateKey(originStationId, service.id);
       const wait = Math.max(0.5, service.headwayMin / 2);
       distances.set(node, wait);
-      queue.push({ node, distance: wait });
+      queue.push({ node, distance: wait }, wait);
     }
 
     let destinationNode: string | null = null;
-    while (queue.length > 0) {
-      queue.sort((a, b) => a.distance - b.distance);
-      const current = queue.shift()!;
+    while (queue.size > 0) {
+      const current = queue.pop()!;
       if (current.distance !== distances.get(current.node)) continue;
       const separator = current.node.indexOf("\u0000");
       const stationId = current.node.slice(0, separator);
@@ -225,7 +226,7 @@ export class TransitRouter {
         if (nextDistance >= (distances.get(edge.to) ?? Number.POSITIVE_INFINITY)) continue;
         distances.set(edge.to, nextDistance);
         previous.set(edge.to, { node: current.node, edge });
-        queue.push({ node: edge.to, distance: nextDistance });
+        queue.push({ node: edge.to, distance: nextDistance }, nextDistance);
       }
     }
 

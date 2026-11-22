@@ -192,6 +192,42 @@ describe("graph routing", () => {
     expect(router.findJourney("a", "c")?.legs[0].serviceKind).toBe("express");
   });
 
+  it("keeps the first listed service when two services tie on total cost", () => {
+    const stations: RoutingStation[] = [
+      { id: "o", position: [37.5, 126.9], routeIds: ["tie"] },
+      { id: "d", position: [37.5, 126.93], routeIds: ["tie"] },
+    ];
+    const service = (id: string): RoutingService => ({
+      id,
+      routeId: "tie",
+      kind: "local",
+      paths: [{ id: `${id}-path`, coordinates: stations.map((station) => station.position) }],
+      stopStationIds: ["o", "d"],
+      speedKph: 35,
+      headwayMin: 4,
+      crowding: 0.7,
+    });
+    const journey = (firstId: string, secondId: string) => new TransitRouter({
+      stations,
+      transfers: [],
+      services: [service(firstId), service(secondId)],
+    }).findJourney("o", "d");
+
+    const first = journey("tie:a", "tie:b");
+    const second = journey("tie:b", "tie:a");
+    expect(first?.serviceIds).toEqual(["tie:a"]);
+    expect(second?.serviceIds).toEqual(["tie:b"]);
+    expect(first?.totalTimeMin).toBe(second?.totalTimeMin);
+  });
+
+  it("resolves a long chain of single-service links", () => {
+    const router = new TransitRouter(chainNetwork(120));
+    const journey = router.findJourney("p0", "p120");
+    expect(journey?.transferCount).toBe(119);
+    expect(journey?.stationIds[0]).toBe("p0");
+    expect(journey?.stationIds.at(-1)).toBe("p120");
+  });
+
   it("keeps the structural cache while repricing headway changes", () => {
     const network = chainNetwork(1);
     const router = new TransitRouter(network);
