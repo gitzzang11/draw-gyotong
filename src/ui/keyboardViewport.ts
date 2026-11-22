@@ -80,22 +80,34 @@ export class KeyboardInsetTracker {
     return this.settle();
   }
 
-  /** visualViewport 크기 변화. layoutHeight는 키보드와 무관한 레이아웃 뷰포트 높이(window.innerHeight). */
-  observeViewport(width: number, height: number, layoutHeight = height): number {
+  /**
+   * visualViewport 크기 변화.
+   * layoutHeight는 키보드와 무관한 레이아웃 뷰포트 높이(window.innerHeight),
+   * fallbackHeight는 레이아웃 뷰포트가 키보드로 줄어드는 브라우저에서 화면 크기로 추정한 전체 높이다.
+   */
+  observeViewport(width: number, height: number, layoutHeight = height, fallbackHeight = 0): number {
     const roundedWidth = Math.max(1, Math.round(width));
     const roundedHeight = Math.max(1, Math.round(height));
     const layout = Number.isFinite(layoutHeight) ? Math.max(1, Math.round(layoutHeight)) : roundedHeight;
+    const fallback = Number.isFinite(fallbackHeight) ? Math.max(0, Math.round(fallbackHeight)) : 0;
     if (Math.abs(roundedWidth - this.viewportWidth) > viewportWidthChange) {
       // 화면을 돌렸다. 레이아웃 뷰포트가 키보드와 무관하게 전체 높이를 알려 주면(interactive-widget=overlays-content)
-      // 그 값이 새 화면의 기준이다. 알 수 없으면(키보드가 레이아웃을 줄이는 브라우저) 인셋을 유지하고 닫힘 표본을 기다린다.
+      // 그 값이 새 화면의 기준이다. 키보드가 레이아웃을 줄이는 브라우저에서는 화면 크기로 추정한 전체 높이를 쓰고,
+      // 그마저 없으면 인셋을 유지한 채 닫힘 표본을 기다린다.
       this.viewportWidth = roundedWidth;
       if (this.viewportInset > 0 && layout <= roundedHeight) {
-        this.awaitingHideSample = true;
-        this.lastViewportHeight = roundedHeight;
-        return this.settle();
+        if (fallback > roundedHeight) {
+          this.tallestViewportHeight = fallback;
+          this.awaitingHideSample = false;
+        } else {
+          this.awaitingHideSample = true;
+          this.lastViewportHeight = roundedHeight;
+          return this.settle();
+        }
+      } else {
+        this.tallestViewportHeight = Math.max(roundedHeight, layout);
+        this.awaitingHideSample = false;
       }
-      this.tallestViewportHeight = Math.max(roundedHeight, layout);
-      this.awaitingHideSample = false;
     }
     if (this.awaitingHideSample) {
       // 기준 높이(회전 전 화면의 전체 높이)는 그대로 두고, 지금 높이와의 차이로 가려진 높이를 다시 센다.
@@ -124,10 +136,32 @@ export class KeyboardInsetTracker {
 }
 
 /**
- * 확정 줄 높이(위아래 여백 8+8 + 버튼 48 + 구분선 2). 남은 화면 높이가 이보다 작으면
+ * 확정 줄 높이(위아래 여백 8+8 + 버튼 48 + 구분선 2). 남은 화면 높이가 이보다 작거나 같으면
  * 검토 창 머리글을 완전히 빼고 확정 줄 여백을 줄여야 버튼이 키보드 위에 남는다(CSS .keyboard-tight).
  */
 export const minimumPanelVisibleHeight = 66;
+
+/**
+ * 화면(모니터) 크기에서 지금 방향의 전체 높이를 추정한다.
+ * 키보드가 레이아웃 뷰포트까지 줄이는 브라우저에서 회전 뒤 기준 높이로 쓴다(현재 보이는 높이보다 작지 않게).
+ */
+export function estimateFullViewportHeight(input: {
+  screenWidth: number;
+  screenHeight: number;
+  devicePixelRatio: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}): number {
+  const ratio = Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0 ? input.devicePixelRatio : 1;
+  const screenWidth = Number.isFinite(input.screenWidth) && input.screenWidth > 0 ? input.screenWidth : 0;
+  const screenHeight = Number.isFinite(input.screenHeight) && input.screenHeight > 0 ? input.screenHeight : 0;
+  const shortSide = Math.min(screenWidth, screenHeight) / ratio;
+  const longSide = Math.max(screenWidth, screenHeight) / ratio;
+  const estimate = input.viewportWidth > input.viewportHeight ? shortSide : longSide;
+  const roundedEstimate = Number.isFinite(estimate) ? Math.round(estimate) : 0;
+  const viewportHeight = Number.isFinite(input.viewportHeight) ? Math.round(input.viewportHeight) : 0;
+  return Math.max(Math.max(0, viewportHeight), roundedEstimate);
+}
 
 type InsetRoot = {
   style: { setProperty(name: string, value: string): void };
@@ -141,7 +175,12 @@ type InsetEventTarget = {
 export type VirtualKeyboardTarget = InsetEventTarget & { boundingRect?: { height: number } };
 export type KeyboardInsetTarget = {
   root: InsetRoot;
-  window: InsetEventTarget & { innerWidth: number; innerHeight: number };
+  window: InsetEventTarget & {
+    innerWidth: number;
+    innerHeight: number;
+    devicePixelRatio: number;
+    screen: { width: number; height: number };
+  };
   viewport: (InsetEventTarget & { width: number; height: number }) | null;
   virtualKeyboard?: VirtualKeyboardTarget | null;
 };
@@ -165,14 +204,24 @@ export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
   });
   const applyInset = (inset: number) => {
     host.root.style.setProperty("--keyboard-inset", `${inset}px`);
-    // 남은 화면 높이가 확정 줄보다 작으면 검토 창 머리글을 완전히 접는다(CSS .keyboard-tight).
-    host.root.classList.toggle("keyboard-tight", inset > 0 && host.window.innerHeight - inset < minimumPanelVisibleHeight);
+    // 남은 화면 높이가 확정 줄(66px) 이하이면 검토 창 머리글을 완전히 접는다(CSS .keyboard-tight).
+    host.root.classList.toggle("keyboard-tight", inset > 0 && host.window.innerHeight - inset <= minimumPanelVisibleHeight);
   };
   const onViewportChange = () => {
+    const viewportWidth = host.viewport?.width ?? host.window.innerWidth;
+    const viewportHeight = host.viewport?.height ?? host.window.innerHeight;
     applyInset(tracker.observeViewport(
-      host.viewport?.width ?? host.window.innerWidth,
-      host.viewport?.height ?? host.window.innerHeight,
+      viewportWidth,
+      viewportHeight,
       host.window.innerHeight,
+      // 레이아웃 뷰포트가 키보드로 줄어드는 브라우저에서 회전 뒤 기준으로 쓸 전체 높이 추정.
+      estimateFullViewportHeight({
+        screenWidth: host.window.screen?.width ?? 0,
+        screenHeight: host.window.screen?.height ?? 0,
+        devicePixelRatio: host.window.devicePixelRatio,
+        viewportWidth,
+        viewportHeight,
+      }),
     ));
   };
   const onNativeKeyboard = (event: Event) => {

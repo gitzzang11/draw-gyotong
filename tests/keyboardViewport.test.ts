@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  estimateFullViewportHeight,
   installKeyboardInset,
   KeyboardInsetTracker,
   minimumKeyboardInset,
@@ -28,8 +29,11 @@ class FakeEventTarget extends EventTarget {
 }
 
 class FakeWindow extends FakeEventTarget {
+  devicePixelRatio = 1;
+  screen: { width: number; height: number };
   constructor(public innerWidth: number, public innerHeight: number) {
     super();
+    this.screen = { width: innerWidth, height: innerHeight };
   }
 }
 
@@ -178,6 +182,19 @@ describe("KeyboardInsetTracker", () => {
     expect(tracker.observeViewport(800, 400)).toBe(0);
   });
 
+  it("clears a gradual close after rotating when the layout viewport shrinks with the keyboard", () => {
+    const tracker = new KeyboardInsetTracker({ width: 400, height: 800 });
+
+    expect(tracker.observeViewport(400, 500)).toBe(300);
+    // 레이아웃 뷰포트(160)가 키보드로 줄어 화면 전체 높이를 모른다. 화면 크기로 추정한 400이 새 기준이다.
+    expect(tracker.observeViewport(800, 160, 160, 400)).toBe(240);
+    // 240→320→400으로 조금씩 닫혀도 기준(400) 대비 남은 높이로 판정해 320에서 이미 풀린다.
+    expect(tracker.observeViewport(800, 240, 240, 400)).toBe(160);
+    expect(tracker.observeViewport(800, 320, 320, 400)).toBe(0);
+    expect(tracker.observeViewport(800, 400, 400, 400)).toBe(0);
+    expect(tracker.current).toBe(0);
+  });
+
   it("prefers the native event, then the overlay keyboard rect, then the viewport drop", () => {
     const tracker = new KeyboardInsetTracker({ width: 400, height: 800 });
 
@@ -198,6 +215,19 @@ describe("KeyboardInsetTracker", () => {
     expect(tracker.observeViewport(400, 600)).toBe(200);
     expect(tracker.applyNative({ height: 320 })).toBe(200);
     expect(tracker.observeViewport(400, 560)).toBe(240);
+  });
+});
+
+describe("estimateFullViewportHeight", () => {
+  it("uses the current orientation's screen side and never goes below the visible height", () => {
+    // 세로: 긴 변, 가로: 짧은 변. devicePixelRatio로 CSS px로 바꾼다.
+    expect(estimateFullViewportHeight({ screenWidth: 1080, screenHeight: 2400, devicePixelRatio: 3, viewportWidth: 360, viewportHeight: 500 })).toBe(800);
+    expect(estimateFullViewportHeight({ screenWidth: 1080, screenHeight: 2400, devicePixelRatio: 3, viewportWidth: 800, viewportHeight: 160 })).toBe(360);
+    // 추정이 지금 보이는 높이보다 작으면 보이는 높이를 쓴다.
+    expect(estimateFullViewportHeight({ screenWidth: 300, screenHeight: 300, devicePixelRatio: 1, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
+    // 값이 없거나 이상하면 보이는 높이 그대로.
+    expect(estimateFullViewportHeight({ screenWidth: 0, screenHeight: 0, devicePixelRatio: 0, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
+    expect(estimateFullViewportHeight({ screenWidth: Number.NaN, screenHeight: Number.NaN, devicePixelRatio: Number.NaN, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
   });
 });
 
@@ -277,6 +307,13 @@ describe("installKeyboardInset", () => {
     // 360 - 300 = 60px < 확정 줄 66px: 검토 창 머리글을 접어야 버튼이 남는다.
     expect(harness.isTight()).toBe(true);
 
+    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 294 }));
+    // 360 - 294 = 66px: 확정 줄과 정확히 같아도 머리글을 접어야 한다(경계 포함).
+    expect(harness.isTight()).toBe(true);
+
+    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 293 }));
+    expect(harness.isTight()).toBe(false);
+
     harness.window.dispatchEvent(nativeEvent({ visible: true, height: 280 }));
     expect(harness.isTight()).toBe(false);
 
@@ -288,6 +325,36 @@ describe("installKeyboardInset", () => {
     harness.window.dispatchEvent(nativeEvent({ visible: true, height: 300 }));
     dispose();
     expect(harness.isTight()).toBe(false);
+  });
+
+  it("clears a gradual close after rotating when the layout viewport shrinks with the keyboard", () => {
+    const harness = mountInset({ width: 400, height: 800 });
+    installKeyboardInset(harness.target);
+
+    harness.viewport.height = 500;
+    harness.viewport.dispatchEvent(new Event("resize"));
+    expect(harness.inset()).toBe("300px");
+
+    // 회전 + 키보드가 레이아웃 뷰포트까지 줄인 브라우저: 화면 크기(800×400)로 전체 높이 400을 추정한다.
+    harness.viewport.width = 800;
+    harness.viewport.height = 160;
+    harness.window.innerHeight = 160;
+    harness.window.screen = { width: 800, height: 400 };
+    harness.viewport.dispatchEvent(new Event("resize"));
+    expect(harness.inset()).toBe("240px");
+
+    harness.viewport.height = 240;
+    harness.viewport.dispatchEvent(new Event("resize"));
+    expect(harness.inset()).toBe("160px");
+
+    harness.viewport.height = 320;
+    harness.viewport.dispatchEvent(new Event("resize"));
+    expect(harness.inset()).toBe("0px");
+
+    harness.viewport.height = 400;
+    harness.window.innerHeight = 400;
+    harness.viewport.dispatchEvent(new Event("resize"));
+    expect(harness.inset()).toBe("0px");
   });
 
   it("ignores a stale disposer from an older installation", () => {

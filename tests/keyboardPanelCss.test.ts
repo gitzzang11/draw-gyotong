@@ -182,11 +182,14 @@ describe("keyboard-safe panel height (hud.css)", () => {
     expect(closed.maxHeight).toBe(144);
   });
 
-  it("fits the confirm button above a 300px keyboard at 800×360", () => {
-    const metrics = panelMetrics(landscapeInspector, 300, 360);
-    // 360 - 12 - 300 = 48px만 남는다: 상한도 48px이고 음수가 되지 않는다.
-    expect(metrics.space).toBe(48);
-    expect(metrics.maxHeight).toBe(48);
+  it.each([
+    // 키보드 위에 남는 높이: 300 → 48px(확정 줄보다 작다), 294 → 54px(남은 66px = 확정 줄과 같은 경계).
+    { inset: 300, space: 48 },
+    { inset: 294, space: 54 },
+  ])("fits the confirm button above a $inset px keyboard at 800×360", ({ inset, space }) => {
+    const metrics = panelMetrics(landscapeInspector, inset, 360);
+    expect(metrics.space).toBe(space);
+    expect(metrics.maxHeight).toBe(space);
 
     // 좁을 때는 머리글을 완전히 빼고 확정 줄 여백·구분선을 없애 버튼(48px)이 남은 높이에 들어간다.
     expect(tightRule(":root.keyboard-tight .game-review > .dg-panel__header")).toContain("display: none");
@@ -196,7 +199,7 @@ describe("keyboard-safe panel height (hud.css)", () => {
     const button = pixelToken("--control-height");
     const panelTop = 360 - metrics.bottom - metrics.maxHeight;
     const footerBottom = panelTop + button + padding * 2 + border;
-    const keyboardTop = 360 - 300;
+    const keyboardTop = 360 - inset;
     expect(footerBottom).toBeLessThanOrEqual(keyboardTop);
     expect(footerBottom).toBe(48);
   });
