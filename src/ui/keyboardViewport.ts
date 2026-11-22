@@ -136,27 +136,20 @@ export class KeyboardInsetTracker {
 }
 
 /**
- * 확정 줄 높이(위아래 여백 8+8 + 버튼 48 + 구분선 2). 남은 화면 높이가 이보다 작거나 같으면
- * 검토 창 머리글을 완전히 빼고 확정 줄 여백을 줄여야 버튼이 키보드 위에 남는다(CSS .keyboard-tight).
- */
-export const minimumPanelVisibleHeight = 66;
-
-/**
  * 화면(모니터) 크기에서 지금 방향의 전체 높이를 추정한다.
  * 키보드가 레이아웃 뷰포트까지 줄이는 브라우저에서 회전 뒤 기준 높이로 쓴다(현재 보이는 높이보다 작지 않게).
+ * screen.width/height는 CSS px로 보고되므로 devicePixelRatio로 나누지 않는다.
  */
 export function estimateFullViewportHeight(input: {
   screenWidth: number;
   screenHeight: number;
-  devicePixelRatio: number;
   viewportWidth: number;
   viewportHeight: number;
 }): number {
-  const ratio = Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0 ? input.devicePixelRatio : 1;
   const screenWidth = Number.isFinite(input.screenWidth) && input.screenWidth > 0 ? input.screenWidth : 0;
   const screenHeight = Number.isFinite(input.screenHeight) && input.screenHeight > 0 ? input.screenHeight : 0;
-  const shortSide = Math.min(screenWidth, screenHeight) / ratio;
-  const longSide = Math.max(screenWidth, screenHeight) / ratio;
+  const shortSide = Math.min(screenWidth, screenHeight);
+  const longSide = Math.max(screenWidth, screenHeight);
   const estimate = input.viewportWidth > input.viewportHeight ? shortSide : longSide;
   const roundedEstimate = Number.isFinite(estimate) ? Math.round(estimate) : 0;
   const viewportHeight = Number.isFinite(input.viewportHeight) ? Math.round(input.viewportHeight) : 0;
@@ -178,7 +171,6 @@ export type KeyboardInsetTarget = {
   window: InsetEventTarget & {
     innerWidth: number;
     innerHeight: number;
-    devicePixelRatio: number;
     screen: { width: number; height: number };
   };
   viewport: (InsetEventTarget & { width: number; height: number }) | null;
@@ -204,8 +196,9 @@ export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
   });
   const applyInset = (inset: number) => {
     host.root.style.setProperty("--keyboard-inset", `${inset}px`);
-    // 남은 화면 높이가 확정 줄(66px) 이하이면 검토 창 머리글을 완전히 접는다(CSS .keyboard-tight).
-    host.root.classList.toggle("keyboard-tight", inset > 0 && host.window.innerHeight - inset <= minimumPanelVisibleHeight);
+    // 키보드가 떠 있는 동안에는 항상 검토 창 머리글을 완전히 접고 확정 줄 여백을 줄인다(CSS .keyboard-tight).
+    // 남은 높이가 확정 줄과 비슷해지는 경계에서 머리글 패딩·구분선이 버튼을 밀어내지 않게 하려는 것이다.
+    host.root.classList.toggle("keyboard-tight", inset > 0);
   };
   const onViewportChange = () => {
     const viewportWidth = host.viewport?.width ?? host.window.innerWidth;
@@ -218,7 +211,6 @@ export function installKeyboardInset(target?: KeyboardInsetTarget): () => void {
       estimateFullViewportHeight({
         screenWidth: host.window.screen?.width ?? 0,
         screenHeight: host.window.screen?.height ?? 0,
-        devicePixelRatio: host.window.devicePixelRatio,
         viewportWidth,
         viewportHeight,
       }),

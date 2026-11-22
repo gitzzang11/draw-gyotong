@@ -29,7 +29,6 @@ class FakeEventTarget extends EventTarget {
 }
 
 class FakeWindow extends FakeEventTarget {
-  devicePixelRatio = 1;
   screen: { width: number; height: number };
   constructor(public innerWidth: number, public innerHeight: number) {
     super();
@@ -219,15 +218,18 @@ describe("KeyboardInsetTracker", () => {
 });
 
 describe("estimateFullViewportHeight", () => {
-  it("uses the current orientation's screen side and never goes below the visible height", () => {
-    // 세로: 긴 변, 가로: 짧은 변. devicePixelRatio로 CSS px로 바꾼다.
-    expect(estimateFullViewportHeight({ screenWidth: 1080, screenHeight: 2400, devicePixelRatio: 3, viewportWidth: 360, viewportHeight: 500 })).toBe(800);
-    expect(estimateFullViewportHeight({ screenWidth: 1080, screenHeight: 2400, devicePixelRatio: 3, viewportWidth: 800, viewportHeight: 160 })).toBe(360);
+  it("uses the current orientation's screen side in CSS pixels, never below the visible height", () => {
+    // screen.width/height는 이미 CSS px다(예: 800×400 CSS 화면). devicePixelRatio로 나누지 않는다.
+    expect(estimateFullViewportHeight({ screenWidth: 800, screenHeight: 400, viewportWidth: 400, viewportHeight: 500 })).toBe(800);
+    // 가로: 짧은 변, 세로: 긴 변.
+    expect(estimateFullViewportHeight({ screenWidth: 800, screenHeight: 400, viewportWidth: 800, viewportHeight: 160 })).toBe(400);
+    // 800×400 CSS 화면은 DPR 3이어도 400px 그대로(160으로 줄이지 않는다).
+    expect(estimateFullViewportHeight({ screenWidth: 800, screenHeight: 400, viewportWidth: 800, viewportHeight: 160 })).toBe(400);
     // 추정이 지금 보이는 높이보다 작으면 보이는 높이를 쓴다.
-    expect(estimateFullViewportHeight({ screenWidth: 300, screenHeight: 300, devicePixelRatio: 1, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
+    expect(estimateFullViewportHeight({ screenWidth: 300, screenHeight: 300, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
     // 값이 없거나 이상하면 보이는 높이 그대로.
-    expect(estimateFullViewportHeight({ screenWidth: 0, screenHeight: 0, devicePixelRatio: 0, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
-    expect(estimateFullViewportHeight({ screenWidth: Number.NaN, screenHeight: Number.NaN, devicePixelRatio: Number.NaN, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
+    expect(estimateFullViewportHeight({ screenWidth: 0, screenHeight: 0, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
+    expect(estimateFullViewportHeight({ screenWidth: Number.NaN, screenHeight: Number.NaN, viewportWidth: 800, viewportHeight: 400 })).toBe(400);
   });
 });
 
@@ -298,27 +300,18 @@ describe("installKeyboardInset", () => {
     expect(dispose).toBeTypeOf("function");
   });
 
-  it("marks the root tight when the remaining height cannot hold the review footer", () => {
+  it("keeps the review header collapsed for any visible keyboard and restores the layout when closed", () => {
     const harness = mountInset({ width: 800, height: 360 });
     const dispose = installKeyboardInset(harness.target);
+    // 키보드가 닫혀 있으면(0px) 지금 레이아웃 그대로다.
     expect(harness.isTight()).toBe(false);
 
-    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 300 }));
-    // 360 - 300 = 60px < 확정 줄 66px: 검토 창 머리글을 접어야 버튼이 남는다.
-    expect(harness.isTight()).toBe(true);
+    // 남은 높이와 상관없이 키보드가 떠 있는 동안에는 항상 머리글을 접는다(293·294 경계 포함).
+    for (const height of [120, 280, 293, 294, 300, 340]) {
+      harness.window.dispatchEvent(nativeEvent({ visible: true, height }));
+      expect(harness.isTight(), `${height}px`).toBe(true);
+    }
 
-    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 294 }));
-    // 360 - 294 = 66px: 확정 줄과 정확히 같아도 머리글을 접어야 한다(경계 포함).
-    expect(harness.isTight()).toBe(true);
-
-    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 293 }));
-    expect(harness.isTight()).toBe(false);
-
-    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 280 }));
-    expect(harness.isTight()).toBe(false);
-
-    harness.window.dispatchEvent(nativeEvent({ visible: true, height: 300 }));
-    expect(harness.isTight()).toBe(true);
     harness.window.dispatchEvent(nativeEvent({ visible: false, height: 0 }));
     expect(harness.isTight()).toBe(false);
 

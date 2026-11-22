@@ -183,9 +183,10 @@ describe("keyboard-safe panel height (hud.css)", () => {
   });
 
   it.each([
-    // 키보드 위에 남는 높이: 300 → 48px(확정 줄보다 작다), 294 → 54px(남은 66px = 확정 줄과 같은 경계).
+    // 키보드 위에 남는 높이: 300 → 48px, 294 → 54px, 293 → 55px(모두 확정 줄 48px 이상).
     { inset: 300, space: 48 },
     { inset: 294, space: 54 },
+    { inset: 293, space: 55 },
   ])("fits the confirm button above a $inset px keyboard at 800×360", ({ inset, space }) => {
     const metrics = panelMetrics(landscapeInspector, inset, 360);
     expect(metrics.space).toBe(space);
