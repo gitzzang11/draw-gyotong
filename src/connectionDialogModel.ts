@@ -33,20 +33,4 @@ export function getConnectionChoices(input: {
   return { defaultChoice: choices[0].id, choices };
 }
 
-export class ConnectionSubmissionGuard {
-  private submitting = false;
-
-  get active() {
-    return this.submitting;
-  }
-
-  async run<T>(action: () => Promise<T>): Promise<T | undefined> {
-    if (this.submitting) return undefined;
-    this.submitting = true;
-    try {
-      return await action();
-    } finally {
-      this.submitting = false;
-    }
-  }
-}
+export { SubmissionGuard as ConnectionSubmissionGuard } from "./domain/submissionGuard.ts";

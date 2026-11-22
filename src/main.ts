@@ -10,6 +10,7 @@ import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type Sc
 import { renderSchematic } from "./diagram/schematicRender.ts";
 import { applyMapTheme, MAP_THEME_LABELS, MAP_THEMES, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
+import { SubmissionGuard } from "./domain/submissionGuard.ts";
 import { maxShareFileBytes, validateSharedGameBundle, type DiagramShareRoute, type MetroDiagramShareData, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
 import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
@@ -2559,6 +2560,7 @@ let pendingDecision: (() => void) | null = null;
 let connectionDialogMode: "merge" | null = null;
 let selectedConnectionChoice: ConnectionChoiceId = "merge";
 const connectionSubmissionGuard = new ConnectionSubmissionGuard();
+const constructionSubmissionGuard = new SubmissionGuard();
 let constructionDraft: ConstructionDraft | null = null;
 let demolitionReview: DemolitionReview | null = null;
 let knownObstacles: Obstacle[] = [];
@@ -5371,6 +5373,12 @@ function cancelConstructionDraft() {
 async function confirmConstructionDraft() {
   const draft = constructionDraft;
   if (!draft || draft.analysis.warnings.some((warning) => warning.severity === "error")) return;
+  // 확정은 저장이 끝날 때까지 constructionDraft를 비우지 않는다. 그 사이 들어온 연타·재진입까지 처리하면
+  // 같은 초안이 계획 노선 여러 개로 저장되므로(예: 중복된 계획 노선 뿌리) 확정 한 번만 실행한다.
+  await constructionSubmissionGuard.run(() => submitConstructionDraft(draft));
+}
+
+async function submitConstructionDraft(draft: ConstructionDraft) {
   if (routePlanningController.session?.stage === "reviewing") {
     routePlanningController.transition("committing");
   }
