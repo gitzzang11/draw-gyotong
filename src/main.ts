@@ -1,6 +1,7 @@
 import L, { type GeoJSON, type LatLng, type LatLngExpression, type TileLayer } from "leaflet";
 import { SoundFeedback, type SoundKind } from "./audio/soundFeedback.ts";
 import { BackNavigationController } from "./ui/backNavigationController.ts";
+import { SettingsDialogController } from "./ui/settingsDialogController.ts";
 import { bindUiSoundFeedback } from "./audio/uiSoundFeedback.ts";
 import "./legacy.css";
 import "./design/tokens.css";
@@ -2238,47 +2239,50 @@ helpButton?.addEventListener("click", () => {
   openTutorial(true);
 });
 guideButton?.addEventListener("click", () => openTutorial(true));
-closeSettingsButton?.addEventListener("click", closeSettings);
-if (settingsDialog) bindBackdropDismiss(settingsDialog, closeSettings);
 closeRouteSettingsButton?.addEventListener("click", () => setTool("pan"));
 // 노선 이름과 색은 따로 적용 버튼 없이 바로 반영한다.
 draftRouteNameInput?.addEventListener("input", applyDraftRouteName);
 draftRouteColorInput?.addEventListener("input", applyDraftRouteColor);
-soundToggle?.addEventListener("change", () => updateSettings({ soundEnabled: Boolean(soundToggle.checked) }));
-hapticsToggle?.addEventListener("change", () => updateSettings({ hapticsEnabled: Boolean(hapticsToggle.checked) }));
-performanceSelect?.addEventListener("change", () => updateSettings({ performanceMode: performanceSelect.value === "battery" ? "battery" : "balanced" }));
-trainStyleSelect?.addEventListener("change", () => {
-  const style = TRAIN_SYMBOL_STYLES.find((item) => item === trainStyleSelect.value) ?? "capsule";
-  updateSettings({ trainStyle: style });
-  trainRenderer.clear();
-  requestUpdate("full");
+// 설정 대화상자: 열고 닫기·컨트롤 변경·현재 설정을 화면에 반영하는 일은 컨트롤러가 맡는다(값 저장은 updateSettings).
+const settingsDialogController = new SettingsDialogController({
+  dialog: settingsDialog,
+  closeButton: closeSettingsButton,
+  soundToggle,
+  hapticsToggle,
+  performanceSelect,
+  mapThemeSelect,
+  trainStyleSelect,
+  screenOrientationSelect,
+  reducedMotionToggle,
+  sandboxConstructionTimeToggle,
+  autoStationNamingToggle,
+  autoSaveToggle,
+  autoSaveIntervalSelect,
+  clearCacheButton,
+}, {
+  getSettings: () => settings,
+  updateSettings,
+  applyDocumentTheme,
+  applyScreenOrientation,
+  onTrainStyleChanged: () => {
+    trainRenderer.clear();
+    requestUpdate("full");
+  },
+  onMapThemeChanged: () => {
+    // 테마 토큰으로 칠하는 지도 기호를 새 테마 색으로 다시 그린다. 렌더러는 바뀐 객체만 다시 칠하므로 비우고 전체 갱신한다.
+    updateDynamicLayers();
+    for (const renderer of [lineRenderer, stationRenderer, depotRenderer, blueprintRenderer, constructionRenderer]) renderer.clear();
+    requestUpdate("full");
+  },
+  refreshCacheReadout: updateCacheReadout,
+  clearMapCache,
+  playFeedback,
+  trainSymbolStyles: TRAIN_SYMBOL_STYLES,
+  screenOrientationSettings: SCREEN_ORIENTATION_SETTINGS,
+  root: document.body,
+  bindBackdropDismiss,
 });
-screenOrientationSelect?.addEventListener("change", () => {
-  const mode = SCREEN_ORIENTATION_SETTINGS.find((item) => item === screenOrientationSelect.value) ?? "auto";
-  updateSettings({ screenOrientation: mode });
-  applyScreenOrientation();
-});
-mapThemeSelect?.addEventListener("change", () => {
-  updateSettings({ mapTheme: normalizeMapTheme(mapThemeSelect.value) });
-  // 테마 토큰으로 칠하는 지도 기호를 새 테마 색으로 다시 그린다. 렌더러는 바뀐 객체만 다시 칠하므로 비우고 전체 갱신한다.
-  updateDynamicLayers();
-  for (const renderer of [lineRenderer, stationRenderer, depotRenderer, blueprintRenderer, constructionRenderer]) renderer.clear();
-  requestUpdate("full");
-});
-reducedMotionToggle?.addEventListener("change", () => updateSettings({ reducedMotion: Boolean(reducedMotionToggle.checked) }));
-sandboxConstructionTimeToggle?.addEventListener("change", () =>
-  updateSettings({ sandboxConstructionTime: Boolean(sandboxConstructionTimeToggle.checked) }),
-);
-autoStationNamingToggle?.addEventListener("change", () =>
-  updateSettings({ autoStationNaming: Boolean(autoStationNamingToggle.checked) }),
-);
-autoSaveToggle?.addEventListener("change", () => updateSettings({ autoSaveEnabled: Boolean(autoSaveToggle.checked) }));
-autoSaveIntervalSelect?.addEventListener("change", () => {
-  const value = Number(autoSaveIntervalSelect.value);
-  const interval = ([30, 60, 180, 300].includes(value) ? value : 30) as GameSettings["autoSaveIntervalSeconds"];
-  updateSettings({ autoSaveIntervalSeconds: interval });
-});
-clearCacheButton?.addEventListener("click", clearMapCache);
+settingsDialogController.install();
 tutorialNextButton?.addEventListener("click", advanceTutorial);
 tutorialSkipButton?.addEventListener("click", () => completeTutorial(true));
 errorDismissButton?.addEventListener("click", clearError);
@@ -16465,23 +16469,7 @@ function applyDocumentTheme() {
 }
 
 function applySettingsToUi() {
-  applyDocumentTheme();
-  document.body.dataset.performance = settings.performanceMode;
-  document.body.classList.toggle("reduced-motion", settings.reducedMotion);
-  if (soundToggle) soundToggle.checked = settings.soundEnabled;
-  if (hapticsToggle) hapticsToggle.checked = settings.hapticsEnabled;
-  if (performanceSelect) performanceSelect.value = settings.performanceMode;
-  if (mapThemeSelect) mapThemeSelect.value = settings.mapTheme;
-  if (trainStyleSelect) trainStyleSelect.value = settings.trainStyle;
-  if (screenOrientationSelect) screenOrientationSelect.value = settings.screenOrientation;
-  if (reducedMotionToggle) reducedMotionToggle.checked = settings.reducedMotion;
-  if (sandboxConstructionTimeToggle) sandboxConstructionTimeToggle.checked = settings.sandboxConstructionTime;
-  if (autoStationNamingToggle) autoStationNamingToggle.checked = settings.autoStationNaming;
-  if (autoSaveToggle) autoSaveToggle.checked = settings.autoSaveEnabled;
-  if (autoSaveIntervalSelect) {
-    autoSaveIntervalSelect.value = String(settings.autoSaveIntervalSeconds);
-    autoSaveIntervalSelect.disabled = !settings.autoSaveEnabled;
-  }
+  settingsDialogController.applySettingsToUi();
 }
 
 /**
@@ -16858,15 +16846,7 @@ function syncSpeedControls() {
 }
 
 function openSettings() {
-  if (!settingsDialog) return;
-  applySettingsToUi();
-  settingsDialog.hidden = false;
-  void updateCacheReadout();
-  playFeedback("select");
-}
-
-function closeSettings() {
-  if (settingsDialog) settingsDialog.hidden = true;
+  settingsDialogController.open();
 }
 
 function updateRouteSettingsCard(tool: ToolMode) {
