@@ -13,6 +13,7 @@ import { mergeLineExtension } from "../src/lineExtension";
 import { normalizeTrainType } from "../src/domain/trainTypes";
 import { completeConnectionBlueprint, transitionBlueprint } from "../src/blueprintLifecycle";
 import { extensionAttachesToLine } from "../src/domain/extensionChain";
+import { stationConstructionCost, transferConstructionCost } from "../src/domain/economyConfig";
 
 const sourceText = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const sourceFile = ts.createSourceFile("main.ts", sourceText, ts.ScriptTarget.Latest, true);
@@ -99,6 +100,7 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     metaState: { current: { mode: "sandbox", cityId: "seoul", difficulty: "normal" }, patch: noop },
     analysisStateOwner: { current: { dayIndex: 0 } },
     baseConstructionDaysPerKm: 95, bridgeConstructionDays: 60, tunnelConstructionDays: 90,
+    stationConstructionCost, transferConstructionCost,
     calculatePlanConversionCost, filterValidPlanConnections, coordinatesEqual, stableEntityId, addStagedPlanSegments, isValidConstructionStatusTransition, mergeLineExtension, normalizeTrainType,
     resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId, findNearestConnectionStation, mergeRouteGeometry, normalizeConnectionPolyline, polylineLengthMeters,
     completeConnectionBlueprint, transitionBlueprint, extensionAttachesToLine,

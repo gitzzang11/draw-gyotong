@@ -6,6 +6,7 @@ import type { ConstructionPlan, PlannedRoute } from "../src/domain/constructionT
 import type { RouteSegment } from "../src/domain/networkTypes";
 import { filterValidPlanConnections } from "../src/domain/planConversion";
 import { copyConstructionPlan } from "../src/domain/planCopy";
+import { stationConstructionCost, transferConstructionCost } from "../src/domain/economyConfig";
 import { maxShareFileBytes, validateSharedGameBundle } from "../src/shareBundle";
 import { StateRecoveryCoordinator } from "../src/runtime/stateRecoveryCoordinator";
 
@@ -26,7 +27,7 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
     metaState: { current: { cityId: "seoul", mode: "sandbox", slotId: "slot-a" } },
     financeState: { economy: { cash: 1_000_000 } },
     networkState: { routes: [{ id: "external-line" }], stations: [{ id: "known" }], depots: [] },
-    baseConstructionDaysPerKm: 95, filterValidPlanConnections,
+    baseConstructionDaysPerKm: 95, stationConstructionCost, transferConstructionCost, filterValidPlanConnections,
     copyConstructionPlan, validateSharedGameBundle, maxShareFileBytes, shareImportInProgress: false,
     createId: (prefix: string) => `${prefix}-new-${++sequence}`,
     renderMetroDiagram: noop, renderPlanningDialog: noop, requestUpdate: noop, diagramUnit: 64,
