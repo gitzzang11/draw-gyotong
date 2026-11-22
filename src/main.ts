@@ -137,6 +137,7 @@ import { DepotPanel } from "./ui/depotPanel.ts";
 import { OperationsPanel } from "./ui/operationsPanel.ts";
 import { ColorPickerController } from "./ui/colorPickerController.ts";
 import { formatCost, formatDate, formatPlayTime, formatSignedCost } from "./ui/displayFormatters.ts";
+import { FinanceDialogController } from "./ui/financeDialogController.ts";
 import { TitleMenuController } from "./ui/titleMenuController.ts";
 import {
   MetroDiagramStateOwner,
@@ -1057,6 +1058,7 @@ const financeCashReadout = byId("financeCashReadout");
 const financeDailyNetReadout = byId("financeDailyNetReadout");
 const financeLoanReadout = byId("financeLoanReadout");
 const financeDemandReadout = byId("financeDemandReadout");
+const financeLoanNote = byId("financeLoanNote");
 const financeForecastContent = byId("financeForecastContent");
 const dialogFareInput = document.querySelector<HTMLInputElement>("#dialogFareInput");
 const dialogAutoFareButton = document.querySelector<HTMLButtonElement>("#dialogAutoFareButton");
@@ -2122,22 +2124,12 @@ operationRouteSelect?.addEventListener("change", () => {
   updateExpressButton();
   requestUpdate("selection", selectedOperationRouteId);
 });
-cashPill?.addEventListener("click", openFinanceDialog);
-closeFinanceButton?.addEventListener("click", closeFinanceDialog);
-if (financeDialog) bindBackdropDismiss(financeDialog, closeFinanceDialog);
+cashPill?.addEventListener("click", () => financeDialogController.open());
+closeFinanceButton?.addEventListener("click", () => financeDialogController.close());
+if (financeDialog) bindBackdropDismiss(financeDialog, () => financeDialogController.close());
 satisfactionPill?.addEventListener("click", openSatisfactionDialog);
 closeSatisfactionButton?.addEventListener("click", closeSatisfactionDialog);
 if (satisfactionDialog) bindBackdropDismiss(satisfactionDialog, closeSatisfactionDialog);
-openStatisticsFromFinanceButton?.addEventListener("click", () => {
-  closeFinanceDialog();
-  openStatisticsScreen();
-});
-dialogAutoFareButton?.addEventListener("click", () => {
-  financeState.economy = { ...financeState.economy, autoFare: !financeState.economy.autoFare };
-  if (financeState.economy.autoFare) financeState.economy.fare = calculateAutoFare();
-  requestStateSave();
-  updateEconomyHud();
-});
 menuButton?.addEventListener("click", openInGameMenu);
 closeInGameMenuButton?.addEventListener("click", closeInGameMenu);
 if (inGameMenuDialog) bindBackdropDismiss(inGameMenuDialog, closeInGameMenu);
@@ -2178,16 +2170,6 @@ menuReturnTitleButton?.addEventListener("click", () => {
   titleMenu.render();
 });
 menuResumeGameButton?.addEventListener("click", closeInGameMenu);
-
-dialogFareInput?.addEventListener("change", (e) => {
-  const target = e.target as HTMLInputElement;
-  const val = parseInt(target.value, 10);
-  if (!isNaN(val)) {
-    financeState.economy = { ...financeState.economy, fare: clampInteger(val, 900, 4200), autoFare: false };
-    requestStateSave();
-    updateEconomyHud();
-  }
-});
 
 buyTrainButton?.addEventListener("click", buyTrainsForSelectedRoute);
 expressButton?.addEventListener("click", toggleExpressForSelectedRoute);
@@ -7833,7 +7815,7 @@ function isPlannedDepotBuildable(plan: ConstructionPlan, depot: PlannedDepot, se
 
 function fundPlanWithLoan() {
   if (metaState.current.mode !== "career") return;
-  openLoanDecision(() => {
+  financeDialogController.openLoanDecision(() => {
     updateEconomyHud();
     setText(planConversionCurrentCash, formatCost(financeState.economy.cash));
     renderPlanConversionSummary();
@@ -9929,7 +9911,7 @@ function executeSuggestion(suggestion: OperationSuggestion) {
       lineFareInput?.select();
       showToast("노선 설정의 운임 입력 위치로 이동했습니다. 현재 운임을 확인해 주세요.");
     } else {
-      openFinanceDialog();
+      financeDialogController.open();
       showToast("재정 관리 화면을 열었습니다. 현재 수요와 자금을 확인해 주세요.");
     }
   } else if (suggestion.actionKind === "review-transfer") {
@@ -9954,7 +9936,7 @@ function executeSuggestion(suggestion: OperationSuggestion) {
     else if (suggestion.targetType === "station") focusStationOnMap(suggestion.targetId, true);
     else if (suggestion.targetType === "depot") focusDepotOnMap(suggestion.targetId, true);
     else if (suggestion.targetType === "transfer") focusTransferOnMap(suggestion.targetId, true);
-    else openFinanceDialog();
+    else financeDialogController.open();
     showToast(`${suggestion.targetLabel} 운영 화면으로 이동했습니다.`);
   } else {
     requestUpdate("selection", suggestion.targetId);
@@ -12119,57 +12101,50 @@ function closeInGameMenu() {
   if (inGameMenuDialog) inGameMenuDialog.hidden = true;
 }
 
-function openLoanDecision(afterLoan: () => void) {
-  const { cash, loanBalance } = financeState.economy;
-  openDecisionDialog(
-    `${formatCost(loanPrincipal)}을 대출할까요?`,
-    `자금 ${formatSignedCost(cash)} → ${formatSignedCost(cash + loanPrincipal)} · 대출 잔액 ${formatCost(loanBalance)} → ${formatCost(loanBalance + loanPrincipal)} · 연 이자 ${(currentLoanInterestRate() * 100).toFixed(1)}% · 월 상환 ${formatCost(currentLoanMonthlyPayment())}(20년)`,
-    `${formatCost(loanPrincipal)} 대출`,
-    () => {
-      takeLoan();
-      afterLoan();
-    },
-    "build",
-    "대출 확인",
-  );
-}
-
-function openFinanceDialog() {
-  if (!financeDialog) return;
-  dialogManager.open("finance");
-  if (dialogLoanButton) dialogManager.bind("finance", "loan", dialogLoanButton, "click", () => {
-    openLoanDecision(() => {
-      updateEconomyHud();
-      openFinanceDialog();
-    });
-  });
-  if (dialogRepayButton) dialogManager.bind("finance", "repay", dialogRepayButton, "click", () => {
-    const payment = nextRepaymentAmount();
-    if (payment <= 0) return;
-    const { cash, loanBalance } = financeState.economy;
-    openDecisionDialog(
-      `대출 ${formatCost(payment)}을 상환할까요?`,
-      `자금 ${formatSignedCost(cash)} → ${formatSignedCost(cash - payment)} · 대출 잔액 ${formatCost(loanBalance)} → ${formatCost(Math.max(0, loanBalance - payment))}`,
-      `${formatCost(payment)} 상환`,
-      () => {
-        repayLoan();
-        updateEconomyHud();
-        openFinanceDialog();
-      },
-      "build",
-      "상환 확인",
-    );
-  });
-  updateEconomyHud();
-  if (financeForecastContent) {
-    financeForecastContent.innerHTML = renderOperatingForecastComparison(calculateDemandResponsiveForecast());
-  }
-  playFeedback("select");
-}
-
-function closeFinanceDialog() {
-  dialogManager.close("finance");
-}
+// 재정 대화상자: 열고 닫기·현황·운임·대출/상환 확인 흐름은 컨트롤러가 맡는다.
+const financeDialogController = new FinanceDialogController(
+  {
+    dialog: financeDialog,
+    cashReadout: financeCashReadout,
+    dailyNetReadout: financeDailyNetReadout,
+    loanReadout: financeLoanReadout,
+    demandReadout: financeDemandReadout,
+    loanNote: financeLoanNote,
+    forecastContent: financeForecastContent,
+    fareInput: dialogFareInput,
+    autoFareButton: dialogAutoFareButton,
+    loanButton: dialogLoanButton,
+    repayButton: dialogRepayButton,
+    statisticsButton: openStatisticsFromFinanceButton,
+    // 재정 대화상자에는 파산 경고 표시가 없다. 파산 상태는 HUD의 모드 표시가 알린다.
+    bankruptcyWarning: null,
+  },
+  {
+    getEconomy: () => financeState.economy,
+    setEconomy: (economy) => { financeState.economy = economy; },
+    getStatistics: () => financeState.statistics,
+    getGameMode: () => metaState.current.mode,
+    loanPrincipal,
+    currentLoanInterestRate,
+    currentLoanMonthlyPayment,
+    nextRepaymentAmount,
+    takeLoan,
+    repayLoan,
+    calculateAutoFare,
+    calculateDemandResponsiveForecast,
+    renderOperatingForecastComparison,
+    formatCost,
+    formatSignedCost,
+    updateEconomyHud,
+    requestStateSave,
+    openDecisionDialog,
+    openStatisticsScreen,
+    playFeedback,
+    isBankrupt: () => metaState.current.bankrupt,
+    dialogManager,
+  },
+);
+financeDialogController.install();
 
 function openSatisfactionDialog() {
   if (!satisfactionDialog) return;
@@ -12302,24 +12277,8 @@ function updateEconomyHud() {
   const dailyNet = latestRecord ? latestRecord.revenue - latestRecord.expenses : financeState.economy.revenue - financeState.economy.maintenance;
   hudRenderer.updateFinance(formatSignedCost(financeState.economy.cash), formatSignedCost(dailyNet), dailyNet < 0);
 
-  // Sync Finance Dialog Readouts & Inputs
-  setText(financeCashReadout, formatSignedCost(financeState.economy.cash));
-  setText(financeDailyNetReadout, formatSignedCost(dailyNet));
-  financeDailyNetReadout?.classList.toggle("negative", dailyNet < 0);
-  financeDailyNetReadout?.classList.toggle("positive", dailyNet >= 0);
-  setText(financeLoanReadout, formatSignedCost(financeState.economy.loanBalance));
-  setText(financeDemandReadout, `${financeState.economy.demand.toLocaleString("ko-KR")} 명`);
-  const sandbox = metaState.current.mode === "sandbox";
-  const repayment = nextRepaymentAmount();
-  if (dialogLoanButton) dialogLoanButton.disabled = sandbox;
-  if (dialogRepayButton) dialogRepayButton.disabled = repayment <= 0;
-  setText(byId("financeLoanNote"), sandbox
-    ? "샌드박스에서는 대출이 필요하지 않습니다."
-    : `대출 1건 ${formatCost(loanPrincipal)} · 연 이자 ${(currentLoanInterestRate() * 100).toFixed(1)}%. ${repayment > 0 ? `다음 상환 ${formatCost(repayment)}.` : "상환할 대출이 없습니다."} 실행 전에 금액과 실행 후 잔액을 확인합니다.`);
-  if (dialogFareInput && document.activeElement !== dialogFareInput) dialogFareInput.value = String(financeState.economy.fare);
-  dialogAutoFareButton?.classList.toggle("active", financeState.economy.autoFare);
-  dialogAutoFareButton?.setAttribute("aria-pressed", String(financeState.economy.autoFare));
-  if (dialogAutoFareButton) dialogAutoFareButton.textContent = financeState.economy.autoFare ? "자동 운임 적용 중" : "수동 운임 변경";
+  // 재정 대화상자 현황·입력은 컨트롤러가 그린다.
+  financeDialogController.renderReadouts();
 
   hudRenderer.update("city", `${cityConfigs[metaState.current.cityId].name} 관제`);
   updateGameClockHud();
