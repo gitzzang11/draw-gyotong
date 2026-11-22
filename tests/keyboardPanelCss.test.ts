@@ -150,11 +150,11 @@ describe("keyboard-safe panel height (hud.css)", () => {
   it("keeps the landscape inspector's confirm footer above a 240px keyboard at 800×360", () => {
     const metrics = panelMetrics(landscapeInspector, 240, 360);
 
-    // 화면 아래 12px 여백 + 키보드 240px 위에 붙는다.
-    expect(metrics.bottom).toBe(252);
-    // 남은 108px(360 - 12 - 240) 안에서만 커진다: 예전 식은 100dvh에서 정보판·여백을 빼 -18px이 되어 0으로 눌렸다.
-    expect(metrics.space).toBe(108);
-    expect(metrics.maxHeight).toBe(108);
+    // 화면 아래 여백과 키보드 인셋 중 큰 값에 붙는다: 키보드가 열리면 키보드 위에 바로 붙는다.
+    expect(metrics.bottom).toBe(240);
+    // 남은 120px(360 - 240) 안에서만 커진다: 예전 식은 100dvh에서 정보판·여백을 빼 -18px이 되어 0으로 눌렸다.
+    expect(metrics.space).toBe(120);
+    expect(metrics.maxHeight).toBe(120);
     // 머리글(44) + 확정 줄(44)은 남는다.
     expect(metrics.maxHeight).toBeGreaterThanOrEqual(88);
     expect(360 - metrics.bottom - metrics.maxHeight).toBeGreaterThanOrEqual(0);
@@ -170,9 +170,9 @@ describe("keyboard-safe panel height (hud.css)", () => {
 
   it("keeps the confirm footer above a 280px keyboard and leaves the closed cap alone", () => {
     const open = panelMetrics(landscapeInspector, 280, 360);
-    // 남은 68px(360 - 12 - 280)만 쓸 수 있다: 예전 최소 높이 168px은 확정 줄을 키보드(80) 뒤로 밀었다.
-    expect(open.space).toBe(68);
-    expect(open.maxHeight).toBe(68);
+    // 남은 80px(360 - 280)만 쓸 수 있다: 예전 최소 높이 168px은 확정 줄을 키보드(80) 뒤로 밀었다.
+    expect(open.space).toBe(80);
+    expect(open.maxHeight).toBe(80);
     expect(open.maxHeight).toBeGreaterThanOrEqual(footerHeight);
     expect(360 - open.bottom - open.maxHeight).toBeGreaterThanOrEqual(0);
 
@@ -183,10 +183,10 @@ describe("keyboard-safe panel height (hud.css)", () => {
   });
 
   it.each([
-    // 키보드 위에 남는 높이: 300 → 48px, 294 → 54px, 293 → 55px(모두 확정 줄 48px 이상).
-    { inset: 300, space: 48 },
-    { inset: 294, space: 54 },
-    { inset: 293, space: 55 },
+    // 키보드 위에 남는 높이: 300 → 60px, 294 → 66px, 293 → 67px(모두 확정 줄 48px 이상).
+    { inset: 300, space: 60 },
+    { inset: 294, space: 66 },
+    { inset: 293, space: 67 },
   ])("fits the confirm button above a $inset px keyboard at 800×360", ({ inset, space }) => {
     const metrics = panelMetrics(landscapeInspector, inset, 360);
     expect(metrics.space).toBe(space);
@@ -231,12 +231,12 @@ describe("keyboard-safe panel height (hud.css)", () => {
 
   it("keeps the portrait inspector and review sheet inside the visible area", () => {
     const inspector = panelMetrics(portraitInspector, 300, 800);
-    expect(inspector.bottom).toBe(380);
-    expect(inspector.maxHeight).toBe(354);
+    expect(inspector.bottom).toBe(300);
+    expect(inspector.maxHeight).toBe(368);
     expect(inspector.maxHeight).toBeLessThanOrEqual(inspector.space);
 
     const review = panelMetrics(portraitReview, 300, 800);
-    expect(review.bottom).toBe(438);
+    expect(review.bottom).toBe(300);
     expect(review.maxHeight).toBe(288);
     expect(review.maxHeight).toBeLessThanOrEqual(review.space);
     expect(review.maxHeight).toBeGreaterThanOrEqual(88);
