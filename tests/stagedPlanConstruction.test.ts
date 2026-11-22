@@ -4,13 +4,15 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { ConstructionPlan, ConstructionProject, PlannedRoute } from "../src/domain/constructionTypes";
 import type { Depot, RouteLine, RouteSegment, Station } from "../src/domain/networkTypes";
-import { calculatePlanConversionCost, filterValidPlanConnections } from "../src/domain/planConversion";
-import { coordinatesEqual } from "../src/geometry/constructionGeometry";
+import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId } from "../src/domain/planConversion";
+import { coordinatesEqual, findNearestConnectionStation, mergeRouteGeometry, normalizeConnectionPolyline, polylineLengthMeters } from "../src/geometry/constructionGeometry";
 import { stableEntityId } from "../src/storage/migrations";
 import { addStagedPlanSegments } from "../src/domain/stagedPlanRoute";
 import { isValidConstructionStatusTransition } from "../src/storage/integrityCheck";
 import { mergeLineExtension } from "../src/lineExtension";
 import { normalizeTrainType } from "../src/domain/trainTypes";
+import { completeConnectionBlueprint, transitionBlueprint } from "../src/blueprintLifecycle";
+import { extensionAttachesToLine } from "../src/domain/extensionChain";
 
 const sourceText = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const sourceFile = ts.createSourceFile("main.ts", sourceText, ts.ScriptTarget.Latest, true);
@@ -39,6 +41,42 @@ function fixture(segmentCount = 2): ConstructionPlan {
   };
 }
 
+function siblingExtensionFixture(): ConstructionPlan {
+  const parentTip: [number, number] = [35.185539, 126.932981];
+  const attachedOuter: [number, number] = [35.188575, 126.932793];
+  const detachedStart: [number, number] = [35.188122, 126.932568];
+  const detachedOuter: [number, number] = [35.185994, 126.931501];
+  const segment = (id: string, from: [number, number], to: [number, number]): RouteSegment => ({
+    id, fromNodeId: `${id}-a`, toNodeId: `${id}-b`, coordinates: [from, to], lengthKm: 0.1,
+    constructionCost: 10, constructionMode: "bridge", enabled: true, terrainImpact: { riverCrossings: 0, mountainSegments: 0 },
+  });
+  const route = (id: string, coordinates: [number, number][], segmentId: string, overrides: Partial<PlannedRoute> = {}): PlannedRoute => ({
+    id, name: "3호선", color: "#123456", coordinates, segments: [segment(segmentId, coordinates[0], coordinates[1])],
+    completedSegmentIds: [], expectedCost: 10, constructionDays: 10, expectedDemand: 0, expectedRevenue: 0, transferEffect: 0,
+    ...overrides,
+  });
+  const root = route("blueprint", [[35.18, 126.93], parentTip], "segment-root", { operationKind: "new-line", rootLineId: "blueprint", targetLineId: "blueprint" });
+  const detached = route("detached", [detachedStart, detachedOuter], "segment-detached", {
+    operationKind: "extension", parentBlueprintId: root.id, extensionGeometry: "addition", extensionAtStart: false,
+    rootLineId: root.id, targetLineId: root.id,
+  });
+  const attached = route("attached", [parentTip, attachedOuter], "segment-attached", {
+    operationKind: "extension", parentBlueprintId: root.id, extensionGeometry: "addition", extensionAtStart: false,
+    rootLineId: root.id, targetLineId: root.id,
+  });
+  const plan = fixture();
+  plan.routes = [root, detached, attached];
+  plan.stations = [{ id: "planned-station", name: "미건설역", position: parentTip, plannedRouteIds: [root.id], actualRouteIds: [], expectedDemand: 10, completed: false }];
+  plan.connections = [{
+    id: "connection", operationType: "connection",
+    sourceEntityId: attached.id, sourceEntityType: "blueprint-endpoint", sourceLineId: root.id, sourceEndpoint: "end",
+    targetEntityId: detached.id, targetEntityType: "blueprint-endpoint", targetLineId: root.id, targetEndpoint: "start",
+    connectionType: "line-merge", coordinates: [{ lat: attachedOuter[0], lng: attachedOuter[1] }, { lat: detachedStart[0], lng: detachedStart[1] }],
+    estimatedCost: 30, estimatedDuration: 5, status: "draft", createdAt: 0,
+  }];
+  return plan;
+}
+
 function application(plan = fixture(), timeline = false, flushStateSave = async () => {}) {
   let sequence = 0;
   let selection: Array<{ kind: string; assetId: string; routeId: string }> = [];
@@ -48,19 +86,30 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     replacePlans(values: ConstructionPlan[]) { this.plans = values; },
     replaceProjects(values: ConstructionProject[]) { this.projects = values; },
   };
-  const networkState = { routes: [] as RouteLine[], stations: [] as Station[], depots: [] as Depot[] };
-  const operationsState = { fleets: [] as Array<{ routeId: string; sets: number }> };
+  const networkState = { routes: [] as RouteLine[], stations: [] as Station[], depots: [] as Depot[], transfers: [] as unknown[] };
+  const operationsState = { fleets: [] as Array<{ routeId: string; sets: number }>, services: [] as unknown[], expressConfigs: [] as unknown[] };
   const financeState = { economy: { cash: 10_000, constructionSpent: 0 } };
   const latLng = (lat: number, lng: number) => ({ lat, lng });
   const context = createContext({
     // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
     subsidizedCost: (cost: number) => cost, constructionSubsidyRate: () => 0, constructionSubsidy: () => 0,
+    roundCoord: (value: number) => Math.round(value * 1_000_000) / 1_000_000,
     structuredClone, Date, Error, console: { error: (error: unknown) => errors.push(error) },
     constructionState, networkState, financeState, operationsState,
     metaState: { current: { mode: "sandbox", cityId: "seoul", difficulty: "normal" }, patch: noop },
     analysisStateOwner: { current: { dayIndex: 0 } },
     baseConstructionDaysPerKm: 95, bridgeConstructionDays: 60, tunnelConstructionDays: 90,
     calculatePlanConversionCost, filterValidPlanConnections, coordinatesEqual, stableEntityId, addStagedPlanSegments, isValidConstructionStatusTransition, mergeLineExtension, normalizeTrainType,
+    resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId, findNearestConnectionStation, mergeRouteGeometry, normalizeConnectionPolyline, polylineLengthMeters,
+    completeConnectionBlueprint, transitionBlueprint, extensionAttachesToLine,
+    getConnectionBlueprintRuntime: () => ({
+      entityIds: new Set([...networkState.routes.map((route) => route.id), ...networkState.stations.map((station) => station.id), ...networkState.depots.map((depot) => depot.id)]),
+      routeIds: new Set(networkState.routes.map((route) => route.id)),
+      depotIds: new Set(networkState.depots.map((depot) => depot.id)),
+      transfers: [], physicalConnections: [], depotAccess: [], crossings: [], graphVersion: 0,
+    }),
+    cleanupTransferData: noop, mergeDuplicateStations: (stations: Station[]) => stations, mergeExpressConfigs: () => [],
+    transitRouterCache: { invalidate: noop },
     pendingStationNameTargets: new Map(), planConversionsInFlight: new Set(),
     dedupeById: <T extends { id: string }>(values: T[]) => Array.from(new Map(values.map((value) => [value.id, value])).values()),
     L: { latLng }, map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
@@ -81,17 +130,28 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     renderConstructionManager: noop,
     routePlanningController: { session: null },
     showError: (message: string) => errors.push(message),
-    stateRecoveryCoordinator: { recover: noop },
+    stateRecoveryCoordinator: {
+      recover: (before: { constructionState: { plans: ConstructionPlan[]; projects: ConstructionProject[] }; networkState: typeof networkState; financeState: typeof financeState }) => {
+        constructionState.plans = before.constructionState.plans;
+        constructionState.projects = before.constructionState.projects;
+        Object.assign(networkState, before.networkState);
+        Object.assign(financeState, before.financeState);
+      },
+    },
   });
-  const names = ["confirmPlanConversion", "groupContiguousPlanSegments", "isPlanFullyConverted", "planHasActiveConstruction", "pruneFinishedPlans", "recalculatePlan", "rebuildRouteGraph", "upsertEqualBranchPattern", "calculateLengthKmPrecise", "findNearestGraphNodeId", "createPlanConstructionProjects", "createStagedPlanConstructionProject", "openConstructionProject", "getOpeningRequirements", "hasRouteGaps", "isRouteOperational", "isStationOperational", "isDepotOperational", "getPlannedExtensionSegments", "getPlannedExtensionCoordinates", "createLineExtensionPayload", "applyPendingLineExtension", "createPendingExtensionProject"];
+  const names = ["confirmPlanConversion", "groupContiguousPlanSegments", "isPlanFullyConverted", "planHasActiveConstruction", "pruneFinishedPlans", "recalculatePlan", "rebuildRouteGraph", "upsertEqualBranchPattern", "calculateLengthKmPrecise", "findNearestGraphNodeId", "createPlanConstructionProjects", "createStagedPlanConstructionProject", "openConstructionProject", "getOpeningRequirements", "hasRouteGaps", "isRouteOperational", "isStationOperational", "isDepotOperational", "getPlannedExtensionSegments", "getPlannedExtensionCoordinates", "createPlannedRouteBase", "createLineExtensionPayload", "applyPendingLineExtension", "createPendingExtensionProject", "advanceConnectionToConstruction", "resolveConnectionRouteId", "findConnectionStation", "getPhysicalConnectionCoordinates", "appendPhysicalConnectionSegment", "applyCompletedConnectionProject", "closeCompletedRoute", "mergeCompletedConnectionRoutes"];
   runInContext(ts.transpileModule(names.map((name) => declarations.get(name)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   return {
     constructionState, networkState, financeState, operationsState, errors,
     async convert(segments: string[], station = false, blueprintId = "blueprint") {
       selection = segments.map((assetId) => ({ kind: "segment", assetId, routeId: blueprintId }));
       if (station) selection.push({ kind: "station", assetId: "planned-station", routeId: "" });
-      await context.confirmPlanConversion();
+      await this.convertEntries(selection);
       expect(errors).toEqual([]);
+    },
+    async convertEntries(entries: Array<{ kind: string; assetId: string; routeId: string }>) {
+      selection = entries;
+      await context.confirmPlanConversion();
     },
     isOperational(routeId: string): boolean { return context.isRouteOperational(routeId); },
     async open(projectId: string) {
@@ -260,5 +320,43 @@ describe("staged plan construction through the application entry point", () => {
     expect(app.networkState.routes[0].id).toBe(rootId);
     expect(app.networkState.routes[0].coordinates).toEqual(positions.slice(0, 4));
     expect(app.networkState.stations[0].connectedRouteIds).toEqual([rootId]);
+  });
+
+  it("builds an edited sibling extension on its own route and merges it through the drawn connection", async () => {
+    const plan = siblingExtensionFixture();
+    const app = application(plan);
+    await app.convertEntries([
+      ...plan.routes.flatMap((route) => route.segments.map((segment) => ({ kind: "segment", assetId: segment.id, routeId: route.id }))),
+      { kind: "connection", assetId: "connection", routeId: "" },
+    ]);
+    expect(app.errors).toEqual([]);
+    expect(app.networkState.routes).toHaveLength(1);
+    const route = app.networkState.routes[0];
+    const parentTip: [number, number] = [35.185539, 126.932981];
+    const attachedOuter: [number, number] = [35.188575, 126.932793];
+    const detachedStart: [number, number] = [35.188122, 126.932568];
+    const detachedOuter: [number, number] = [35.185994, 126.931501];
+    expect(route.coordinates).toEqual([[35.18, 126.93], parentTip, attachedOuter, detachedStart, detachedOuter]);
+    expect(route.segments!.map((segment) => [segment.coordinates[0], segment.coordinates.at(-1)!])).toEqual([
+      [[35.18, 126.93], parentTip],
+      [parentTip, attachedOuter],
+      [attachedOuter, detachedStart],
+      [detachedStart, detachedOuter],
+    ]);
+    expect(app.constructionState.plans[0].connections![0].status).toBe("completed");
+    expect(app.constructionState.plans[0].routes.find((planned) => planned.id === "detached")!.actualRouteId).toBe(route.id);
+  });
+
+  it("still rejects a selected connection when its blueprint endpoint was not built", async () => {
+    const plan = siblingExtensionFixture();
+    const app = application(plan);
+    await app.convertEntries([
+      { kind: "segment", assetId: "segment-root", routeId: "blueprint" },
+      { kind: "segment", assetId: "segment-attached", routeId: "attached" },
+      { kind: "connection", assetId: "connection", routeId: "" },
+    ]);
+    expect(app.errors.some((error) => error instanceof Error && error.message === "Planned connection endpoint no longer matches the built line.")).toBe(true);
+    expect(app.networkState.routes).toEqual([]);
+    expect(app.constructionState.plans[0].connections![0].status).toBe("draft");
   });
 });

@@ -14,7 +14,7 @@ import { maxShareFileBytes, validateSharedGameBundle, type DiagramShareRoute, ty
 import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
 import { buildSiteEventCandidates, readSiteFeatures, type SiteEventCandidate, type SiteFeature } from "./events/siteEvents.ts";
-import { extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, type ExtensionChainMember, type ExtensionPieceLabel } from "./domain/extensionChain.ts";
+import { extensionAttachesToLine, extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, type ExtensionChainMember, type ExtensionPieceLabel } from "./domain/extensionChain.ts";
 import { listAutomaticStationNames, normalizeAutomaticStationName, photonToStationNameFeatures, selectAutomaticStationName, stationNameSourceLabels, type StationNameFeature, type StationNameMatch } from "./stationNaming.ts";
 import {
   buildNetworkSignature,
@@ -6523,6 +6523,15 @@ function getPlannedExtensionCoordinates(route: PlannedRoute, parent: PlannedRout
   return route.coordinates.slice(Math.max(0, parentCoordinateCount - 1));
 }
 
+function createPlannedRouteBase(plannedRoute: PlannedRoute, selectedSegments: readonly RouteSegment[]): RouteLine {
+  return {
+    id: createId("route"), name: plannedRoute.name, color: plannedRoute.color, trainType: normalizeTrainType(plannedRoute.trainType),
+    coordinates: [], lengthKm: 0, constructionCost: 0, riverCrossings: 0, mountainSegments: 0,
+    riverMode: selectedSegments.some((segment) => segment.constructionMode === "tunnel") ? "tunnel" : "bridge",
+    visibility: "public", localServiceEnabled: true, expressServiceEnabled: false, operationPaused: false,
+  };
+}
+
 function createPendingExtensionProject(
   targetRoute: RouteLine,
   pendingExtension: LineExtensionPayload,
@@ -9405,10 +9414,31 @@ async function confirmPlanConversion() {
         const targetRoute = parentActualRouteId ? networkState.routes.find((route) => route.id === parentActualRouteId) : undefined;
         if (!parent || !targetRoute) throw new Error(`Parent extension '${plannedRoute.parentBlueprintId}' must be converted first.`);
         const extensionSegments = getPlannedExtensionSegments(plannedRoute, parent);
+        const extensionCoordinates = getPlannedExtensionCoordinates(plannedRoute, parent);
+        if (!extensionAttachesToLine(extensionCoordinates, targetRoute.coordinates, Boolean(plannedRoute.extensionAtStart))) {
+          // 편집으로 붙는 점이 부모 노선 끝에서 떨어진 조각은 선로를 덧붙이지 않고
+          // 별도 운영 노선으로 만든 뒤, 선택된 연결 공사가 그린 선로로 두 끝을 잇게 한다.
+          const actualRoute = rebuildRouteGraph(addStagedPlanSegments(
+            createPlannedRouteBase(plannedRoute, extensionSegments),
+            plannedRoute,
+            selectedIds,
+          ));
+          networkState.routes = [...networkState.routes, actualRoute];
+          createdRouteIds.push(actualRoute.id);
+          actualRouteByBlueprint.set(plannedRoute.id, actualRoute.id);
+          if (usesConstructionTimeline()) {
+            const groups = groupContiguousPlanSegments(plannedRoute, extensionSegments);
+            constructionState.replaceProjects([
+              ...constructionState.projects,
+              ...groups.map((group) => createStagedPlanConstructionProject(plan, plannedRoute, actualRoute, group, false)),
+            ]);
+          }
+          continue;
+        }
         const extensionPayload = createLineExtensionPayload(
           targetRoute.id,
           Boolean(plannedRoute.extensionAtStart),
-          getPlannedExtensionCoordinates(plannedRoute, parent),
+          extensionCoordinates,
           extensionSegments.reduce((sum, segment) => sum + segment.lengthKm, 0),
           extensionSegments.reduce((sum, segment) => sum + segment.constructionCost, 0),
           extensionSegments.reduce((sum, segment) => sum + segment.terrainImpact.riverCrossings, 0),
@@ -9465,12 +9495,7 @@ async function confirmPlanConversion() {
       const groups = groupContiguousPlanSegments(plannedRoute, selectedSegments);
       const previous = plannedRoute.actualRouteId ? networkState.routes.find((route) => route.id === plannedRoute.actualRouteId) : undefined;
       if (plannedRoute.actualRouteId && !previous) throw new Error("분할 건설의 기존 노선을 찾을 수 없습니다.");
-      const base: RouteLine = previous ?? {
-        id: createId("route"), name: plannedRoute.name, color: plannedRoute.color, trainType: normalizeTrainType(plannedRoute.trainType),
-        coordinates: [], lengthKm: 0, constructionCost: 0, riverCrossings: 0, mountainSegments: 0,
-        riverMode: selectedSegments.some((segment) => segment.constructionMode === "tunnel") ? "tunnel" : "bridge",
-        visibility: "public", localServiceEnabled: true, expressServiceEnabled: false, operationPaused: false,
-      };
+      const base: RouteLine = previous ?? createPlannedRouteBase(plannedRoute, selectedSegments);
       const actualRoute = previous && usesConstructionTimeline()
         ? previous
         : rebuildRouteGraph(addStagedPlanSegments(base, plannedRoute, selectedSegments.map((segment) => segment.id)));

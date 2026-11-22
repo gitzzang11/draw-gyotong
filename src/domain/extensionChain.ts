@@ -70,6 +70,22 @@ export function freeExtensionEndpoints(members: readonly ExtensionChainMember[],
     .map(({ owner, atStart, position }) => ({ owner, atStart, position: [position[0], position[1]] as GeoCoordinate }));
 }
 
+/**
+ * 연장 조각의 붙는 점이 대상 노선의 해당 끝점과 실제로 이어지는지 판정한다.
+ * 편집으로 붙는 점이 떨어진 조각을 노선 끝에 그대로 덧붙이면 그리지 않은 선로가 생긴다.
+ */
+export function extensionAttachesToLine(
+  extensionCoordinates: readonly GeoCoordinate[],
+  lineCoordinates: readonly GeoCoordinate[],
+  atStart: boolean,
+  toleranceMeters = 3,
+): boolean {
+  if (extensionCoordinates.length < 2 || lineCoordinates.length < 2) return false;
+  const attach = extensionCoordinates[0];
+  const endpoint = atStart ? lineCoordinates[0] : lineCoordinates[lineCoordinates.length - 1];
+  return distanceMeters(attach, endpoint) <= toleranceMeters;
+}
+
 /** 연장 조각이면 그 조각이 속한 노선의 뿌리 id(운영 노선 또는 처음 계획 노선), 아니면 null */
 export function extensionRootId(route: PlannedRoute): string | null {
   return route.operationKind === "extension" && route.rootLineId && route.rootLineId !== route.id ? route.rootLineId : null;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlannedRoute } from "../src/domain/constructionTypes";
 import type { RouteSegment } from "../src/domain/networkTypes";
-import { compassDirection, extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, toAdditionOnlyExtension } from "../src/domain/extensionChain";
+import { compassDirection, extensionAttachesToLine, extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, toAdditionOnlyExtension } from "../src/domain/extensionChain";
 
 function segment(id: string, coordinates: Array<[number, number]>, lengthKm: number, constructionCost: number, constructionDays?: number): RouteSegment {
   return {
@@ -95,6 +95,15 @@ describe("one line made of extension pieces", () => {
   it("finds the root of an extension piece", () => {
     expect(extensionRootId(parent)).toBe("actual");
     expect(extensionRootId(route({ id: "n", operationKind: "new-line", rootLineId: "n", coordinates: [], segments: [] }))).toBeNull();
+  });
+
+  it("attaches only when the addition starts at the line endpoint on its side", () => {
+    const line: Array<[number, number]> = [[37.5, 127], [37.5, 127.01]];
+    expect(extensionAttachesToLine([[37.5, 127.01], [37.5, 127.02]], line, false)).toBe(true);
+    expect(extensionAttachesToLine([[37.5, 127.01002], [37.5, 127.02]], line, false)).toBe(true);
+    expect(extensionAttachesToLine([[37.5005, 127.01], [37.5, 127.02]], line, false)).toBe(false);
+    expect(extensionAttachesToLine([[37.5, 127], [37.49, 127]], line, true)).toBe(true);
+    expect(extensionAttachesToLine([[37.5, 127.01], [37.5, 127.02]], line, true)).toBe(false);
   });
 });
 
