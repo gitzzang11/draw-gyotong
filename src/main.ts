@@ -5152,6 +5152,15 @@ function renderConstructionPanel() {
   // 철거 검토가 제목을 바꾸므로 건설 쪽 검토도 열 때마다 종류에 맞는 제목을 다시 쓴다.
   const reviewTitles: Record<ConstructionDraftKind, string> = { route: "건설 검토", extension: "연장 검토", branch: "분기 검토", repair: "복구 검토", edit: "수정 검토", depot: "기지 검토" };
   setText(constructionPreviewTitle, reviewTitles[constructionDraft.kind]);
+  const d = constructionDraft;
+  const plannedTarget = d.plannedRouteExtension?.routeId ?? (d.kind === "route" ? replacingPlannedRouteId : null);
+  const actualTarget = d.plannedExtension?.routeId ?? d.extension?.routeId ?? d.routeId;
+  const targetName = (plannedTarget ? getActivePlan(false)?.routes.find(r => r.id === plannedTarget) : networkState.routes.find(r => r.id === actualTarget))?.name;
+  const distance = analysis.lengthKm < 1 ? `${Math.round(analysis.lengthKm * 1000)}m` : `${analysis.lengthKm.toFixed(2)}km`;
+  const isExtension = d.kind === "extension";
+  const routeResult = isExtension ? `${targetName ?? "대상 노선"}에 ${distance} 연장`
+    : d.kind === "route" ? `${targetName ? `${targetName} 경로 변경` : `${draftRouteName || "새 노선"} 신설`} · ${distance}` : "";
+  if (routeResult) setText(constructionPreviewTitle, routeResult);
   // 공사 모드의 일반 안내 문장은 숨기고, 기획 모드에서는 자금이 차감되지 않는다는 결과만 알린다.
   setText(constructionPreviewSubtitle, planningMode ? "기획안에만 추가 · 자금 차감 없음" : "");
   if (constructionPreviewSubtitle) constructionPreviewSubtitle.hidden = !planningMode;
@@ -5222,6 +5231,11 @@ function renderConstructionPanel() {
   if (headerConfirmConstructionButton) {
     headerConfirmConstructionButton.disabled = blocked;
     headerConfirmConstructionButton.textContent = planningMode ? "기획 추가" : constructionDraft.kind === "edit" ? "수정 확정" : constructionDraft.kind === "repair" ? "복구 확정" : "건설 확정";
+  }
+  if (routeResult) {
+    const action = `${isExtension ? "연장" : targetName ? "경로 변경" : "신설"} ${planningMode ? "계획 추가" : "확정"}`;
+    setText(confirmConstructionButton, action);
+    setText(headerConfirmConstructionButton, action);
   }
 }
 
@@ -9152,6 +9166,11 @@ function reconcileBlueprints() {
   blueprintRenderer.reconcileEntities(entities);
   renderExtensionJoints();
   if (planningMode && activeTool === "extend") {
+    for (const member of extendLineMembers(extendTarget)) {
+      for (const path of member.paths) {
+        L.polyline(path, { color: member.color, weight: 12, opacity: 0.3, interactive: false, pane: "mapGuidePane" }).addTo(mapLayers.get("selection"));
+      }
+    }
     for (const end of extendLineEndpoints()) renderExtensionEndpointHandle(end.latLng, end.color);
   }
 }
@@ -16316,10 +16335,10 @@ function openMergeDialog(merge: PendingMerge) {
     mergeColorSelect.innerHTML = `<option value="${first.id}" style="color:${first.color}">${escapeHtml(first.name)} 색상</option><option value="${second.id}" style="color:${second.color}">${escapeHtml(second.name)} 색상</option>`;
   if (confirmMergeButton) {
     confirmMergeButton.disabled = false;
-    confirmMergeButton.textContent = planned ? "기획안에 추가" : "노선 병합 확정";
+    confirmMergeButton.textContent = connectionActionLabel(choiceModel.defaultChoice, planned, loop);
   }
   dialogManager.open("connection");
-  bindConnectionDialogListeners();
+  bindConnectionDialogListeners(planned, loop);
   renderMergeGuide();
 }
 
@@ -16334,7 +16353,13 @@ function closeMergeDialog() {
   requestUpdate("selection", selectedRouteId ?? undefined);
 }
 
-function bindConnectionDialogListeners() {
+function connectionActionLabel(choice: ConnectionChoiceId, planned: boolean, loop: boolean) {
+  if (choice === "cross") return "연결 없이 종료";
+  const result = choice === "transfer" ? "노선 유지 · 환승 연결" : loop ? "순환선 연결" : "두 노선 병합";
+  return `${result} ${planned ? "계획 추가" : "확정"}`;
+}
+
+function bindConnectionDialogListeners(planned: boolean, loop: boolean) {
   if (closeMergeButton) dialogManager.bind("connection", "close", closeMergeButton, "click", closeMergeDialog);
   if (cancelMergeButton) dialogManager.bind("connection", "cancel", cancelMergeButton, "click", closeMergeDialog);
   if (redesignMergeButton) dialogManager.bind("connection", "redesign", redesignMergeButton, "click", redesignConnection);
@@ -16349,14 +16374,7 @@ function bindConnectionDialogListeners() {
       selectedConnectionChoice = input.value as typeof selectedConnectionChoice;
       if (mergeLegacyFields) mergeLegacyFields.hidden = selectedConnectionChoice !== "merge" || Boolean(pendingMerge?.plan);
       if (confirmMergeButton) {
-        confirmMergeButton.textContent =
-          pendingMerge?.plan && selectedConnectionChoice !== "cross"
-            ? "기획안에 추가"
-            : selectedConnectionChoice === "merge"
-            ? "노선 병합 확정"
-            : selectedConnectionChoice === "transfer"
-              ? "환승 연결 확정"
-              : "연결 없이 종료";
+        confirmMergeButton.textContent = connectionActionLabel(selectedConnectionChoice, planned, loop);
       }
     });
   }
@@ -18807,13 +18825,13 @@ function updateRouteSettingsCard(tool: ToolMode) {
   setColorPickerValue(draftRouteColorInput, selectedColor);
   // 연장·분기·연결은 대상 노선을 고르는 상자이므로 제목을 도구에 맞춘다(새 노선 이름은 노선 건설에서만).
   const targetTitles: Partial<Record<ToolMode, string>> = { extend: "연장할 노선", branch: "분기할 노선", merge: "연결할 노선" };
-  setText(routeSettingsHeaderName, targetTitles[tool] ?? (draftRouteName || "노선 설정"));
+  setText(routeSettingsHeaderName, targetTitles[tool] ?? `새 노선 · ${draftRouteName || "경로 그리기"}`);
   routeSettingsHeaderSwatch?.style.setProperty("background-color", tool === "route" ? selectedColor : "var(--text-3)");
   renderExtendTargetList();
   const target = tool === "extend" ? extendTargetRoute() : null;
   if (target && extendTarget) {
     showRouteSettingsTarget(target, extendTarget.kind);
-    setText(routeSettingsHeaderName, "연장할 노선");
+    setText(routeSettingsHeaderName, `${target.name} 연장`);
     setText(routeSettingsTargetMeta, "노선 끝의 둥근 점에서 드래그해 연장하세요.");
   }
 }
@@ -18829,7 +18847,7 @@ function showRouteSettingsTarget(
   setText(routeSettingsTargetKicker, context);
   const targetTitle = secondary ? `${route.name} ↔ ${secondary.name}` : route.name;
   setText(routeSettingsTargetName, targetTitle);
-  setText(routeSettingsHeaderName, targetTitle);
+  setText(routeSettingsHeaderName, activeTool === "extend" ? `${targetTitle} 연장` : targetTitle);
   routeSettingsHeaderSwatch?.style.setProperty("background-color", route.color);
   setText(
     routeSettingsTargetMeta,
@@ -18849,7 +18867,7 @@ function showRouteSettingsTarget(
 
 function applyDraftRouteName() {
   draftRouteName = draftRouteNameInput?.value.trim() ?? "";
-  setText(routeSettingsHeaderName, draftRouteName || "노선 설정");
+  setText(routeSettingsHeaderName, `새 노선 · ${draftRouteName || "경로 그리기"}`);
 }
 
 function applyDraftRouteColor() {
