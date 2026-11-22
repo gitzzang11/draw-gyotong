@@ -11,6 +11,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "cap:add:android": "cap add android",
+    "precap:sync": "npm run test:run -- tests/stagedPlanConstruction.test.ts tests/planConversion.test.ts tests/extensionChain.test.ts",
     "cap:sync": "npm run build && cap sync android && npm run cap:patch-android",
     "cap:patch-android": "node scripts/patch-capacitor-agp.cjs",
     "android": "npm run cap:sync && cap open android",

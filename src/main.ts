@@ -5715,14 +5715,17 @@ function getOpeningRequirements(project: ConstructionProject) {
           action: "route",
         }]
       : [];
-    if (connection.connectionType === "line-merge" && connection.sourceLineId && connection.sourceLineId === connection.targetLineId) {
+    if (connection.connectionType === "line-merge") {
       const plan = constructionState.plans.find((item) => item.id === project.sourcePlanId);
       const routeId = plan ? resolveConnectionRouteId(plan, connection, "source") : undefined;
+      const targetId = plan ? resolveConnectionRouteId(plan, connection, "target") : undefined;
       const route = networkState.routes.find((item) => item.id === routeId);
+      const target = networkState.routes.find((item) => item.id === targetId);
       let endpointsReady = false;
-      if (route) {
+      if (route && target) {
         try {
-          closeRouteGeometry(route.coordinates, getPhysicalConnectionCoordinates(connection, route, route));
+          const bridge = getPhysicalConnectionCoordinates(connection, route, target);
+          if (route.id === target.id) closeRouteGeometry(route.coordinates, bridge);
           endpointsReady = true;
         } catch { /* 선행 구간이 개통되면 다시 확인한다. */ }
       }
@@ -9034,9 +9037,7 @@ function findPlannedRoutesNearPolygon(polygon: LatLng[], maxDistanceM: number) {
   const plan = getActivePlan(false);
   if (!plan) return [];
   return plan.routes
-    .filter((route) =>
-      route.coordinates.some(([lat, lng]) => polygon.some((point) => map.distance(point, L.latLng(lat, lng)) <= maxDistanceM)),
-    )
+    .filter((route) => routeNearPolygonMeters(route, polygon, maxDistanceM))
     .map((route) => route.id);
 }
 
@@ -9335,7 +9336,7 @@ function isPlannedDepotBuildable(plan: ConstructionPlan, depot: PlannedDepot, se
   return selection.some((entry) => {
     if (entry.kind !== "segment") return false;
     const segment = plan.routes.find((route) => route.id === entry.routeId)?.segments.find((item) => item.id === entry.assetId);
-    return Boolean(segment && segment.coordinates.some(([lat, lng]) => polygon.some((point) => map.distance(point, L.latLng(lat, lng)) <= 30)));
+    return Boolean(segment && routeNearPolygonMeters(segment, polygon, 30));
   });
 }
 
@@ -9415,7 +9416,10 @@ async function confirmPlanConversion() {
         if (!parent || !targetRoute) throw new Error(`Parent extension '${plannedRoute.parentBlueprintId}' must be converted first.`);
         const extensionSegments = getPlannedExtensionSegments(plannedRoute, parent);
         const extensionCoordinates = getPlannedExtensionCoordinates(plannedRoute, parent);
-        if (!extensionAttachesToLine(extensionCoordinates, targetRoute.coordinates, Boolean(plannedRoute.extensionAtStart))) {
+        const parentProjectId = constructionProjectByBlueprint.get(parent.id);
+        const pendingParent = parentProjectId && constructionState.projects.find((item) => item.id === parentProjectId)?.pendingExtension;
+        const attachmentLine = pendingParent ? mergeLineExtension(targetRoute, pendingParent).coordinates : targetRoute.coordinates;
+        if (!extensionAttachesToLine(extensionCoordinates, attachmentLine, Boolean(plannedRoute.extensionAtStart))) {
           // 편집으로 붙는 점이 부모 노선 끝에서 떨어진 조각은 선로를 덧붙이지 않고
           // 별도 운영 노선으로 만든 뒤, 선택된 연결 공사가 그린 선로로 두 끝을 잇게 한다.
           const actualRoute = rebuildRouteGraph(addStagedPlanSegments(
@@ -9450,7 +9454,7 @@ async function confirmPlanConversion() {
             extensionPayload,
             plannedRoute.constructionDays,
             plan.id,
-            constructionProjectByBlueprint.get(parent.id),
+            parentProjectId,
             plannedRoute.id,
           );
           constructionState.replaceProjects([...constructionState.projects, project]);

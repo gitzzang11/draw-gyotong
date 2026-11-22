@@ -153,6 +153,7 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
       selection = entries;
       await context.confirmPlanConversion();
     },
+    requirements(project: ConstructionProject): { met: boolean }[] { return context.getOpeningRequirements(project); },
     isOperational(routeId: string): boolean { return context.isRouteOperational(routeId); },
     async open(projectId: string) {
       await context.openConstructionProject(projectId);
@@ -162,6 +163,28 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
 }
 
 describe("staged plan construction through the application entry point", () => {
+  it("allows a depot crossed by the selected segment but not by an unselected segment", () => {
+    const plan = fixture();
+    const depot = { polygon: [[35.004, 126.999], [35.004, 127.001], [35.006, 127.001], [35.006, 126.999]] };
+    const point = (x: number, y: number) => ({ x, y, distanceTo: (other: { x: number; y: number }) => Math.hypot(x - other.x, y - other.y) });
+    const context = createContext({
+      networkState: { routes: [] },
+      getActivePlan: () => plan,
+      L: {
+        latLng: (lat: number, lng: number) => ({ lat, lng }),
+        point,
+        CRS: { EPSG3857: { project: ({ lat, lng }: { lat: number; lng: number }) => point(lng * 100_000, lat * 100_000) } },
+      },
+      map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
+    });
+    const names = ["isPlannedDepotBuildable", "findRoutesNearPolygon", "findPlannedRoutesNearPolygon", "routeNearPolygonMeters", "routeTouchesDepotArea", "pointInPolygon", "segmentsIntersect", "pointLineDistance"];
+    runInContext(ts.transpileModule(names.map((name) => declarations.get(name)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+    const canBuild = (assetId: string) => context.isPlannedDepotBuildable(plan, depot, [{ kind: "segment", routeId: "blueprint", assetId }]);
+    expect(canBuild("segment-1")).toBe(true);
+    expect(canBuild("segment-2")).toBe(false);
+    expect(context.findPlannedRoutesNearPolygon(depot.polygon.map(([lat, lng]) => ({ lat, lng })), 30)).toEqual(["blueprint"]);
+  });
+
   it("adds the next segment to the same route, preserves existing station nodes, and charges each segment once", async () => {
     const app = application();
     await app.convert(["segment-1"], true);
@@ -345,6 +368,39 @@ describe("staged plan construction through the application entry point", () => {
     ]);
     expect(app.constructionState.plans[0].connections![0].status).toBe("completed");
     expect(app.constructionState.plans[0].routes.find((planned) => planned.id === "detached")!.actualRouteId).toBe(route.id);
+  });
+
+  it("keeps a child attached to its scheduled parent extension", async () => {
+    const plan = siblingExtensionFixture();
+    const parent = plan.routes[2];
+    const child = structuredClone(plan.routes[1]);
+    child.parentBlueprintId = parent.id;
+    child.coordinates[0] = child.segments[0].coordinates[0] = parent.coordinates[1];
+    plan.routes = [plan.routes[0], parent, child];
+    const app = application(plan, true);
+    for (const route of plan.routes) await app.convert([route.segments[0].id], false, route.id);
+    expect(app.networkState.routes).toHaveLength(1);
+    const project = app.constructionState.projects.find(p => p.blueprintId === child.id)!;
+    expect(project.pendingExtension?.targetLineId).toBe(app.networkState.routes[0].id);
+    expect(project.dependsOnProjectId).toBe(app.constructionState.projects.find(p => p.blueprintId === parent.id)!.id);
+  });
+
+  it("permits the merge of detached siblings once both actual endpoints exist", async () => {
+    const plan = siblingExtensionFixture();
+    const app = application(plan, true);
+    await app.convertEntries([
+      ...plan.routes.map(route => ({ kind: "segment", assetId: route.segments[0].id, routeId: route.id })),
+      { kind: "connection", assetId: "connection", routeId: "" },
+    ]);
+    expect(app.errors).toEqual([]);
+    const merge = app.constructionState.projects.find(p => p.blueprintId === "connection")!;
+    expect(app.requirements(merge).every(req => req.met)).toBe(false);
+    const parent = app.constructionState.projects.find(p => p.blueprintId === "attached")!;
+    const source = app.networkState.routes.find(r => r.id === parent.pendingExtension!.targetLineId)!;
+    const built = mergeLineExtension(source, parent.pendingExtension!);
+    source.coordinates = built.coordinates;
+    source.nodes!.push({ id: "opened-end", position: built.coordinates.at(-1)!, kind: "endpoint" });
+    expect(app.requirements(merge).every(req => req.met)).toBe(true);
   });
 
   it("still rejects a selected connection when its blueprint endpoint was not built", async () => {
