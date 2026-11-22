@@ -1782,7 +1782,7 @@ const map = L.map("map", {
   wheelPxPerZoomLevel: 72,
   zoomAnimation: true,
   markerZoomAnimation: false,
-  touchZoom: "center",
+  touchZoom: true,
 });
 
 /**
@@ -2744,6 +2744,9 @@ const bootstrapController = new BootstrapController({
 });
 
 const mapContainer = map.getContainer();
+const toolTouches = new Set<number>();
+let pendingToolTouch: PointerEvent | null = null;
+let navigatingWithTouches = false;
 const mapInputListeners = new ListenerRegistry();
 mapInputListeners.add("map:pointerdown", mapContainer, "pointerdown", onPointerDown, { passive: false });
 mapInputListeners.add("map:pointermove", mapContainer, "pointermove", onPointerMove, { passive: false });
@@ -4004,11 +4007,22 @@ function onPointerDown(event: PointerEvent) {
   if (operatingServiceMapEditActive && pointerTarget.closest(".operating-service-station-target")) return;
   if (pointerTarget.closest(".hud, .dg-hud, .route-sheet, .selected-line-panel, .right-line-control-card, .construction-preview-panel, .dialog-backdrop")) return;
   if (demolitionReview) return;
-  if (event.pointerType === "touch" && activePointerId !== null && event.pointerId !== activePointerId) {
-    cancelActiveDrawing();
-    setText(facilityReadout, "확대/축소 후 다시 그리세요");
+  if (event.pointerType === "touch" && activeTool !== "pan") {
+    toolTouches.add(event.pointerId);
+    if (toolTouches.size > 1) {
+      navigatingWithTouches = true;
+      pendingToolTouch = null;
+      if (activePointerId !== null) cancelActiveDrawing();
+    } else {
+      pendingToolTouch = event;
+      if (!constructionDraft) map.dragging.disable();
+    }
     return;
   }
+  beginToolPointer(event);
+}
+
+function beginToolPointer(event: PointerEvent) {
   const point = containerPointFromEvent(event);
   if (activeTool === "pan") {
     mapSelectionGestureController.begin(event.pointerId, event.pointerType, point);
@@ -4252,6 +4266,16 @@ function onPointerDown(event: PointerEvent) {
 }
 
 function onPointerMove(event: PointerEvent) {
+  if (toolTouches.has(event.pointerId)) {
+    if (navigatingWithTouches) return;
+    const start = pendingToolTouch;
+    if (start) {
+      if (["station", "transfer", "expressStop"].includes(activeTool) ||
+          Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 5) return;
+      pendingToolTouch = null;
+      beginToolPointer(start);
+    }
+  }
   if (activeTool === "pan") {
     mapSelectionGestureController.move(event.pointerId, event.pointerType, containerPointFromEvent(event));
     return;
@@ -4320,21 +4344,26 @@ function releaseDrawingPointer(pointerId: number | null) {
 }
 
 function onWindowPointerMove(event: PointerEvent) {
-  if (activePointerId === null || event.pointerId !== activePointerId || pointerTargetsMap(event)) return;
+  if ((!toolTouches.has(event.pointerId) && event.pointerId !== activePointerId) || pointerTargetsMap(event)) return;
   onPointerMove(event);
 }
 
 function onWindowPointerUp(event: PointerEvent) {
-  if (activePointerId === null || event.pointerId !== activePointerId || pointerTargetsMap(event)) return;
+  if ((!toolTouches.has(event.pointerId) && event.pointerId !== activePointerId) || pointerTargetsMap(event)) return;
   onPointerUp(event);
 }
 
 function onWindowPointerCancel(event: PointerEvent) {
-  if (activePointerId === null || event.pointerId !== activePointerId || pointerTargetsMap(event)) return;
+  if ((!toolTouches.has(event.pointerId) && event.pointerId !== activePointerId) || pointerTargetsMap(event)) return;
   onPointerCancel(event);
 }
 
 function onPointerCancel(event: PointerEvent) {
+  if (toolTouches.delete(event.pointerId)) {
+    pendingToolTouch = null;
+    if (!toolTouches.size) navigatingWithTouches = false;
+    if (activePointerId === null) map.dragging.enable();
+  }
   if (activeTool === "pan") {
     mapSelectionGestureController.cancel(event.pointerId);
     return;
@@ -4346,6 +4375,19 @@ function onPointerCancel(event: PointerEvent) {
 }
 
 function onPointerUp(event: PointerEvent) {
+  if (toolTouches.delete(event.pointerId)) {
+    if (navigatingWithTouches) {
+      if (!toolTouches.size) {
+        navigatingWithTouches = false;
+        map.dragging.enable();
+      }
+      return;
+    }
+    const start = pendingToolTouch;
+    pendingToolTouch = null;
+    if (start && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 5) beginToolPointer(start);
+    if (activePointerId === null) map.dragging.enable();
+  }
   if (activeTool === "pan") {
     const result = mapSelectionGestureController.end(event.pointerId);
     if (result?.shouldSelect) {
@@ -14491,6 +14533,9 @@ function setTool(tool: ToolMode) {
   }
   if (constructionDraft) cancelConstructionDraft();
   if (demolitionReview) cancelDemolitionReview();
+  pendingToolTouch = null;
+  toolTouches.clear();
+  navigatingWithTouches = false;
   activeTool = tool;
   if (planningTool) routePlanningController.start(planningTool, createId("route-planning"));
   else routePlanningController.replace(null);
