@@ -26,12 +26,26 @@ export interface StationNameCandidatesView {
   collapsed?: boolean;
 }
 
+/** 같은 이름의 역이 근처에 있을 때: 이름을 바꿀지 환승역으로 묶을지 고른다. */
+export interface StationNameConflictView {
+  /** 같은 이름의 역이 있다는 경고 한 줄(곳 수·가장 가까운 거리) */
+  title: string;
+  /** 그 역의 노선과 이름 */
+  detail: string;
+  /** 환승역으로 묶을 상대 역 */
+  targetStationId: string;
+  canTransfer: boolean;
+  /** 묶을 수 없을 때의 이유 */
+  reason?: string;
+}
+
 export interface StationPanelView {
   entityId: string;
   title: string;
   name: string;
   editableName?: boolean;
   nameCandidates?: StationNameCandidatesView;
+  nameConflict?: StationNameConflictView | null;
   status: InspectorStatus;
   statusLabel: string;
   metrics: InspectorMetric[];
@@ -78,9 +92,10 @@ export class StationPanel {
           <div class="game-inspector__tags">${statusTagHtml(view.status, view.statusLabel)}${view.routes.map((route) => lineMarkHtml(route)).join("")}</div>
           <label class="dg-field">
             <span class="dg-field__label">역 이름</span>
-            <input id="stationManagerName" class="dg-input" value="${escapeHtml(view.name)}" maxlength="32" enterkeyhint="done" ${editableName ? "" : "readonly aria-readonly=\"true\""} />
+            <input id="stationManagerName" class="dg-input" data-station-id="${escapeHtml(view.entityId)}" value="${escapeHtml(view.name)}" maxlength="32" enterkeyhint="done" ${editableName ? "" : "readonly aria-readonly=\"true\""} />
           </label>
           ${editableName && view.nameCandidates ? nameCandidatesHtml(view.nameCandidates, view.name) : ""}
+          ${view.nameConflict ? nameConflictHtml(view.nameConflict) : ""}
         </section>
         ${sectionHtml("승객", metricRowsHtml(view.metrics))}
         ${sectionHtml("수요 변화 원인", reasons || `<p class="game-inspector__note">${escapeHtml(view.reasonsNote ?? "")}</p>`)}
@@ -93,6 +108,18 @@ export class StationPanel {
   }
 
   close() { this.manager.close(this.kind); }
+}
+
+function nameConflictHtml(conflict: StationNameConflictView) {
+  const transfer = conflict.canTransfer
+    ? `<button class="dg-btn dg-btn--primary dg-btn--compact" type="button" data-station-manager-action="make-transfer" data-target-station-id="${escapeHtml(conflict.targetStationId)}">환승역으로 지정</button>`
+    : `<p class="game-inspector__note">${escapeHtml(conflict.reason ?? "")}</p>`;
+  return `<div class="game-inspector__name-conflict">
+    <div class="dg-notice" role="status"><span class="dg-notice__lead" aria-hidden="true">△</span><span>${escapeHtml(conflict.title)}</span></div>
+    <p class="game-inspector__note">${escapeHtml(conflict.detail)}</p>
+    <button class="dg-btn dg-btn--secondary dg-btn--compact" type="button" data-station-manager-action="focus-name">이름 바꾸기</button>
+    ${transfer}
+  </div>`;
 }
 
 function nameCandidatesHtml(candidates: StationNameCandidatesView, currentName: string) {

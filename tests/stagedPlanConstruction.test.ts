@@ -111,6 +111,7 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     cleanupTransferData: noop, mergeDuplicateStations: (stations: Station[]) => stations, mergeExpressConfigs: () => [],
     transitRouterCache: { invalidate: noop },
     pendingStationNameTargets: new Map(), planConversionsInFlight: new Set(),
+    describeStationNameConflict: () => null, revealStationNameConflict: noop,
     dedupeById: <T extends { id: string }>(values: T[]) => Array.from(new Map(values.map((value) => [value.id, value])).values()),
     L: { latLng }, map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
     getActivePlan: () => constructionState.plans[0], getPlanConversionSelection: () => selection,

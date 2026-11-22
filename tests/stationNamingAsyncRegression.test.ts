@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { photonToStationNameFeatures, selectAutomaticStationName, type StationNameMatch } from "../src/stationNaming";
+import { photonToStationNameFeatures, rankStationNameMatches, selectAutomaticStationName, type StationNameMatch } from "../src/stationNaming";
+import { findSameNameNeighbors, pickAvailableStationName, stationSameNameRadiusM } from "../src/stationNameConflicts";
 import type { ConstructionPlan, PlannedStation } from "../src/domain/constructionTypes";
 import type { Station } from "../src/domain/networkTypes";
 
@@ -11,6 +12,8 @@ const sourceFile = ts.createSourceFile("main.ts", sourceText, ts.ScriptTarget.La
 const declarations = new Map(sourceFile.statements.filter(ts.isFunctionDeclaration)
   .filter((node) => node.name).map((node) => [node.name!.text, node.getText(sourceFile)]));
 const noop = () => {};
+type NearbyNames = { best: StationNameMatch | null; candidates: StationNameMatch[]; placesFetched: boolean };
+const refineHelpers = ["refineAutomaticStationName", "nearbyTakenStationNames", "availableStationName", "stationNamePeers", "geoDistanceMeters"];
 const position: [number, number] = [35, 127];
 const nearestStation = { lat: 35, lon: 127, tags: { railway: "station", name: "가까운역" } };
 const fallbackPark = { lat: 35, lon: 127, tags: { leisure: "park", name: "공원" } };
@@ -23,7 +26,7 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
     window: { setTimeout, clearTimeout },
     metaState: { current: { cityId: "seoul", slotId: "slot-a", mode: "sandbox" }, patch: noop },
     settings: { autoStationNaming: true },
-    stationNameLookupCache: new Map(), pendingStationNameTargets: new Map(), planConversionsInFlight: new Set(), selectAutomaticStationName,
+    stationNameLookupCache: new Map(), pendingStationNameTargets: new Map(), planConversionsInFlight: new Set(), selectAutomaticStationName, rankStationNameMatches,
     photonNameTags: ["railway:station", "place:quarter"], photonToStationNameFeatures,
     overpassEndpoints: ["https://primary.test/api/interpreter", "https://secondary.test/api/interpreter"],
     requestStateSave: noop, reconcileMapStations: noop, updateHud: noop,
@@ -46,7 +49,7 @@ function response(value: unknown) {
   return { ok: true, status: 200, json: async () => value };
 }
 
-const naming = ["fetchOverpass", "fetchPhotonNameFeatures", "fetchStationNameFeatures", "findNearbyOsmStationName"];
+const naming = ["fetchOverpass", "fetchPhotonNameFeatures", "fetchStationNameFeatures", "stationNameFallbackQuery", "findNearbyStationNames"];
 /** Photon(예비 출처)이 꺼져 있을 때 */
 const photonOffline = (endpoint: string) => {
   if (endpoint.includes("photon")) throw new Error("photon offline");
@@ -61,9 +64,9 @@ describe("automatic station naming handles Overpass errors", () => {
         return response({ features: railway ? [{ geometry: { coordinates: [127, 35] }, properties: { name: "가까운역", osm_key: "railway", osm_value: "station" } }] : [] });
       },
     });
-    const match = await context.findNearbyOsmStationName(position);
-    expect(match?.name).toBe("가까운");
-    expect(match?.source).toBe("railway");
+    const match = await context.findNearbyStationNames(position, []);
+    expect(match?.best?.name).toBe("가까운");
+    expect(match?.best?.source).toBe("railway");
   });
 
   it("tries the next server when HTTP 200 contains a runtime timeout instead of accepting fallback names", async () => {
@@ -78,10 +81,10 @@ describe("automatic station naming handles Overpass errors", () => {
       },
     });
 
-    const match = await context.findNearbyOsmStationName(position);
+    const match = await context.findNearbyStationNames(position, []);
 
-    expect(match?.name).toBe("가까운");
-    expect(match?.source).toBe("railway");
+    expect(match?.best?.name).toBe("가까운");
+    expect(match?.best?.source).toBe("railway");
     expect(requests).toHaveLength(2);
     expect(requests[1].endpoint).toContain("secondary");
     expect(requests.every((request) => request.query.includes('["railway"'))).toBe(true);
@@ -98,11 +101,11 @@ describe("automatic station naming handles Overpass errors", () => {
       },
     });
 
-    expect(await context.findNearbyOsmStationName(position)).toBeNull();
+    expect(await context.findNearbyStationNames(position, [])).toBeNull();
     expect(context.stationNameLookupCache.size).toBe(0);
     expect(requests).toBe(2);
     fail = false;
-    expect((await context.findNearbyOsmStationName(position))?.source).toBe("railway");
+    expect((await context.findNearbyStationNames(position, []))?.best?.source).toBe("railway");
     expect(requests).toBe(3);
   });
 
@@ -117,8 +120,8 @@ describe("automatic station naming handles Overpass errors", () => {
       },
     });
 
-    expect((await context.findNearbyOsmStationName(position))?.name).toBe("공원");
-    expect((await context.findNearbyOsmStationName(position))?.name).toBe("공원");
+    expect((await context.findNearbyStationNames(position, []))?.best?.name).toBe("공원");
+    expect((await context.findNearbyStationNames(position, []))?.best?.name).toBe("공원");
     expect(requests).toHaveLength(2);
     expect(context.stationNameLookupCache.size).toBe(1);
   });
@@ -157,8 +160,7 @@ describe("automatic station naming handles Overpass errors", () => {
   });
 });
 
-function plannedStation(id = "planned-station"): PlannedStation {
-  return { id, name: "임시 이름", position: [...position], plannedRouteIds: [], actualRouteIds: [], expectedDemand: 0, completed: false };
+function plannedStation(id = "planned-station"): PlannedStation {  return { id, name: "임시 이름", position: [...position], plannedRouteIds: [], actualRouteIds: [], expectedDemand: 0, completed: false };
 }
 
 function plan(stations: PlannedStation[]): ConstructionPlan {
@@ -171,8 +173,8 @@ function plan(stations: PlannedStation[]): ConstructionPlan {
 }
 
 function conversionContext(retainPlan = false, initialName = "임시 이름") {
-  let completeName!: (match: StationNameMatch | null) => void;
-  const nameLookup = new Promise<StationNameMatch | null>((resolve) => { completeName = resolve; });
+  let completeName!: (names: NearbyNames) => void;
+  const nameLookup = new Promise<NearbyNames>((resolve) => { completeName = resolve; });
   const constructionState = {
     plans: [plan(retainPlan ? [plannedStation(), plannedStation("unbuilt-station")] : [plannedStation()])],
     projects: [],
@@ -180,10 +182,18 @@ function conversionContext(retainPlan = false, initialName = "임시 이름") {
   };
   constructionState.plans[0].stations[0].name = initialName;
   const networkState: { stations: Station[]; routes: []; depots: [] } = { stations: [], routes: [], depots: [] };
+  const revealed: Station[] = [];
   const errors: string[] = [];
-  const context = applicationContext(["refineAutomaticStationName", "confirmPlanConversion", "isPlanFullyConverted", "planHasActiveConstruction", "pruneFinishedPlans"], {
+  const context = applicationContext([
+    ...refineHelpers, "describeStationNameConflict",
+    "confirmPlanConversion", "isPlanFullyConverted", "planHasActiveConstruction", "pruneFinishedPlans",
+  ], {
     networkState, constructionState,
-    findNearbyOsmStationName: () => nameLookup,
+    findNearbyStationNames: () => nameLookup,
+    findSameNameNeighbors,
+    revealStationNameConflict: (station: Station) => { revealed.push(station); },
+    pickAvailableStationName, stationSameNameRadiusM,
+    map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
     getActivePlan: () => constructionState.plans[0],
     getPlanConversionSelection: () => [{ kind: "station", routeId: "", assetId: "planned-station" }],
     calculatePlanConversionCost: () => 180,
@@ -209,11 +219,78 @@ function conversionContext(retainPlan = false, initialName = "임시 이름") {
   };
   context.refineAutomaticStationName({ kind: "planned", id: "planned-station", planId: "plan", initialName });
   const finishLookup = async () => {
-    completeName({ name: "공항", source: "railway", distanceMeters: 10 });
+    completeName({ best: { name: "공항", source: "railway", distanceMeters: 10 }, candidates: [{ name: "공항", source: "railway", distanceMeters: 10 }], placesFetched: true });
     await Promise.all(refinements);
   };
-  return { context, constructionState, networkState, errors, finishLookup };
+  return { context, constructionState, networkState, errors, finishLookup, revealed };
 }
+
+function namingRefineContext(stations: Station[], nearby: NearbyNames, placeMatches: StationNameMatch[] = []) {
+  const networkState = { stations, routes: [], depots: [] };
+  const context = applicationContext(refineHelpers, {
+    networkState,
+    constructionState: { plans: [], projects: [], replacePlans: noop },
+    findNearbyStationNames: async () => nearby,
+    findNearbyPlaceNames: async () => placeMatches,
+    describeStationNameConflict: () => null,
+    pickAvailableStationName, stationSameNameRadiusM, revealStationNameConflict: noop,
+    map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
+  });
+  return { context, networkState };
+}
+
+describe("automatic station name avoids names already used nearby", () => {
+  const station = (id: string, name: string): Station => ({ id, name, position: [...position], demand: 0, connectedRouteIds: [] });
+  const match = (name: string, source: StationNameMatch["source"], distanceMeters = 30): StationNameMatch => ({ name, source, distanceMeters });
+
+  it("uses another candidate when the nearest name is already used by a nearby station", async () => {
+    const { context, networkState } = namingRefineContext(
+      [station("existing", "시청"), station("target", "임시 이름")],
+      { best: match("시청", "railway"), candidates: [match("시청", "railway"), match("광화문", "area", 300)], placesFetched: true },
+    );
+
+    await context.refineAutomaticStationName({ kind: "actual", id: "target", initialName: "임시 이름" });
+
+    expect(networkState.stations.find((item) => item.id === "target")?.name).toBe("광화문");
+  });
+
+  it("keeps the automatic name when every candidate is already used nearby", async () => {
+    const { context, networkState } = namingRefineContext(
+      [station("existing", "시청"), station("target", "임시 이름")],
+      { best: match("시청", "railway"), candidates: [match("시청", "railway")], placesFetched: true },
+    );
+
+    await context.refineAutomaticStationName({ kind: "actual", id: "target", initialName: "임시 이름" });
+
+    expect(networkState.stations.find((item) => item.id === "target")?.name).toBe("시청");
+  });
+
+  it("uses area names when the railway name gets taken while the lookup is pending", async () => {
+    const { context, networkState } = namingRefineContext(
+      [station("existing", "시청"), station("target", "임시 이름")],
+      { best: match("시청", "railway"), candidates: [match("시청", "railway")], placesFetched: false },
+      [match("광화문", "area", 300)],
+    );
+
+    await context.refineAutomaticStationName({ kind: "actual", id: "target", initialName: "임시 이름" });
+
+    expect(networkState.stations.find((item) => item.id === "target")?.name).toBe("광화문");
+  });
+
+  it("renames every member when the named station became part of a transfer", async () => {
+    const { context, networkState } = namingRefineContext(
+      [
+        { ...station("existing", "시청"), transferGroupId: "transfer-1" },
+        { ...station("target", "임시 이름"), transferGroupId: "transfer-1" },
+      ],
+      { best: match("광화문", "area", 200), candidates: [match("광화문", "area", 200)], placesFetched: true },
+    );
+
+    await context.refineAutomaticStationName({ kind: "actual", id: "target", initialName: "임시 이름" });
+
+    expect(networkState.stations.map((item) => item.name)).toEqual(["광화문", "광화문"]);
+  });
+});
 
 describe("pending planned station name lookup during construction", () => {
   it("follows the actual station after its legacy planned name prefix is stripped", async () => {
@@ -344,5 +421,68 @@ describe("pending planned station name lookup during construction", () => {
 
     expect(networkState.stations[0].name).toBe("임시 이름");
     expect(context.pendingStationNameTargets.size).toBe(0);
+  });
+
+  it("reveals a station built from the plan when its name duplicates a nearby station", async () => {
+    const { context, networkState, errors, revealed } = conversionContext();
+    networkState.stations = [{ id: "existing", name: "임시 이름", position: [...position], demand: 0, connectedRouteIds: [] }];
+
+    await context.confirmPlanConversion();
+
+    expect(errors).toEqual([]);
+    expect(revealed.map((station) => station.name)).toEqual(["임시 이름"]);
+    expect(revealed[0].id).not.toBe("existing");
+  });
+});
+
+describe("same-name station notice", () => {
+  const routes = [
+    { id: "line-1", name: "1호선" },
+    { id: "line-2", name: "2호선" },
+  ];
+  const station = (id: string, name: string, routeIds: string[], at: [number, number], transferGroupId?: string): Station =>
+    ({ id, name, position: at, demand: 0, connectedRouteIds: routeIds, transferGroupId });
+
+  function conflictContext(stations: Station[]) {
+    return applicationContext(["describeStationNameConflict", "geoDistanceMeters"], {
+      networkState: { stations, routes, depots: [] },
+      findSameNameNeighbors, stationSameNameRadiusM,
+      map: { distance: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * 100_000 },
+    });
+  }
+
+  it("offers a transfer with the nearest same-name station on another line", () => {
+    const context = conflictContext([
+      station("a", "시청", ["line-1"], [35, 127]),
+      station("b", "시청", ["line-2"], [35.0006, 127]),
+    ]);
+
+    const conflict = context.describeStationNameConflict(context.networkState.stations[0]);
+
+    expect(conflict?.canTransfer).toBe(true);
+    expect(conflict?.targetStationId).toBe("b");
+    expect(conflict?.title).toContain("1곳");
+    expect(conflict?.detail).toBe("2호선 · 시청역");
+  });
+
+  it("explains why same-line stations cannot be joined as a transfer", () => {
+    const context = conflictContext([
+      station("a", "시청", ["line-1"], [35, 127]),
+      station("b", "시청", ["line-1"], [35.0006, 127]),
+    ]);
+
+    const conflict = context.describeStationNameConflict(context.networkState.stations[0]);
+
+    expect(conflict?.canTransfer).toBe(false);
+    expect(conflict?.reason).toContain("같은 노선");
+  });
+
+  it("says nothing for stations already in one transfer group", () => {
+    const context = conflictContext([
+      station("a", "시청", ["line-1"], [35, 127], "transfer-1"),
+      station("b", "시청", ["line-2"], [35.0006, 127], "transfer-1"),
+    ]);
+
+    expect(context.describeStationNameConflict(context.networkState.stations[0])).toBeNull();
   });
 });

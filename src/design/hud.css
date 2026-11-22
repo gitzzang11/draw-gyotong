@@ -196,6 +196,10 @@ body.game-rail-compact { --hud-left-clear: calc(var(--edge-inset-left) + var(--r
 /* 역 이름 후보: 이름 칸 아래 목록 행(노선 목록과 같은 행), 맨 아래 줄은 구획선이 맡는다 */
 .game-inspector__name-candidates { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
 .game-inspector__name-candidates > .dg-btn { width: 100%; justify-content: center; }
+/* 같은 이름 역 알림: 이름 칸 아래에서 이름 변경과 환승역 지정 중 하나를 고른다 */
+.game-inspector__name-conflict { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
+.game-inspector__name-conflict > .dg-notice { margin: 0; }
+.game-inspector__name-conflict > .dg-btn { width: 100%; justify-content: center; }
 /* 펼친 후보 목록은 구획 여백을 넘어 창 양쪽 끝까지 닿는다(행 안쪽 여백은 구획과 같음) */
 details.game-inspector__name-candidates { gap: 0; margin-inline: calc(-1 * var(--space-3)); margin-bottom: calc(-1 * var(--space-2)); }
 details.game-inspector__name-candidates > .game-fold__summary { padding-inline: var(--space-3); }

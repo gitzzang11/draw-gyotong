@@ -15,7 +15,8 @@ import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
 import { buildSiteEventCandidates, readSiteFeatures, type SiteEventCandidate, type SiteFeature } from "./events/siteEvents.ts";
 import { extensionAttachesToLine, extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, type ExtensionChainMember, type ExtensionPieceLabel } from "./domain/extensionChain.ts";
-import { listAutomaticStationNames, normalizeAutomaticStationName, photonToStationNameFeatures, selectAutomaticStationName, stationNameSourceLabels, type StationNameFeature, type StationNameMatch } from "./stationNaming.ts";
+import { listAutomaticStationNames, normalizeAutomaticStationName, photonToStationNameFeatures, rankStationNameMatches, selectAutomaticStationName, stationNameSourceLabels, type StationNameFeature, type StationNameMatch } from "./stationNaming.ts";
+import { findSameNameNeighbors, pickAvailableStationName, stationSameNameRadiusM, type StationNamePeer } from "./stationNameConflicts.ts";
 import {
   buildNetworkSignature,
   TransitRouter,
@@ -120,7 +121,7 @@ import { HudRenderer } from "./ui/hudRenderer.ts";
 import { installKeyboardPreview } from "./ui/keyboardPreview.ts";
 import { animateHeightChange, installExitMotion } from "./ui/exitMotion.ts";
 import { PanelManager } from "./ui/panelManager.ts";
-import { StationPanel } from "./ui/stationPanel.ts";
+import { StationPanel, type StationNameConflictView } from "./ui/stationPanel.ts";
 import { LinePanel } from "./ui/linePanel.ts";
 import { TrainPanel } from "./ui/trainPanel.ts";
 import { DepotPanel } from "./ui/depotPanel.ts";
@@ -6824,16 +6825,79 @@ function createSegmentFromImpact(
   };
 }
 
-const stationNameLookupCache = new Map<string, Promise<StationNameMatch | null>>();
+type NearbyStationNames = { best: StationNameMatch | null; candidates: StationNameMatch[]; placesFetched: boolean };
+
+const stationNameLookupCache = new Map<string, Promise<NearbyStationNames | null>>();
+const placeNameMatchCache = new Map<string, Promise<StationNameMatch[]>>();
 const pendingStationNameTargets = new Map<string, { actualStationId?: string }>();
+
+function stationNameFallbackQuery(position: [number, number]) {
+  const [lat, lng] = position;
+  const categories = [
+    [850, '["place"~"^(suburb|quarter|neighbourhood|village)$"]'],
+    [600, '["amenity"~"^(university|hospital|townhall|marketplace|library|school)$"]'],
+    [450, '["leisure"="park"]'],
+    [600, '["tourism"~"^(attraction|museum|gallery|viewpoint|zoo|theme_park)$"]'],
+    [600, '["historic"]'],
+    [300, '["highway"]'],
+  ] as const;
+  return `[out:json][timeout:8];(${categories.flatMap(([radius, filter]) =>
+    ["name", "name:ko"].map((nameTag) => `nwr(around:${radius},${lat},${lng})["${nameTag}"]${filter};`),
+  ).join("\n")});out center tags;`;
+}
+
+/** 자동 이름·중복 판정에 쓰는 역 목록. 계획역은 기획안 안에서만 이름이 겹치지 않게 본다. */
+function stationNamePeers(): StationNamePeer[] {
+  return [
+    ...networkState.stations.map((station) => ({
+      id: station.id,
+      name: station.name,
+      position: station.position,
+      connectedRouteIds: station.connectedRouteIds,
+      transferGroupId: station.transferGroupId,
+    })),
+    ...constructionState.plans.flatMap((plan) => plan.stations.map((station) => ({
+      id: station.id,
+      name: station.name,
+      position: station.position,
+      connectedRouteIds: [],
+    }))),
+  ];
+}
+
+function geoDistanceMeters(a: [number, number], b: [number, number]) {
+  return map.distance(L.latLng(a[0], a[1]), L.latLng(b[0], b[1]));
+}
+
+/** 주변 역이 아직 쓰지 않는 첫 후보 이름. 모두 쓰이고 있으면 null. */
+function availableStationName(position: [number, number], excludingId: string | undefined, candidates: readonly string[]) {
+  return pickAvailableStationName({
+    candidates,
+    stationId: excludingId,
+    position,
+    peers: stationNamePeers(),
+    distance: geoDistanceMeters,
+  });
+}
+
+/** 자동 이름을 지을 자리 주변에서 이미 쓰이고 있는 역 이름. */
+function nearbyTakenStationNames(position: [number, number], excludingId?: string) {
+  return stationNamePeers()
+    .filter((peer) => peer.id !== excludingId && geoDistanceMeters(position, peer.position) <= stationSameNameRadiusM)
+    .map((peer) => peer.name.trim());
+}
 
 function createAutomaticStationName(position: LatLng, fallbackName: string, excludingId?: string) {
   if (!settings.autoStationNaming) return fallbackName;
-  const nearest = stationNamePlaces[metaState.current.cityId]
+  const places = stationNamePlaces[metaState.current.cityId]
     .map((place) => ({ ...place, distance: map.distance(position, L.latLng(place.position[0], place.position[1])) }))
     .filter((place) => place.distance <= 1500)
-    .sort((a, b) => a.distance - b.distance)[0];
-  return makeUniqueStationName(nearest?.name ?? cityConfigs[metaState.current.cityId].name, position, excludingId);
+    .sort((a, b) => a.distance - b.distance);
+  // 주변 역이 이미 쓰는 이름은 건너뛰고 다른 후보를 쓴다. 모두 쓰이고 있으면 가장 가까운 이름을 그대로 쓴다.
+  const baseName = availableStationName([position.lat, position.lng], excludingId, places.map((place) => place.name))
+    ?? places[0]?.name
+    ?? cityConfigs[metaState.current.cityId].name;
+  return makeUniqueStationName(baseName, position, excludingId);
 }
 
 function makeUniqueStationName(baseName: string, position: LatLng, excludingId?: string) {
@@ -6859,6 +6923,8 @@ let stationNameCandidates: { entityId: string; state: "idle" | "loading" | "erro
 
 // 후보 목록 접기는 역을 바꿔도 유지한다(세션 동안).
 let stationNameCandidatesCollapsed = false;
+/** 이름을 고쳐 쓰는 동안 미뤄 둔 같은 이름 역 알림(편집을 마치면 보여 준다). */
+let pendingNameConflictStationId: string | null = null;
 
 function stationNameCandidatesFor(entityId: string) {
   if (stationNameCandidates?.entityId !== entityId) stationNameCandidates = { entityId, state: "idle", items: [] };
@@ -6938,33 +7004,49 @@ async function loadStationNameCandidates(entityId: string, position: [number, nu
   renderStationManagerIfOpen();
 }
 
-async function findNearbyOsmStationName(position: [number, number]) {
+/** 동네·시설 이름 후보. 철도역 이름을 쓸 수 없거나 그 이름이 이미 다른 역에 쓰였을 때만 조회한다. */
+async function findNearbyPlaceNames(position: [number, number]): Promise<StationNameMatch[]> {
   const cacheKey = `${metaState.current.cityId}:${position[0]}:${position[1]}`;
+  const cached = placeNameMatchCache.get(cacheKey);
+  if (cached) return cached;
+  const lookup = (async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 60000);
+    try {
+      const elements = await fetchStationNameFeatures(position, stationNameFallbackQuery(position), controller.signal);
+      return rankStationNameMatches(position, elements);
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  })();
+  placeNameMatchCache.set(cacheKey, lookup);
+  void lookup.catch(() => placeNameMatchCache.delete(cacheKey));
+  return lookup;
+}
+
+/**
+ * 자동 이름 후보를 찾는다. 철도역 이름을 먼저 보고, 그 이름을 주변 역이 이미 쓰고 있으면
+ * 동네·시설 이름까지 받아 와서 다른 후보를 고를 수 있게 한다.
+ */
+async function findNearbyStationNames(position: [number, number], takenNames: readonly string[]): Promise<NearbyStationNames | null> {
+  const cacheKey = `${metaState.current.cityId}:${position[0]}:${position[1]}:${[...takenNames].sort().join("|")}`;
   const cached = stationNameLookupCache.get(cacheKey);
   if (cached) return cached;
   const lookup = (async () => {
     const [lat, lng] = position;
-    const fallbackCategories = [
-      [850, '["place"~"^(suburb|quarter|neighbourhood|village)$"]'],
-      [600, '["amenity"~"^(university|hospital|townhall|marketplace|library|school)$"]'],
-      [450, '["leisure"="park"]'],
-      [600, '["tourism"~"^(attraction|museum|gallery|viewpoint|zoo|theme_park)$"]'],
-      [600, '["historic"]'],
-      [300, '["highway"]'],
-    ] as const;
     const railwayQuery = `[out:json][timeout:8];nwr(around:500,${lat},${lng})["railway"~"^(station|halt|tram_stop)$"];out center tags;`;
-    const fallbackQuery = `[out:json][timeout:8];(${fallbackCategories.flatMap(([radius, filter]) =>
-      ["name", "name:ko"].map((nameTag) => `nwr(around:${radius},${lat},${lng})["${nameTag}"]${filter};`),
-    ).join("\n")});out center tags;`;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 60000);
     try {
-      // 철도역 이름이 있으면 그것을 쓰고, 없으면 동네·시설 등. Photon은 두 갈래를 한 번에 돌려준다.
       const railwayElements = await fetchStationNameFeatures(position, railwayQuery, controller.signal);
       const railwayName = selectAutomaticStationName(position, railwayElements);
-      if (railwayName?.source === "railway") return railwayName;
-      const fallbackElements = await fetchStationNameFeatures(position, fallbackQuery, controller.signal);
-      return selectAutomaticStationName(position, [...railwayElements, ...fallbackElements]);
+      // 철도역 이름을 그대로 쓸 수 있으면 동네 이름까지 조회하지 않는다.
+      if (railwayName?.source === "railway" && !takenNames.includes(railwayName.name)) {
+        return { best: railwayName, candidates: rankStationNameMatches(position, railwayElements), placesFetched: false };
+      }
+      const fallbackElements = await fetchStationNameFeatures(position, stationNameFallbackQuery(position), controller.signal);
+      const elements = [...railwayElements, ...fallbackElements];
+      return { best: selectAutomaticStationName(position, elements), candidates: rankStationNameMatches(position, elements), placesFetched: true };
     } catch {
       stationNameLookupCache.delete(cacheKey);
       return null;
@@ -6991,11 +7073,11 @@ async function refineAutomaticStationName(
   const pendingKey = target.kind === "planned" ? JSON.stringify([slotId, cityId, target.planId, target.id]) : undefined;
   const pendingTarget: { actualStationId?: string } = {};
   if (pendingKey) pendingStationNameTargets.set(pendingKey, pendingTarget);
-  let nearbyName: StationNameMatch | null;
-  try { nearbyName = await findNearbyOsmStationName(position); }
+  let nearby: NearbyStationNames | null;
+  try { nearby = await findNearbyStationNames(position, nearbyTakenStationNames(position, current.id)); }
   catch { return; }
   finally { if (pendingKey && pendingStationNameTargets.get(pendingKey) === pendingTarget) pendingStationNameTargets.delete(pendingKey); }
-  if (!nearbyName || !settings.autoStationNaming || metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return;
+  if (!nearby || !settings.autoStationNaming || metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return;
   const planned = target.kind === "planned" ? constructionState.plans.find((plan) => plan.id === target.planId)?.stations.find((station) => station.id === target.id) : undefined;
   const actualId = target.kind === "actual" ? target.id : planned?.actualStationId ?? pendingTarget.actualStationId;
   const actual = actualId ? networkState.stations.find((station) => station.id === actualId) : undefined;
@@ -7006,14 +7088,40 @@ async function refineAutomaticStationName(
   const updatingActual = latest === actual;
   const expectedName = updatingActual && target.kind === "planned" ? target.initialName.replace(/^계획 /, "") : target.initialName;
   if (!latest || latest.name !== expectedName || latest.position[0] !== position[0] || latest.position[1] !== position[1]) return;
-  const nextName = nearbyName.source === "railway" ? nearbyName.name : makeUniqueStationName(
-    nearbyName.name,
-    L.latLng(latest.position[0], latest.position[1]),
+  const stationPosition: [number, number] = [latest.position[0], latest.position[1]];
+  // 주변 역이 아직 쓰지 않는 후보를 먼저 쓴다(후보 순서 = 우선순위·거리 순).
+  const pickCandidate = (matches: readonly StationNameMatch[]) => {
+    const availableName = availableStationName(stationPosition, latest.id, matches.map((candidate) => candidate.name));
+    return availableName ? matches.find((candidate) => candidate.name === availableName) : undefined;
+  };
+  let chosen = pickCandidate(nearby.candidates);
+  if (!chosen && !nearby.placesFetched) {
+    // 조회를 기다리는 동안 그 철도역 이름이 다른 역에 쓰였을 수 있다: 동네·시설 이름까지 받아 한 번 더 고른다.
+    let placeMatches: StationNameMatch[] = [];
+    try { placeMatches = await findNearbyPlaceNames(stationPosition); }
+    catch { placeMatches = []; }
+    if (!settings.autoStationNaming || metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return;
+    const currentAfterFetch = networkState.stations.find((station) => station.id === latest.id)
+      ?? constructionState.plans.flatMap((plan) => plan.stations).find((station) => station.id === latest.id);
+    if (!currentAfterFetch || currentAfterFetch.name !== latest.name ||
+      currentAfterFetch.position[0] !== stationPosition[0] || currentAfterFetch.position[1] !== stationPosition[1]) return;
+    chosen = pickCandidate([...nearby.candidates, ...placeMatches.filter((candidate) => !nearby.candidates.some((item) => item.name === candidate.name))]);
+  }
+  const match = chosen ?? nearby.best;
+  if (!match) return;
+  const nextName = match.source === "railway" ? match.name : makeUniqueStationName(
+    match.name,
+    L.latLng(stationPosition[0], stationPosition[1]),
     latest.id,
   );
   if (nextName === latest.name) return;
   if (updatingActual) {
-    networkState.stations = networkState.stations.map((station) => station.id === latest.id ? { ...station, name: nextName } : station);
+    // 환승역은 이름 하나를 함께 쓴다: 자동 이름도 묶인 역 전체에 같은 이름으로 적용한다.
+    const groupId = networkState.stations.find((station) => station.id === latest.id)?.transferGroupId;
+    networkState.stations = networkState.stations.map((station) =>
+      station.id === latest.id || (groupId !== undefined && station.transferGroupId === groupId)
+        ? { ...station, name: nextName }
+        : station);
     if (target.kind === "planned" && planned?.name === target.initialName) {
       updatePlan(target.planId, (plan) => ({ ...plan, stations: plan.stations.map((station) => station.id === target.id ? { ...station, name: nextName } : station) }));
     }
@@ -7033,6 +7141,14 @@ async function refineAutomaticStationName(
     renderPlanningDialog();
   }
   setText(facilityReadout, `${nextName} · 주변 역·지역명 자동 적용`);
+  if (updatingActual) {
+    // 이름을 함께 바꾼 환승역 구성원 모두에서 같은 이름 역이 생겼는지 확인한다.
+    const renamedGroupId = networkState.stations.find((station) => station.id === latest.id)?.transferGroupId;
+    const renamedStations = networkState.stations.filter((station) =>
+      station.id === latest.id || (renamedGroupId !== undefined && station.transferGroupId === renamedGroupId));
+    const conflicted = renamedStations.find((station) => describeStationNameConflict(station));
+    if (conflicted) revealStationNameConflict(conflicted);
+  }
 }
 
 function createStationAt(point: L.Point) {
@@ -7074,6 +7190,8 @@ function createStationAt(point: L.Point) {
     setText(facilityReadout, `${station.name} · 주변 지역명으로 자동 지정`);
     void refineAutomaticStationName({ kind: "actual", id: station.id, initialName: station.name });
   }
+  // 같은 이름의 역이 근처에 있으면 역 정보 창에서 이름 변경·환승역 지정을 고르게 한다.
+  revealStationNameConflict(station);
 }
 
 function selectTransferStation(point: L.Point) {
@@ -9682,6 +9800,11 @@ async function confirmPlanConversion() {
         ? "계획 전체를 착공했습니다. 공사가 모두 끝나면 기획 목록에서 정리됩니다."
         : "선택한 계획 항목을 실제 건설로 전환했습니다.");
     playFeedback("build");
+    // 계획역에서 올라온 역이 주변에 같은 이름의 역과 겹치면 그 역의 정보 창에서 정리하게 한다.
+    const conflictedStation = createdStationIds
+      .map((stationId) => networkState.stations.find((station) => station.id === stationId))
+      .find((station): station is Station => Boolean(station && describeStationNameConflict(station)));
+    if (conflictedStation) revealStationNameConflict(conflictedStation);
   } catch (error) {
     stateRecoveryCoordinator.recover(before, {
       scope: "partial",
@@ -12354,6 +12477,77 @@ function getStationManagerMembers(station: Station) {
   return selectStationTransferInfo(station.id)?.members as Station[] ?? [station];
 }
 
+/** 같은 이름을 쓰는 주변 역이 있으면, 역 정보 창에서 고를 선택지로 알린다. */
+function describeStationNameConflict(station: Station): StationNameConflictView | null {
+  const neighbors = findSameNameNeighbors({
+    stationId: station.id,
+    name: station.name,
+    position: station.position,
+    transferGroupId: station.transferGroupId,
+    peers: networkState.stations,
+    distance: geoDistanceMeters,
+  });
+  const nearest = neighbors[0];
+  if (!nearest) return null;
+  const routeNames = Array.from(new Set(nearest.connectedRouteIds))
+    .map((routeId) => networkState.routes.find((route) => route.id === routeId)?.name)
+    .filter((name): name is string => Boolean(name));
+  const connectedLineCount = new Set([...station.connectedRouteIds, ...nearest.connectedRouteIds]).size;
+  const canTransfer = connectedLineCount > 1 && !station.transferGroupId && !nearest.transferGroupId;
+  return {
+    title: `같은 이름의 역이 근처에 ${neighbors.length}곳 있습니다 · 가장 가까운 역 ${Math.max(1, Math.round(nearest.distanceM))}m`,
+    detail: [...routeNames, `${nearest.name}역`].join(" · "),
+    targetStationId: nearest.id,
+    canTransfer,
+    reason: canTransfer
+      ? undefined
+      : connectedLineCount <= 1
+        ? "두 역이 같은 노선만 지나가 환승역으로 묶을 수 없습니다."
+        : "이미 다른 역과 환승으로 묶여 있습니다.",
+  };
+}
+
+/** 알림이 필요한 역이면 역 정보 창을 열어(또는 다시 그려) 이름 변경·환승역 지정을 고르게 한다. */
+function revealStationNameConflict(station: Station) {
+  if (!describeStationNameConflict(station)) {
+    renderStationManagerIfOpen();
+    return;
+  }
+  // 이름을 고쳐 쓰는 중에 창을 다른 역으로 바꾸면 쓰던 이름이 엉뚱한 역에 저장될 수 있다.
+  const editingName = document.activeElement instanceof HTMLElement && document.activeElement.id === "stationManagerName";
+  if (!stationManagerDialog || stationManagerDialog.hidden) openStationManager(station.id);
+  else if (selectedStationManagerId === station.id) renderStationManager();
+  else if (editingName) pendingNameConflictStationId = station.id;
+  else openStationManager(station.id);
+}
+
+/** 이름 편집을 마친 뒤 미뤄 둔 알림을 보여 준다. */
+function flushPendingNameConflict() {
+  const stationId = pendingNameConflictStationId;
+  pendingNameConflictStationId = null;
+  if (!stationId) return;
+  const station = networkState.stations.find((item) => item.id === stationId);
+  if (station) revealStationNameConflict(station);
+}
+
+/** 같은 이름으로 가까이 있는 두 역을 환승역 하나로 묶는다. 이름은 환승역 규칙으로 하나가 된다. */
+function connectStationsAsTransfer(station: Station, target: Station) {
+  const connectedLineCount = new Set([...station.connectedRouteIds, ...target.connectedRouteIds]).size;
+  if (connectedLineCount <= 1 || station.transferGroupId || target.transferGroupId) {
+    showToast("이 두 역은 환승역으로 묶을 수 없습니다.");
+    return;
+  }
+  pushHistory();
+  createTransferGroup([station.id, target.id], false);
+  redoStack = [];
+  requestStateSave();
+  const name = networkState.stations.find((item) => item.id === station.id)?.name ?? station.name;
+  renderStationManager();
+  requestUpdate("network-structure", station.id);
+  showToast(`가까운 두 역을 ${name}역 환승역으로 묶었습니다.`);
+  playFeedback("confirm");
+}
+
 function renderStationManager() {
   const station = networkState.stations.find((item) => item.id === selectedStationManagerId);
   if (!station || !stationPanel) {
@@ -12387,6 +12581,7 @@ function renderStationManager() {
   stationPanel.renderView({
     entityId: station.id,
     nameCandidates: stationNameCandidatesFor(station.id),
+    nameConflict: describeStationNameConflict(station),
     title: stationName,
     name: stationName,
     status: operational ? "operational" : "building",
@@ -12509,7 +12704,10 @@ function formatTransferOperationalStatus(status: "operational" | "partial" | "cl
 
 // 역 이름은 저장 버튼 없이 바로 반영한다: 엔터(입력 마침)나 칸에서 벗어날 때(change) 저장.
 document.addEventListener("change", (event) => {
-  if ((event.target as HTMLElement | null)?.id === "stationManagerName") handleStationManagerClick(event, "save-name");
+  if ((event.target as HTMLElement | null)?.id === "stationManagerName") {
+    handleStationManagerClick(event, "save-name");
+    flushPendingNameConflict();
+  }
 });
 
 function handleStationManagerClick(event: Event, forcedAction?: string) {
@@ -12531,6 +12729,13 @@ function handleStationManagerClick(event: Event, forcedAction?: string) {
     if (!input || !target?.dataset.name) return;
     input.value = target.dataset.name;
     action = "save-name";
+  }
+  // 같은 이름 알림의 "이름 바꾸기": 이름 칸으로 초점을 옮겨 바로 고쳐 쓰게 한다.
+  if (action === "focus-name") {
+    const input = document.querySelector<HTMLInputElement>("#stationManagerName");
+    input?.focus();
+    input?.select();
+    return;
   }
   if (selectedPlannedStationManager) {
     const { planId, stationId } = selectedPlannedStationManager;
@@ -12578,6 +12783,17 @@ function handleStationManagerClick(event: Event, forcedAction?: string) {
   if (!selectedStationManagerId) return;
   const selectedStation = networkState.stations.find((station) => station.id === selectedStationManagerId);
   if (!selectedStation) return;
+  // 이름 칸은 그려질 때의 역을 기억한다: 창이 다른 역으로 바뀌는 순간에도 엉뚱한 역을 바꾸지 않는다.
+  const nameInput = document.querySelector<HTMLInputElement>("#stationManagerName");
+  const nameStationId = nameInput?.dataset.stationId;
+  const renameStation = (nameStationId && networkState.stations.find((station) => station.id === nameStationId)) || selectedStation;
+  // 같은 이름 알림의 "환승역으로 지정": 가장 가까운 같은 이름 역과 이 역을 환승역으로 묶는다.
+  if (action === "make-transfer") {
+    const targetStationId = target?.dataset.targetStationId;
+    const targetStation = targetStationId ? networkState.stations.find((item) => item.id === targetStationId) : undefined;
+    if (targetStation) connectStationsAsTransfer(selectedStation, targetStation);
+    return;
+  }
   if (action === "load-name-candidates") {
     void loadStationNameCandidates(selectedStation.id, selectedStation.position);
     return;
@@ -12599,19 +12815,20 @@ function handleStationManagerClick(event: Event, forcedAction?: string) {
     return;
   }
   if (action !== "save-name") return;
-  const input = document.querySelector<HTMLInputElement>("#stationManagerName");
+  const input = nameInput;
   const name = input?.value.trim();
   if (!name) {
     showToast("역 이름을 입력해 주세요.");
-    if (input) input.value = selectedStation.name;
+    if (input) input.value = renameStation.name;
     return;
   }
-  if (name === selectedStation.name) return;
-  const memberIds = new Set(selectedStation ? getStationManagerMembers(selectedStation).map((station) => station.id) : []);
+  if (name === renameStation.name) return;
+  const memberIds = new Set(getStationManagerMembers(renameStation).map((station) => station.id));
   networkState.stations = networkState.stations.map((station) => memberIds.has(station.id) ? { ...station, name } : station);
+  selectedStationManagerId = renameStation.id;
   requestStateSave();
   renderStationManager();
-  requestUpdate("station-label", selectedStationManagerId);
+  requestUpdate("station-label", renameStation.id);
   showToast("역 이름을 저장했습니다.");
 }
 

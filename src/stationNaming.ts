@@ -78,14 +78,13 @@ export const stationNameSourceLabels: Record<StationNameSource, string> = {
 };
 
 /**
- * 자동 이름 기준(분류별 반경, 철도역 → 동네 → 시설 → 공원 → 명소 → 도로 순)에 맞는 이름 후보를 모두 고른다.
- * 같은 이름은 우선순위가 높고 가까운 것 하나만 남기고, 우선순위 → 거리 → 이름 순으로 정렬한다.
- * 한 분류가 목록을 다 차지하지 않도록 분류마다 개수를 제한한다(철도역 3개, 나머지 2개).
+ * 자동 이름 기준(분류별 반경, 철도역 → 동네 → 시설 → 공원 → 명소 → 도로 순)에 맞는 후보를
+ * 같은 이름은 우선순위가 높고 가까운 하나만 남기고 우선순위 → 거리 → 이름 순으로 모두 돌려준다.
+ * 자동 이름은 이 전체 목록에서 고르고, 정보 창 후보 목록만 한글·분류 개수 제한을 건다.
  */
-export function listAutomaticStationNames(
+export function rankStationNameMatches(
   position: GeoCoordinate,
   elements: readonly StationNameFeature[],
-  limit = 8,
 ): StationNameMatch[] {
   if (!isValidCoordinate(position)) return [];
   const byName = new Map<string, StationNameMatch & { priority: number }>();
@@ -93,8 +92,7 @@ export function listAutomaticStationNames(
     const tags = element.tags ?? {};
     const name = normalizeAutomaticStationName(tags["name:ko"]?.trim() || tags.name || "");
     const priority = namingCategories.findIndex((category) => category.matches(tags));
-    // 후보는 한글 이름만(name:ko가 없는 외국어 이름은 역 이름으로 어색하다).
-    if (!name || priority < 0 || !/[가-힣]/.test(name)) continue;
+    if (!name || priority < 0) continue;
     const point = element.center ??
       (typeof element.lat === "number" && typeof element.lon === "number"
         ? { lat: element.lat, lon: element.lon }
@@ -108,17 +106,31 @@ export function listAutomaticStationNames(
       byName.set(name, { name, source: category.source, distanceMeters: distance, priority });
     }
   }
-  const perSource = new Map<StationNameSource, number>();
   return [...byName.values()]
     .sort((a, b) => a.priority - b.priority || a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name))
-    .filter((item) => {
-      const count = perSource.get(item.source) ?? 0;
-      if (count >= (item.source === "railway" ? 3 : 2)) return false;
-      perSource.set(item.source, count + 1);
+    .map(({ name, source, distanceMeters: distance }) => ({ name, source, distanceMeters: distance }));
+}
+
+/**
+ * 정보 창의 이름 후보: 한글 이름만, 분류마다 개수를 제한해(철도역 3개, 나머지 2개)
+ * 우선순위 → 거리 순으로 최대 limit개.
+ */
+export function listAutomaticStationNames(
+  position: GeoCoordinate,
+  elements: readonly StationNameFeature[],
+  limit = 8,
+): StationNameMatch[] {
+  const perSource = new Map<StationNameSource, number>();
+  return rankStationNameMatches(position, elements)
+    // 후보는 한글 이름만(name:ko가 없는 외국어 이름은 역 이름으로 어색하다).
+    .filter((match) => /[가-힣]/.test(match.name))
+    .filter((match) => {
+      const count = perSource.get(match.source) ?? 0;
+      if (count >= (match.source === "railway" ? 3 : 2)) return false;
+      perSource.set(match.source, count + 1);
       return true;
     })
-    .slice(0, limit)
-    .map(({ name, source, distanceMeters: distance }) => ({ name, source, distanceMeters: distance }));
+    .slice(0, limit);
 }
 
 /**

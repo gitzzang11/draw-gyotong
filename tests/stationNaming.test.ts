@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listAutomaticStationNames, photonToStationNameFeatures, selectAutomaticStationName, type StationNameFeature } from "../src/stationNaming";
+import { listAutomaticStationNames, photonToStationNameFeatures, rankStationNameMatches, selectAutomaticStationName, type StationNameFeature } from "../src/stationNaming";
 
 const origin: [number, number] = [0, 0];
 
@@ -222,6 +222,27 @@ describe("station name candidates", () => {
       feature("학교", { amenity: "school" }, 300),
     ]);
     expect(result.map((item) => item.name)).toEqual(["동네0", "동네1", "학교"]);
+  });
+});
+
+describe("ranked station name candidates for automatic naming", () => {
+  it("orders by category priority before distance", () => {
+    const result = rankStationNameMatches(origin, [
+      feature("공원", { leisure: "park" }, 10),
+      feature("먼역", { railway: "station" }, 400),
+    ]);
+
+    expect(result.map((item) => item.name)).toEqual(["먼", "공원"]);
+  });
+
+  it("keeps names the inspector list caps or language-filters out", () => {
+    const result = rankStationNameMatches(origin, [
+      ...Array.from({ length: 5 }, (_, index) => feature(`역${index}`, { railway: "station" }, 100 + index)),
+      feature("성수동", { place: "quarter" }, 300),
+      feature("Maxim Mural", { tourism: "attraction" }, 200),
+    ]);
+
+    expect(result.map((item) => item.name)).toEqual(["역0", "역1", "역2", "역3", "역4", "성수동", "Maxim Mural"]);
   });
 });
 
