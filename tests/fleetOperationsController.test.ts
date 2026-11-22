@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SoundKind } from "../src/audio/soundFeedback";
+import { isDepotOperational, type DepotStatusProject } from "../src/domain/depotStatus";
 import type { EconomyState } from "../src/domain/financeStateTypes";
 import type { Depot, RouteLine, Station, TransferGroup } from "../src/domain/networkTypes";
 import type { NetworkState } from "../src/domain/networkState";
@@ -160,6 +161,8 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
     transfers: [] as TransferGroup[],
   };
   const network = world as unknown as NetworkState;
+  /** 이 기지에 걸린 공사(운영 중이 아니면 열차를 배정할 수 없다). 실제 판정 함수를 그대로 쓴다. */
+  const projects: DepotStatusProject[] = [];
   const operations = new OperationsState({
     fleets: [{ id: "f1", routeId: "r1", serviceId: "svc-1", trainType: "heavy", cars: 4, sets: 2, capacity: 1280, purchaseCost: 192, maintenanceCost: 0.064 }],
     services: [service()],
@@ -270,7 +273,7 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
       getCostMultiplier: () => 1,
       getSubsidyRate: () => 0,
       hasActiveSession: () => true,
-      isDepotOperational: () => true,
+      isDepotOperational: (depotId) => isDepotOperational(depotId, projects),
       getDepotExpansionsInFlight: () => inFlight,
     },
     selection: {
@@ -376,7 +379,7 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; forecast?:
   };
 
   return {
-    controller, operations, network, economy, world, selection, panelManager,
+    controller, operations, network, economy, world, selection, panelManager, projects,
     trainPanel, trainContent, depotPanel, depotContent, trainViews, depotViews,
     serviceEditor, presetButtons, serviceStopList, serviceNameInput, facilityReadout, carCountInput, setCountInput,
     toasts, errors, feedback, decisions, updates, domainUpdates, undoSnapshots, createdIds,
@@ -517,6 +520,21 @@ describe("FleetOperationsController train panel", () => {
     expect(blocked.facilityReadout.textContent).toBe("차량기지가 노선과 연결되지 않았습니다. 기지 경계를 노선 가까이에 지정해 주세요.");
     expect(blocked.toasts).toHaveLength(1);
     expect(blocked.operations.fleets).toHaveLength(1);
+  });
+
+  it("uses the shared depot operational rule for capacity and purchases", () => {
+    const harness = mount();
+    harness.projects.push({ depotIds: ["d1"], status: "opening-ready" });
+    harness.controller.renderTrainManager();
+    expect(harness.trainViews.at(-1)?.depotCapacity).toBe(0);
+
+    harness.clickPanel({ fleetStep: "1", fleetId: "f1" });
+    expect(harness.operations.fleets[0].sets).toBe(2);
+    expect(harness.toasts).toEqual(["차량기지 수용량이 부족합니다. 기지를 확장하거나 연결 상태를 확인하세요."]);
+
+    harness.projects[0] = { depotIds: ["d1"], status: "operating" };
+    harness.controller.renderTrainManager();
+    expect(harness.trainViews.at(-1)?.depotCapacity).toBe(10);
   });
 
   it("does not add duplicate panel listeners on repeated render", () => {

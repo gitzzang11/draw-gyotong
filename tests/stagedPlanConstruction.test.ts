@@ -3,6 +3,7 @@ import { createContext, runInContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { ConstructionPlan, ConstructionProject, PlannedRoute } from "../src/domain/constructionTypes";
+import { isDepotOperational } from "../src/domain/depotStatus";
 import type { Depot, RouteLine, RouteSegment, Station } from "../src/domain/networkTypes";
 import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId } from "../src/domain/planConversion";
 import { coordinatesEqual, findNearestConnectionStation, mergeRouteGeometry, normalizeConnectionPolyline, polylineLengthMeters } from "../src/geometry/constructionGeometry";
@@ -97,6 +98,8 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     roundCoord: (value: number) => Math.round(value * 1_000_000) / 1_000_000,
     structuredClone, Date, Error, console: { error: (error: unknown) => errors.push(error) },
     constructionState, networkState, financeState, operationsState,
+    // 기지 운영 판정은 main.ts 밖(domain)의 실제 함수를 그대로 쓴다.
+    isDepotOperational,
     metaState: { current: { mode: "sandbox", cityId: "seoul", difficulty: "normal" }, patch: noop },
     analysisStateOwner: { current: { dayIndex: 0 } },
     baseConstructionDaysPerKm: 95, bridgeConstructionDays: 60, tunnelConstructionDays: 90,
@@ -143,7 +146,7 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
       },
     },
   });
-  const names = ["confirmPlanConversion", "groupContiguousPlanSegments", "isPlanFullyConverted", "planHasActiveConstruction", "pruneFinishedPlans", "recalculatePlan", "rebuildRouteGraph", "upsertEqualBranchPattern", "calculateLengthKmPrecise", "findNearestGraphNodeId", "createPlanConstructionProjects", "createStagedPlanConstructionProject", "openConstructionProject", "getOpeningRequirements", "hasRouteGaps", "isRouteOperational", "isStationOperational", "isDepotOperational", "getPlannedExtensionSegments", "getPlannedExtensionCoordinates", "createPlannedRouteBase", "createLineExtensionPayload", "applyPendingLineExtension", "createPendingExtensionProject", "advanceConnectionToConstruction", "resolveConnectionRouteId", "findConnectionStation", "getPhysicalConnectionCoordinates", "appendPhysicalConnectionSegment", "applyCompletedConnectionProject", "closeCompletedRoute", "mergeCompletedConnectionRoutes"];
+  const names = ["confirmPlanConversion", "groupContiguousPlanSegments", "isPlanFullyConverted", "planHasActiveConstruction", "pruneFinishedPlans", "recalculatePlan", "rebuildRouteGraph", "upsertEqualBranchPattern", "calculateLengthKmPrecise", "findNearestGraphNodeId", "createPlanConstructionProjects", "createStagedPlanConstructionProject", "openConstructionProject", "getOpeningRequirements", "hasRouteGaps", "isRouteOperational", "isStationOperational", "getPlannedExtensionSegments", "getPlannedExtensionCoordinates", "createPlannedRouteBase", "createLineExtensionPayload", "applyPendingLineExtension", "createPendingExtensionProject", "advanceConnectionToConstruction", "resolveConnectionRouteId", "findConnectionStation", "getPhysicalConnectionCoordinates", "appendPhysicalConnectionSegment", "applyCompletedConnectionProject", "closeCompletedRoute", "mergeCompletedConnectionRoutes"];
   runInContext(ts.transpileModule(names.map((name) => declarations.get(name)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   return {
     constructionState, networkState, financeState, operationsState, errors,

@@ -89,6 +89,7 @@ import { calculateNetworkFinancials as calculateNetworkFinancialsModel } from ".
 import type { ConstructionPlan, ConstructionProject, ConstructionProjectKind, ConstructionProjectStatus, ManualTransferEndpoint, PlanPriority, PlanStatus, PlannedDepot, PlannedRoute, PlannedStation } from "./domain/constructionTypes.ts";
 import { addStagedPlanSegments } from "./domain/stagedPlanRoute.ts";
 import { calculateDepotCapacity, calculateDepotMaintenance } from "./domain/depotExpansion.ts";
+import { isDepotOperational } from "./domain/depotStatus.ts";
 import { getFleetCapacityPerSet, getFleetMaintenanceCost, updateFleetSetCount } from "./domain/fleetMetrics.ts";
 import type { EconomyState, Loan, StatisticsState } from "./domain/financeStateTypes.ts";
 import { FinanceState } from "./domain/financeState.ts";
@@ -1660,7 +1661,7 @@ const fleetOperations = new FleetOperationsController<SaveState>({
     getCostMultiplier: () => cityConfigs[metaState.current.cityId].constructionMultiplier * difficultyConfigs[metaState.current.difficulty].costMultiplier,
     getSubsidyRate: () => constructionSubsidyRate(),
     hasActiveSession: () => hasActiveGameSession,
-    isDepotOperational: (depotId) => isDepotOperational(depotId),
+    isDepotOperational: (depotId) => isDepotOperational(depotId, constructionState.projects),
     getDepotExpansionsInFlight: () => depotExpansionsInFlight,
   },
   selection: {
@@ -4761,10 +4762,6 @@ function isStationOperational(stationId: string) {
   return !constructionState.projects.some((project) => project.stationIds.includes(stationId) && project.status !== "operating");
 }
 
-function isDepotOperational(depotId: string) {
-  return !constructionState.projects.some((project) => project.depotIds.includes(depotId) && project.status !== "operating");
-}
-
 function updateConstructionProjectsForDay() {
   const startedBlueprints: Array<{ planId: string; blueprintId: string }> = [];
   const result = constructionCoordinator.advanceDay(constructionState.projects, {
@@ -4868,7 +4865,7 @@ function getOpeningRequirements(project: ConstructionProject) {
   const hasDepot =
     projectRoutes.length > 0 &&
     projectRoutes.every((route) =>
-      networkState.depots.some((depot) => isDepotOperational(depot.id) && depot.connectedRouteIds.includes(route.id)),
+      networkState.depots.some((depot) => isDepotOperational(depot.id, constructionState.projects) && depot.connectedRouteIds.includes(route.id)),
     );
   const hasTrains =
     projectRoutes.length > 0 &&
@@ -8917,7 +8914,7 @@ function reconcileMapDepots(selectedId?: string) {
   depotRenderer.reconcileEntities(buildDepotRenderEntities(networkState.depots, {
     selectedId,
     selectedDepotId,
-    isOperational: isDepotOperational,
+    isOperational: (depotId: string) => isDepotOperational(depotId, constructionState.projects),
   }));
 }
 

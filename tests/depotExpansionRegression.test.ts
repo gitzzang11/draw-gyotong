@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isDepotOperational, type DepotStatusProject } from "../src/domain/depotStatus.ts";
 import type { Depot } from "../src/domain/networkTypes";
 import type { NetworkState } from "../src/domain/networkState";
 import type { OperationsState } from "../src/domain/operationsState";
@@ -10,6 +11,7 @@ import { FleetOperationsController } from "../src/ui/fleetOperationsController";
 function depotContext(options: {
   mode?: "career" | "sandbox"; cash?: number; areaHa?: number; level?: number;
   cityMultiplier?: number; difficultyMultiplier?: number; operational?: boolean;
+  projectStatus?: DepotStatusProject["status"];
 } = {}) {
   const depot: Depot = {
     id: "depot", name: "Test depot", polygon: [[35, 127], [35.01, 127], [35, 127.01]],
@@ -18,10 +20,10 @@ function depotContext(options: {
   };
   const networkState = { depots: [depot], routes: [], stations: [], transfers: [] };
   const financeState = { economy: { cash: options.cash ?? 5000, constructionSpent: 50 } };
-  const constructionState = {
-    // 운영 중이 아닌 공사는 "building"뿐이 아니다. 실제 판정(main.ts isDepotOperational)처럼
-    // "operating"이 아닌 모든 상태를 운영 전으로 본다.
-    projects: options.operational === false ? [{ depotIds: ["depot"], status: "opening-ready" }] : [],
+  const projectStatus = options.projectStatus ?? (options.operational === false ? "opening-ready" : undefined);
+  // 운영 중이 아닌 공사는 "building"뿐이 아니다. 실제 판정(src/domain/depotStatus.ts)을 그대로 쓴다.
+  const constructionState: { projects: DepotStatusProject[] } = {
+    projects: projectStatus ? [{ depotIds: ["depot"], status: projectStatus }] : [],
   };
   const errors: string[] = [];
   const toasts: string[] = [];
@@ -39,8 +41,6 @@ function depotContext(options: {
   let hasActiveGameSession = true;
   let flushStateSave: () => Promise<void> = async () => {};
   let panelAction: ((event: Event) => void) | null = null;
-  const isDepotOperational = (depotId: string) =>
-    !constructionState.projects.some((project) => project.depotIds.includes(depotId) && project.status !== "operating");
   const capture = () => structuredClone({ depots: networkState.depots, economy: financeState.economy });
 
   const controller = new FleetOperationsController<ReturnType<typeof capture>>({
@@ -56,7 +56,7 @@ function depotContext(options: {
       // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
       getSubsidyRate: () => 0,
       hasActiveSession: () => hasActiveGameSession,
-      isDepotOperational: (depotId) => isDepotOperational(depotId),
+      isDepotOperational: (depotId) => isDepotOperational(depotId, constructionState.projects),
       getDepotExpansionsInFlight: () => depotExpansionsInFlight,
     },
     selection: {
@@ -137,6 +137,18 @@ function depotContext(options: {
   };
 }
 
+describe("depot operational status", () => {
+  it("treats every non-operating project status as not operational", () => {
+    expect(isDepotOperational("depot", [])).toBe(true);
+    expect(isDepotOperational("depot", [{ depotIds: ["depot"], status: "operating" }])).toBe(true);
+    // "building"만 거르는 판정이면 아래 상태들이 운영 중으로 새어 나간다.
+    for (const status of ["planned", "scheduled", "building", "opening-ready"] as const) {
+      expect(isDepotOperational("depot", [{ depotIds: ["depot"], status }]), status).toBe(false);
+    }
+    expect(isDepotOperational("depot", [{ depotIds: ["other"], status: "building" }])).toBe(true);
+  });
+});
+
 describe("depot expansion rules", () => {
   it.each([
     { areaHa: 2, level: 1, cityMultiplier: 1, difficultyMultiplier: 1, cost: 544 },
@@ -204,6 +216,15 @@ describe("depot expansion rules", () => {
     await context.controller.expandDepot("depot");
 
     expect(snapshot()).toEqual(before);
+  });
+
+  it("allows expansion once the depot project is operating", async () => {
+    const { context, networkState, financeState } = depotContext({ projectStatus: "operating" });
+
+    await context.controller.expandDepot("depot");
+
+    expect(networkState.depots[0].level).toBe(2);
+    expect(financeState.economy).toMatchObject({ cash: 4456, constructionSpent: 594 });
   });
 });
 
