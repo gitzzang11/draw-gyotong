@@ -5,17 +5,17 @@ import "./legacy.css";
 import "./design/tokens.css";
 import "./design/components.css";
 import "./design/hud.css";
-import { lineMarkHtml, lineMarkLabel, metricRowsHtml, prefersDarkText } from "./ui/inspectorMarkup.ts";
+import { lineMarkHtml, lineMarkLabel, metricRowsHtml } from "./ui/inspectorMarkup.ts";
 import { getGameShellHtml, SCREEN_ORIENTATION_SETTINGS, type ScreenOrientationSetting } from "./ui/gameShellHtml.ts";
-import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type SchematicPoint, type SchematicStation } from "./diagram/schematicLayout.ts";
-import { renderSchematic } from "./diagram/schematicRender.ts";
+import { SchematicDialogController, schematicDiagramUnit, type DiagramGraph, type DiagramNode, type DiagramPath } from "./diagram/schematicDialogController.ts";
+import { downloadTextFile, safeFilename } from "./ui/fileDownload.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
 import { overlappingPlanRoots } from "./domain/planOverlap.ts";
 import { previewPlanRouteCounts } from "./domain/planRouteCountPreview.ts";
 import { SubmissionGuard } from "./domain/submissionGuard.ts";
-import { maxShareFileBytes, validateSharedGameBundle, type DiagramShareRoute, type MetroDiagramShareData, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
+import { maxShareFileBytes, validateSharedGameBundle, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
 import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
 import { buildSiteEventCandidates, readSiteFeatures, type SiteEventCandidate, type SiteFeature } from "./events/siteEvents.ts";
@@ -66,6 +66,7 @@ import {
   type StationDemandState,
 } from "./demandModel.ts";
 import { applyRealPopulationDensity, getRealPopulationCells } from "./populationDensity.ts";
+import { OsmQueryCache } from "./data/osmQueryCache.ts";
 import { DirtyUpdateScheduler, domainsForUpdate, type UpdateDomain, type UpdateReason } from "./updateScheduler.ts";
 import type { Branch, ConstructionMode, Depot, RouteLine, RouteNode, RouteNodeKind, RouteSegment, ServicePattern, Station, TransferGroup } from "./domain/networkTypes.ts";
 import { NetworkState } from "./domain/networkState.ts";
@@ -131,7 +132,7 @@ import { LinePanel } from "./ui/linePanel.ts";
 import { TrainPanel } from "./ui/trainPanel.ts";
 import { DepotPanel } from "./ui/depotPanel.ts";
 import { OperationsPanel } from "./ui/operationsPanel.ts";
-import { hexToHsl, hslToHex } from "./ui/colorPickerModel.ts";
+import { ColorPickerController } from "./ui/colorPickerController.ts";
 import { formatCost, formatDate, formatPlayTime, formatSignedCost } from "./ui/displayFormatters.ts";
 import { saveEditedSlot as persistEditedSlot } from "./ui/saveSlotEditorController.ts";
 import {
@@ -157,7 +158,6 @@ import { LoanStateOwner } from "./simulation/finance/loanStateOwner.ts";
 import { LayerManager } from "./map/layerManager.ts";
 import { checkTrainRules, trainConstructionRules, turnAngles } from "./domain/trainConstructionRules.ts";
 import { clampCars, defaultCars, DEFAULT_TRAIN_TYPE, normalizeTrainType, roundCost, trainCatalog, type TrainType } from "./domain/trainTypes.ts";
-import { mapPalette } from "./map/mapPalette.ts";
 import { LineRenderer, type LineRenderEntity } from "./map/lineRenderer.ts";
 import {
   StationRenderer,
@@ -1256,27 +1256,6 @@ const constructionWarnings = byId("constructionWarnings");
 const cancelConstructionButton = document.querySelector<HTMLButtonElement>("#cancelConstructionButton");
 const confirmConstructionButton = document.querySelector<HTMLButtonElement>("#confirmConstructionButton");
 const diagramScreen = byId("diagramScreen");
-const closeDiagramButton = document.querySelector<HTMLButtonElement>("#closeDiagramButton");
-const diagramCompanyName = byId("diagramCompanyName");
-const diagramRouteFilter = document.querySelector<HTMLSelectElement>("#diagramRouteFilter");
-const diagramBackgroundSelect = document.querySelector<HTMLSelectElement>("#diagramBackgroundSelect");
-const diagramLabelsToggle = document.querySelector<HTMLInputElement>("#diagramLabelsToggle");
-const diagramCompanyToggle = document.querySelector<HTMLInputElement>("#diagramCompanyToggle");
-const resetDiagramLayoutButton = document.querySelector<HTMLButtonElement>("#resetDiagramLayoutButton");
-const saveDiagramSvgButton = document.querySelector<HTMLButtonElement>("#saveDiagramSvgButton");
-const fitDiagramButton = document.querySelector<HTMLButtonElement>("#fitDiagramButton");
-const exportShareJsonButton = document.querySelector<HTMLButtonElement>("#exportShareJsonButton");
-const importShareJsonButton = document.querySelector<HTMLButtonElement>("#importShareJsonButton");
-const importShareJsonInput = document.querySelector<HTMLInputElement>("#importShareJsonInput");
-const metroDiagramSvg = document.querySelector<SVGSVGElement>("#metroDiagramSvg");
-const diagramBackgroundLayer = document.querySelector<SVGGElement>("#diagramBackgroundLayer");
-const diagramRouteLayer = document.querySelector<SVGGElement>("#diagramRouteLayer");
-const diagramStationLayer = document.querySelector<SVGGElement>("#diagramStationLayer");
-const diagramLabelLayer = document.querySelector<SVGGElement>("#diagramLabelLayer");
-const diagramCompanyLayer = document.querySelector<SVGGElement>("#diagramCompanyLayer");
-const diagramEmptyState = byId("diagramEmptyState");
-const diagramStatus = byId("diagramStatus");
-const diagramRouteLegend = byId("diagramRouteLegend");
 const analysisScreen = byId("analysisScreen");
 const closeAnalysisButton = document.querySelector<HTMLButtonElement>("#closeAnalysisButton");
 const refreshAnalysisButton = document.querySelector<HTMLButtonElement>("#refreshAnalysisButton");
@@ -1379,88 +1358,31 @@ const colorHueValue = byId("colorHueValue");
 const colorSaturationValue = byId("colorSaturationValue");
 const colorLightnessValue = byId("colorLightnessValue");
 const colorHexInput = document.querySelector<HTMLInputElement>("#colorHexInput");
-let colorPickerTarget: HTMLInputElement | null = null;
-let colorPickerHsl = { hue: 180, saturation: 70, lightness: 55 };
 
-
-function syncColorPicker(input: HTMLInputElement | null) {
-  if (!input) return;
-  const normalizedColor = input.value.toLowerCase();
-  document.querySelectorAll<HTMLElement>(`[data-color-input="${input.id}"]`).forEach((picker) => {
-    picker.style.setProperty("--selected-route-color", normalizedColor);
-    const valueLabel = picker.querySelector<HTMLElement>("[data-color-value]");
-    if (valueLabel) valueLabel.textContent = normalizedColor.toUpperCase();
-  });
-}
-
-function setColorPickerValue(input: HTMLInputElement | null, color: string) {
-  if (!input) return;
-  input.value = color;
-  syncColorPicker(input);
-}
-
-function renderColorPicker() {
-  const hex = hslToHex(colorPickerHsl);
-  colorPreview?.style.setProperty("--picker-color", hex);
-  setText(colorHexReadout, hex);
-  if (colorHueRange) colorHueRange.value = String(colorPickerHsl.hue);
-  if (colorSaturationRange) colorSaturationRange.value = String(colorPickerHsl.saturation);
-  if (colorLightnessRange) colorLightnessRange.value = String(colorPickerHsl.lightness);
-  setEditableValue(colorHexInput, hex);
-  setText(colorHueValue, `${colorPickerHsl.hue}°`);
-  setText(colorSaturationValue, `${colorPickerHsl.saturation}%`);
-  setText(colorLightnessValue, `${colorPickerHsl.lightness}%`);
-}
-
-function openColorPicker(input: HTMLInputElement) {
-  colorPickerTarget = input;
-  colorPickerHsl = hexToHsl(input.value);
-  renderColorPicker();
-  if (colorPickerDialog) colorPickerDialog.hidden = false;
-}
-
-function closeColorPicker() {
-  if (colorPickerDialog) colorPickerDialog.hidden = true;
-  colorPickerTarget = null;
-}
-
-document.querySelectorAll<HTMLButtonElement>("[data-open-color-picker]").forEach((button) => {
-  button.addEventListener("click", () => {
-    const inputId = button.dataset.openColorPicker;
-    const input = inputId ? document.getElementById(inputId) as HTMLInputElement | null : null;
-    if (input) openColorPicker(input);
-  });
-});
-
-const updateColorPickerChannel = () => {
-  colorPickerHsl = {
-    hue: Number(colorHueRange?.value ?? colorPickerHsl.hue),
-    saturation: Number(colorSaturationRange?.value ?? colorPickerHsl.saturation),
-    lightness: Number(colorLightnessRange?.value ?? colorPickerHsl.lightness),
-  };
-  renderColorPicker();
-};
-colorHueRange?.addEventListener("input", updateColorPickerChannel);
-colorSaturationRange?.addEventListener("input", updateColorPickerChannel);
-colorLightnessRange?.addEventListener("input", updateColorPickerChannel);
-colorHexInput?.addEventListener("change", () => {
-  const value = colorHexInput.value.trim();
-  if (/^#[0-9a-f]{6}$/i.test(value)) colorPickerHsl = hexToHsl(value);
-  renderColorPicker();
-});
-applyColorPickerButton?.addEventListener("click", () => {
-  if (!colorPickerTarget) return closeColorPicker();
-  setColorPickerValue(colorPickerTarget, hslToHex(colorPickerHsl));
-  colorPickerTarget.dispatchEvent(new Event("input", { bubbles: true }));
-  closeColorPicker();
-});
-closeColorPickerButton?.addEventListener("click", closeColorPicker);
-cancelColorPickerButton?.addEventListener("click", closeColorPicker);
-if (colorPickerDialog) bindBackdropDismiss(colorPickerDialog, closeColorPicker);
+const colorPicker = new ColorPickerController(
+  {
+    dialog: colorPickerDialog,
+    openButtons: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-open-color-picker]")),
+    resolveInput: (inputId) => document.getElementById(inputId) as HTMLInputElement | null,
+    closeButton: closeColorPickerButton,
+    cancelButton: cancelColorPickerButton,
+    applyButton: applyColorPickerButton,
+    preview: colorPreview,
+    hexReadout: colorHexReadout,
+    hueRange: colorHueRange,
+    saturationRange: colorSaturationRange,
+    lightnessRange: colorLightnessRange,
+    hueValue: colorHueValue,
+    saturationValue: colorSaturationValue,
+    lightnessValue: colorLightnessValue,
+    hexInput: colorHexInput,
+  },
+  { root: document, activeElement: () => document.activeElement },
+);
 
 [draftRouteColorInput, lineColorInput].forEach((input) => {
-  input?.addEventListener("input", () => syncColorPicker(input));
-  syncColorPicker(input);
+  input?.addEventListener("input", () => colorPicker.syncInput(input));
+  colorPicker.syncInput(input);
 });
 const lineVisibilitySelect = document.querySelector<HTMLSelectElement>("#lineVisibilitySelect");
 const localServiceToggle = document.querySelector<HTMLInputElement>("#localServiceToggle");
@@ -1565,6 +1487,55 @@ const networkState = new NetworkState();
 const constructionState = new ConstructionState();
 const operationsState = new OperationsState();
 const diagramStateOwner = new MetroDiagramStateOwner();
+const diagramDialog = new SchematicDialogController(
+  {
+    screen: diagramScreen,
+    body: document.body,
+    closeButton: document.querySelector<HTMLButtonElement>("#closeDiagramButton"),
+    routeFilter: document.querySelector<HTMLSelectElement>("#diagramRouteFilter"),
+    backgroundSelect: document.querySelector<HTMLSelectElement>("#diagramBackgroundSelect"),
+    labelsToggle: document.querySelector<HTMLInputElement>("#diagramLabelsToggle"),
+    companyToggle: document.querySelector<HTMLInputElement>("#diagramCompanyToggle"),
+    resetLayoutButton: document.querySelector<HTMLButtonElement>("#resetDiagramLayoutButton"),
+    saveSvgButton: document.querySelector<HTMLButtonElement>("#saveDiagramSvgButton"),
+    fitButton: document.querySelector<HTMLButtonElement>("#fitDiagramButton"),
+    exportShareButton: document.querySelector<HTMLButtonElement>("#exportShareJsonButton"),
+    importShareButton: document.querySelector<HTMLButtonElement>("#importShareJsonButton"),
+    importShareInput: document.querySelector<HTMLInputElement>("#importShareJsonInput"),
+    companyName: byId("diagramCompanyName"),
+    svg: document.querySelector<SVGSVGElement>("#metroDiagramSvg"),
+    backgroundLayer: document.querySelector<SVGGElement>("#diagramBackgroundLayer"),
+    routeLayer: document.querySelector<SVGGElement>("#diagramRouteLayer"),
+    stationLayer: document.querySelector<SVGGElement>("#diagramStationLayer"),
+    labelLayer: document.querySelector<SVGGElement>("#diagramLabelLayer"),
+    companyLayer: document.querySelector<SVGGElement>("#diagramCompanyLayer"),
+    emptyState: byId("diagramEmptyState"),
+    status: byId("diagramStatus"),
+    routeLegend: byId("diagramRouteLegend"),
+  },
+  {
+    state: diagramStateOwner,
+    buildGraph: buildDiagramGraph,
+    listRoutes: () => networkState.routes,
+    routeStatus: (routeId) => (isRouteOperational(routeId) ? "operational" : "building"),
+    networkInfo: () => ({
+      title: getNetworkTitle(),
+      cityName: cityConfigs[metaState.current.cityId].name,
+      cityId: metaState.current.cityId,
+      gameVersion,
+      cityDataVersion,
+    }),
+    onOpen: syncWorkspaceClocks,
+    requestStateSave,
+    saveSlot: (label) => {
+      void saveCurrentSlot(label);
+    },
+    notify: showToast,
+    exportShare: exportShareBundle,
+    importShare: importShareBundle,
+    createShareId: () => createId("share-diagram"),
+  },
+);
 const analysisStateOwner = new AnalysisStateOwner<OperationAnalysisState>({ ...defaultAnalysisState, demandHistory: [], suggestions: [], decisions: {} });
 
 const newsEventState = new NewsEventStateOwner(80);
@@ -1583,6 +1554,8 @@ let undoStack: SaveState[] = [];
 let redoStack: SaveState[] = [];
 let overpassAbort: AbortController | null = null;
 let lastOverpassKey = "";
+/** Overpass 응답 캐시: 메모리 LRU가 1차, sessionStorage는 쓸 수 있을 때만 쓰는 2차. */
+const overpassCache = new OsmQueryCache();
 let debounceTimer = 0;
 let selectedTrainFleetId: string | null = null;
 let selectedTrainSetNumber: number | null = null;
@@ -1640,7 +1613,6 @@ const depotExpansionsInFlight = new Set<string>();
 let replacingPlannedRouteId: string | null = null;
 let selectedPlannedStationIds: string[] = [];
 let selectedManualTransferEndpoints: ManualTransferEndpoint[] = [];
-let diagramDrag: { stationId: string; pointerId: number } | null = null;
 let pendingDecision: (() => void) | null = null;
 let connectionDialogMode: "merge" | null = null;
 let selectedConnectionChoice: ConnectionChoiceId = "merge";
@@ -2364,44 +2336,6 @@ syncSubsidyHints();
 saveButton?.addEventListener("click", () => saveCurrentSlot("수동 저장"));
 openDiagramButton?.addEventListener("click", openDiagramScreen);
 diagramToolButton?.addEventListener("click", openDiagramScreen);
-closeDiagramButton?.addEventListener("click", closeDiagramScreen);
-diagramRouteFilter?.addEventListener("change", () => {
-  diagramStateOwner.selectRoute(diagramRouteFilter.value || "all");
-  renderMetroDiagram();
-});
-diagramBackgroundSelect?.addEventListener("change", () => {
-  const value = diagramBackgroundSelect.value;
-  const background = value === "light" || value === "blueprint" || value === "dark" ? value : "theme";
-  diagramStateOwner.setBackground(background);
-  renderMetroDiagram();
-});
-diagramLabelsToggle?.addEventListener("change", () => {
-  diagramStateOwner.setStationNamesVisible(diagramLabelsToggle.checked);
-  renderMetroDiagram();
-});
-diagramCompanyToggle?.addEventListener("change", () => {
-  diagramStateOwner.setCompanyInfoVisible(diagramCompanyToggle.checked);
-  renderMetroDiagram();
-});
-resetDiagramLayoutButton?.addEventListener("click", resetDiagramLayout);
-saveDiagramSvgButton?.addEventListener("click", saveDiagramSvg);
-exportShareJsonButton?.addEventListener("click", exportShareBundle);
-importShareJsonButton?.addEventListener("click", () => importShareJsonInput?.click());
-importShareJsonInput?.addEventListener("change", importShareBundle);
-metroDiagramSvg?.addEventListener("pointerdown", startDiagramPointer);
-metroDiagramSvg?.addEventListener("pointermove", moveDiagramPointer);
-metroDiagramSvg?.addEventListener("pointerup", finishDiagramPointer);
-metroDiagramSvg?.addEventListener("pointercancel", finishDiagramPointer);
-// 마우스 휠: 가리킨 곳을 중심으로 확대·축소. 빈 곳 두 번 누르기: 전체 보기
-metroDiagramSvg?.addEventListener("wheel", (event) => {
-  event.preventDefault();
-  zoomDiagramAt(diagramClientPoint(event.clientX, event.clientY), Math.exp(event.deltaY * 0.0015));
-}, { passive: false });
-metroDiagramSvg?.addEventListener("dblclick", (event) => {
-  if ((event.target as Element).closest(".diagram-station")) return;
-  fitDiagramView();
-});
-fitDiagramButton?.addEventListener("click", fitDiagramView);
 helpButton?.addEventListener("click", () => {
   closeInGameMenu();
   openTutorial(true);
@@ -6488,7 +6422,7 @@ function removeTransferGroup(transferGroupId: string, focusedStationId?: string)
     requestStateSave();
     requestUpdate("network-structure", focusedStationId);
     renderStationManagerIfOpen();
-    if (diagramScreen && !diagramScreen.hidden) renderMetroDiagram();
+    diagramDialog.refreshIfOpen();
     setText(facilityReadout, "남아 있던 환승 정보를 정리하고 각 노선의 일반역으로 분리했습니다");
     showToast("손상된 환승 연결을 복구하고 일반역으로 분리했습니다.");
     playFeedback("demolish");
@@ -6519,7 +6453,7 @@ function removeTransferGroup(transferGroupId: string, focusedStationId?: string)
   requestStateSave();
   requestUpdate("network-structure", focusedStationId);
   renderStationManagerIfOpen();
-  if (diagramScreen && !diagramScreen.hidden) renderMetroDiagram();
+  diagramDialog.refreshIfOpen();
   setText(facilityReadout, "환승 해제 완료 · 각 노선의 역을 개별 일반역으로 전환했습니다");
   showToast(`${transferName || "환승역"} 환승을 해제하고 각 노선의 일반역으로 분리했습니다.`);
   playFeedback("demolish");
@@ -6536,7 +6470,7 @@ function removeStandaloneMultiRouteStation(station: Station) {
   requestStateSave();
   requestUpdate("network-structure", station.id);
   renderStationManagerIfOpen();
-  if (diagramScreen && !diagramScreen.hidden) renderMetroDiagram();
+  diagramDialog.refreshIfOpen();
   setText(facilityReadout, "잔존 환승역을 각 노선의 개별 일반역으로 분리했습니다");
   showToast(`${station.name}역의 남아 있던 환승 취급을 해제했습니다.`);
   playFeedback("demolish");
@@ -6695,88 +6629,21 @@ function refreshTransferMetrics() {
   });
 }
 
-type DiagramNodeInternal = {
-  id: string;
-  station?: Station;
-  sourceStationIds: string[];
-  geo: LatLng;
-  routeIds: string[];
-  terminal: boolean;
-  branch: boolean;
-  express: boolean;
-};
-
-type DiagramPathInternal = {
-  id: string;
-  route: RouteLine;
-  pathIndex: number;
-  nodeIds: string[];
-  stationIds: string[];
-  /** 실제 선로 좌표와 각 역의 선로 위 위치(0~1, stationIds와 같은 순서) */
-  track: LatLng[];
-  stationProgress: number[];
-  branch: boolean;
-};
-
-type DiagramGraphInternal = {
-  nodes: Map<string, DiagramNodeInternal>;
-  paths: DiagramPathInternal[];
-  adjacency: Map<string, Set<string>>;
-};
-
 function openDiagramScreen() {
   if (!diagramScreen) return;
   setTool("pan");
   if (startScreen) startScreen.hidden = true;
-  diagramScreen.hidden = false;
-  document.body.classList.add("diagram-open");
-  syncWorkspaceClocks();
-  renderDiagramControls();
-  renderMetroDiagram();
+  diagramDialog.open();
 }
 
-function closeDiagramScreen() {
-  if (diagramScreen) diagramScreen.hidden = true;
-  document.body.classList.remove("diagram-open");
-  diagramDrag = null;
-}
-
-function renderDiagramControls() {
-  const actualRoutes = networkState.routes.filter((route) => route.coordinates.length >= 2);
-  if (diagramStateOwner.current.selectedRouteId !== "all" && !actualRoutes.some((route) => route.id === diagramStateOwner.current.selectedRouteId)) {
-    diagramStateOwner.selectRoute("all");
-  }
-  if (diagramRouteFilter) {
-    diagramRouteFilter.innerHTML =
-      `<option value="all">전체 노선</option>` +
-      actualRoutes.map((route) => `<option value="${route.id}">${escapeHtml(route.name)}</option>`).join("");
-    diagramRouteFilter.value = diagramStateOwner.current.selectedRouteId;
-  }
-  if (diagramBackgroundSelect) diagramBackgroundSelect.value = diagramStateOwner.current.background;
-  if (diagramLabelsToggle) diagramLabelsToggle.checked = diagramStateOwner.current.showStationNames;
-  if (diagramCompanyToggle) diagramCompanyToggle.checked = diagramStateOwner.current.showCompanyInfo;
-  setText(diagramCompanyName, getNetworkTitle());
-  renderDiagramRouteLegend();
-}
-
-function renderDiagramRouteLegend() {
-  if (!diagramRouteLegend) return;
-  const visibleRoutes = networkState.routes
-    .filter((route) => route.coordinates.length >= 2)
-    .filter((route) => diagramStateOwner.current.selectedRouteId === "all" || route.id === diagramStateOwner.current.selectedRouteId);
-  diagramRouteLegend.innerHTML = visibleRoutes
-    .map((route) => `<div class="dg-row"><span class="dg-row__label game-inspector__route">${lineMarkHtml(route, "sm")}${escapeHtml(route.name)}</span></div>`)
-    .join("");
-}
-
-function buildDiagramGraph(): DiagramGraphInternal {
+function buildDiagramGraph(): DiagramGraph {
   const visibleRoutes = networkState.routes
     .filter((route) => route.coordinates.length >= 2 && route.visibility !== "planning")
     .filter((route) => diagramStateOwner.current.selectedRouteId === "all" || route.id === diagramStateOwner.current.selectedRouteId)
     .sort((a, b) => a.id.localeCompare(b.id));
   const visibleRouteIds = new Set(visibleRoutes.map((route) => route.id));
-  const nodes = new Map<string, DiagramNodeInternal>();
-  const paths: DiagramPathInternal[] = [];
+  const nodes = new Map<string, DiagramNode>();
+  const paths: DiagramPath[] = [];
   const adjacency = new Map<string, Set<string>>();
   const stationToDiagramNode = new Map<string, string>();
   const logicalGroups = new Map<string, Station[]>();
@@ -6915,409 +6782,6 @@ function projectLatLngToDiagramPath(point: LatLng, path: LatLng[]) {
   return { distance: bestDistance * 30, progress: bestProgress };
 }
 
-/** 선로 좌표에서 위치 from~to(0~1) 사이의 조각을 [위도, 경도]로 잘라 낸다. */
-function sliceDiagramTrack(track: LatLng[], from: number, to: number): Array<[number, number]> {
-  const lengths: number[] = [0];
-  for (let index = 1; index < track.length; index += 1) lengths.push(lengths[index - 1] + track[index - 1].distanceTo(track[index]));
-  const total = lengths[lengths.length - 1];
-  if (total <= 0) return [];
-  const pointAt = (distance: number): [number, number] => {
-    for (let index = 1; index < track.length; index += 1) {
-      if (lengths[index] >= distance || index === track.length - 1) {
-        const span = lengths[index] - lengths[index - 1];
-        const t = span > 0 ? Math.min(1, Math.max(0, (distance - lengths[index - 1]) / span)) : 0;
-        return [track[index - 1].lat + (track[index].lat - track[index - 1].lat) * t, track[index - 1].lng + (track[index].lng - track[index - 1].lng) * t];
-      }
-    }
-    return [track[0].lat, track[0].lng];
-  };
-  const start = from * total;
-  const end = to * total;
-  const points: Array<[number, number]> = [pointAt(start)];
-  for (let index = 1; index < track.length - 1; index += 1) {
-    if (lengths[index] > start && lengths[index] < end) points.push([track[index].lat, track[index].lng]);
-  }
-  points.push(pointAt(end));
-  return points.map(([lat, lng]) => [Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5]);
-}
-
-/**
- * 노선도 1칸(역 간격)의 화면 크기. 손으로 옮긴 역 위치는 칸 단위로 저장한다(layoutVersion 4).
- * 배치는 src/diagram/schematicLayout.ts가 매번 새로 계산한다(저장해 둔 자동 배치를 쓰지 않음, 같은 노선망이면 같은 결과).
- */
-const diagramUnit = 64;
-/** 지금 보이는 범위(확대·이동). null이면 전체 맞춤 */
-let diagramView: { x: number; y: number; width: number; height: number } | null = null;
-let diagramContentBox = { x: 0, y: 0, width: 900, height: 506 };
-let diagramLayoutCache: { key: string; signature: string; stations: SchematicStation[]; lines: SchematicLine[]; layout: SchematicLayout } | null = null;
-/** 손으로 옮기는 중인 역의 임시 위치(칸 단위) */
-let diagramDragOverride: { id: string; point: SchematicPoint } | null = null;
-const diagramPointers = new Map<number, { x: number; y: number }>();
-let diagramPan: { pointerId: number; startX: number; startY: number; view: { x: number; y: number; width: number; height: number } } | null = null;
-let diagramPinch: { distance: number; view: { x: number; y: number; width: number; height: number }; center: SchematicPoint } | null = null;
-
-/** 노선도 그래프를 배치 입력(역·노선 경로)으로 바꾼다. 분기는 갈라지는 곳에서 가장 가까운 같은 노선 역에 잇는다. */
-function buildSchematicInput(graph: DiagramGraphInternal) {
-  const stations: SchematicStation[] = Array.from(graph.nodes.values())
-    .filter((node) => !node.terminal && node.station)
-    .map((node) => ({
-      id: node.id,
-      name: node.station!.name,
-      geo: [node.geo.lat, node.geo.lng] as [number, number],
-      transfer: node.sourceStationIds.length > 1 || node.routeIds.length > 1,
-      express: node.express,
-    }));
-  const byRoute = new Map<string, DiagramPathInternal[]>();
-  for (const path of graph.paths) byRoute.set(path.route.id, [...(byRoute.get(path.route.id) ?? []), path]);
-  const lines: SchematicLine[] = [];
-  for (const [routeId, paths] of byRoute) {
-    const route = paths[0].route;
-    // 역과 역 사이 실제 선로 모양(노선도가 실제 선형을 따라 꺾이게 한다)
-    const tracks: Record<string, Array<[number, number]>> = {};
-    for (const path of paths) {
-      for (let index = 1; index < path.stationIds.length; index += 1) {
-        const piece = sliceDiagramTrack(path.track, path.stationProgress[index - 1], path.stationProgress[index]);
-        if (piece.length >= 3) tracks[`${path.stationIds[index - 1]}>${path.stationIds[index]}`] = piece;
-      }
-    }
-    const mainStationIds = paths.filter((path) => path.pathIndex === 0).flatMap((path) => path.stationIds);
-    const sequences = paths.map((path) => {
-      const ids = [...path.stationIds];
-      if (path.pathIndex > 0 && mainStationIds.length > 0) {
-        const junction = graph.nodes.get(path.nodeIds[0])?.geo;
-        if (junction) {
-          const nearest = mainStationIds
-            .map((id) => ({ id, distance: graph.nodes.get(id)!.geo.distanceTo(junction) }))
-            .sort((left, right) => left.distance - right.distance)[0];
-          if (nearest && ids[0] !== nearest.id && !ids.includes(nearest.id)) ids.unshift(nearest.id);
-        }
-      }
-      return ids;
-    }).filter((ids) => ids.length >= 2);
-    if (sequences.length === 0) continue;
-    lines.push({
-      id: routeId,
-      name: route.name,
-      color: route.color,
-      label: lineMarkLabel(route.name),
-      status: isRouteOperational(routeId) ? "operational" : "building",
-      paths: sequences,
-      tracks,
-    });
-  }
-  return { stations, lines };
-}
-
-/** 지금 노선망의 배치(같은 입력·같은 수동 위치면 다시 계산하지 않는다) */
-/** 노선망(배치 입력)이 같은지 알아보는 짧은 서명 */
-function diagramNetworkSignature(stations: SchematicStation[], lines: SchematicLine[]) {
-  const text = JSON.stringify([stations, lines]);
-  let first = 0x811c9dc5;
-  let second = 0x9e3779b9;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    first = Math.imul(first ^ code, 0x01000193);
-    second = Math.imul(second ^ code, 0x85ebca6b);
-  }
-  return `${text.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
-}
-
-/**
- * 지금 노선망의 배치(같은 입력·같은 고정 위치면 다시 계산하지 않는다).
- * 역을 손으로 옮기면 그때 보이던 배치 전체를 autoPositions에 남겨 두고(노선망 서명과 함께), 노선망이 그대로인
- * 동안은 그 배치에 옮긴 역만 바꿔 그린다. 역 하나만 고정하고 처음부터 다시 배치하면 이웃 역이 따라와 노선
- * 전체가 밀려서, 옮긴 역이 제자리로 돌아간 것처럼 보이기 때문이다. 노선망이 바뀌면 남겨 둔 배치는 쓰지 않고
- * 손으로 옮긴 역만 고정해 새로 배치한다.
- */
-function ensureDiagramLayout(graph: DiagramGraphInternal) {
-  const { stations, lines } = buildSchematicInput(graph);
-  const signature = diagramNetworkSignature(stations, lines);
-  const state = diagramStateOwner.current;
-  const base = state.networkSignature === signature ? state.autoPositions : {};
-  const pinned = { ...base, ...state.manualPositions };
-  const key = JSON.stringify([signature, pinned]);
-  if (diagramLayoutCache?.key !== key) {
-    diagramLayoutCache = { key, signature, stations, lines, layout: buildSchematicLayout(stations, lines, pinned) };
-  }
-  return diagramLayoutCache;
-}
-
-function renderMetroDiagram() {
-  if (!metroDiagramSvg || !diagramBackgroundLayer || !diagramRouteLayer || !diagramStationLayer || !diagramLabelLayer || !diagramCompanyLayer) return;
-  const graph = buildDiagramGraph();
-  const { stations, lines, layout } = ensureDiagramLayout(graph);
-  const hasRoutes = lines.length > 0;
-  if (diagramEmptyState) diagramEmptyState.hidden = hasRoutes;
-  metroDiagramSvg.toggleAttribute("hidden", !hasRoutes);
-  if (diagramScreen) diagramScreen.dataset.background = diagramStateOwner.current.background;
-  renderDiagramRouteLegend();
-  if (!hasRoutes) {
-    diagramRouteLayer.innerHTML = "";
-    diagramStationLayer.innerHTML = "";
-    diagramLabelLayer.innerHTML = "";
-    diagramCompanyLayer.innerHTML = "";
-    diagramBackgroundLayer.innerHTML = "";
-    setText(diagramStatus, "실제 노선 대기");
-    return;
-  }
-  const theme = diagramTheme();
-  const result = renderSchematic(layout, stations, lines, { background: theme.background, surface: theme.surface, ink: theme.text, muted: theme.muted, halo: theme.background }, {
-    unit: diagramUnit,
-    showNames: diagramStateOwner.current.showStationNames,
-    override: diagramDragOverride,
-  });
-  diagramRouteLayer.innerHTML = result.routes;
-  diagramStationLayer.innerHTML = result.stations;
-  diagramLabelLayer.innerHTML = result.labels;
-  // 제목(위)과 노선 범례(아래)는 철도망 정보를 켰을 때만
-  const pad = 56;
-  let { minX, minY, maxX, maxY } = result.bounds;
-  diagramCompanyLayer.innerHTML = "";
-  if (diagramStateOwner.current.showCompanyInfo) {
-    const titleY = minY - 96;
-    const cityName = cityConfigs[metaState.current.cityId].name;
-    const legendY = maxY + 48;
-    const legendItems: string[] = [];
-    let cursorX = minX;
-    let cursorY = legendY;
-    const legendWidth = Math.max(560, maxX - minX);
-    for (const line of lines) {
-      const itemWidth = 34 + Array.from(line.name).length * 15 + 28;
-      if (cursorX > minX && cursorX + itemWidth > minX + legendWidth) {
-        cursorX = minX;
-        cursorY += 36;
-      }
-      const textColor = prefersDarkText(line.color) ? "#15171A" : "#FFFFFF";
-      legendItems.push(`<rect x="${roundSvg(cursorX)}" y="${roundSvg(cursorY)}" width="24" height="24" rx="2" fill="${escapeHtml(line.color)}"/><text x="${roundSvg(cursorX + 12)}" y="${roundSvg(cursorY + 17)}" text-anchor="middle" font-size="${line.label.length > 1 ? 12 : 14}" font-weight="800" fill="${textColor}">${escapeHtml(line.label)}</text><text x="${roundSvg(cursorX + 34)}" y="${roundSvg(cursorY + 18)}" font-size="15" font-weight="700" fill="${theme.text}">${escapeHtml(line.name)}${line.status === "building" ? " (공사 중)" : ""}</text>`);
-      cursorX += itemWidth;
-    }
-    diagramCompanyLayer.innerHTML = `<g pointer-events="none">
-      <rect x="${roundSvg(minX)}" y="${roundSvg(titleY)}" width="56" height="4" fill="${theme.text}"/>
-      <text x="${roundSvg(minX)}" y="${roundSvg(titleY + 36)}" font-size="28" font-weight="800" fill="${theme.text}">${escapeHtml(getNetworkTitle())}</text>
-      <text x="${roundSvg(minX)}" y="${roundSvg(titleY + 60)}" font-size="14" font-weight="700" fill="${theme.muted}">${escapeHtml(cityName)} 노선도 · ${escapeHtml(formatDate(Date.now()))} · ${lines.length}개 노선 · ${stations.length}개 역</text>
-      ${legendItems.join("")}
-    </g>`;
-    minY = titleY;
-    maxY = cursorY + 24;
-    maxX = Math.max(maxX, minX + 560);
-  }
-  diagramContentBox = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
-  renderDiagramBackground();
-  applyDiagramViewBox();
-  const transferCount = stations.filter((station) => station.transfer).length;
-  setText(diagramStatus, `${lines.length}개 노선 · ${stations.length}개 역 · 환승 ${transferCount}개 · 손으로 옮긴 역 ${Object.keys(diagramStateOwner.current.manualPositions).length}개`);
-}
-
-function applyDiagramViewBox() {
-  if (!metroDiagramSvg) return;
-  const view = diagramView ?? diagramContentBox;
-  metroDiagramSvg.setAttribute("viewBox", `${roundSvg(view.x)} ${roundSvg(view.y)} ${roundSvg(view.width)} ${roundSvg(view.height)}`);
-}
-
-function renderDiagramBackground() {
-  if (!diagramBackgroundLayer) return;
-  const theme = diagramTheme();
-  // 확대·이동해도 바탕이 끊기지 않게 내용 범위보다 넉넉하게 칠한다.
-  const box = diagramContentBox;
-  const margin = Math.max(box.width, box.height) * 3;
-  const x = box.x - margin;
-  const y = box.y - margin;
-  const width = box.width + margin * 2;
-  const height = box.height + margin * 2;
-  const gridLines: string[] = [];
-  if (diagramStateOwner.current.background === "blueprint") {
-    const step = diagramUnit / 2;
-    for (let gx = Math.floor(box.x / step) * step; gx <= box.x + box.width; gx += step) gridLines.push(`<path d="M ${gx} ${box.y} V ${box.y + box.height}" stroke="${theme.grid}" stroke-width="1"/>`);
-    for (let gy = Math.floor(box.y / step) * step; gy <= box.y + box.height; gy += step) gridLines.push(`<path d="M ${box.x} ${gy} H ${box.x + box.width}" stroke="${theme.grid}" stroke-width="1"/>`);
-  }
-  diagramBackgroundLayer.innerHTML = `<rect x="${roundSvg(x)}" y="${roundSvg(y)}" width="${roundSvg(width)}" height="${roundSvg(height)}" fill="${theme.background}"/>${gridLines.join("")}`;
-}
-
-function diagramTheme() {
-  if (diagramStateOwner.current.background === "theme") {
-    // 앱 테마를 따르는 인쇄 노선도: 바탕·글자·역 기호를 지도 팔레트에서 가져온다 (DESIGN_SYSTEM §3).
-    const palette = mapPalette();
-    return { background: palette.surface, surface: palette.surface, text: palette.ink, muted: palette.inkFaint, grid: palette.inkFaint };
-  }
-  if (diagramStateOwner.current.background === "light") return { background: "#FFFFFF", surface: "#FFFFFF", text: "#15171A", muted: "#6B7076", grid: "rgba(21,23,26,.08)" };
-  if (diagramStateOwner.current.background === "blueprint") return { background: "#0B2D48", surface: "#E6F4FF", text: "#EEF8FF", muted: "#9FC6DD", grid: "rgba(158,208,235,.12)" };
-  return { background: "#121416", surface: "#121416", text: "#ECEAE3", muted: "#8C8981", grid: "rgba(255,255,255,.06)" };
-}
-
-/** 화면 좌표 → 노선도 좌표(확대·이동·화면 비율 맞춤을 모두 반영) */
-function diagramClientPoint(clientX: number, clientY: number) {
-  if (!metroDiagramSvg) return { x: 0, y: 0 };
-  const matrix = metroDiagramSvg.getScreenCTM();
-  if (!matrix) return { x: 0, y: 0 };
-  const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
-  return { x: point.x, y: point.y };
-}
-
-/** 화면 1px이 노선도 좌표로 몇인지 */
-function diagramPixelScale() {
-  if (!metroDiagramSvg) return 1;
-  const rect = metroDiagramSvg.getBoundingClientRect();
-  const view = diagramView ?? diagramContentBox;
-  return Math.max(view.width / Math.max(1, rect.width), view.height / Math.max(1, rect.height));
-}
-
-function zoomDiagramAt(center: SchematicPoint, factor: number, from = diagramView ?? diagramContentBox) {
-  const minWidth = Math.min(diagramContentBox.width, diagramUnit * 6);
-  const maxWidth = diagramContentBox.width * 2.5;
-  const width = clampNumber(from.width * factor, minWidth, maxWidth);
-  const ratio = width / from.width;
-  diagramView = {
-    x: center.x - (center.x - from.x) * ratio,
-    y: center.y - (center.y - from.y) * ratio,
-    width,
-    height: from.height * ratio,
-  };
-  applyDiagramViewBox();
-}
-
-function fitDiagramView() {
-  diagramView = null;
-  applyDiagramViewBox();
-}
-
-function startDiagramPointer(event: PointerEvent) {
-  if (!metroDiagramSvg) return;
-  diagramPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  metroDiagramSvg.setPointerCapture(event.pointerId);
-  if (diagramPointers.size === 2) {
-    // 두 손가락: 확대·축소(역 옮기기·이동은 멈춘다)
-    diagramDrag = null;
-    diagramDragOverride = null;
-    diagramPan = null;
-    const [a, b] = [...diagramPointers.values()];
-    diagramPinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), view: { ...(diagramView ?? diagramContentBox) }, center: diagramClientPoint((a.x + b.x) / 2, (a.y + b.y) / 2) };
-    return;
-  }
-  const target = (event.target as Element).closest<SVGGElement>(".diagram-station[data-station-id]");
-  const stationId = target?.dataset.stationId;
-  event.preventDefault();
-  if (stationId) {
-    diagramDrag = { stationId, pointerId: event.pointerId };
-    document.body.classList.add("diagram-dragging");
-    return;
-  }
-  diagramPan = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, view: { ...(diagramView ?? diagramContentBox) } };
-}
-
-function moveDiagramPointer(event: PointerEvent) {
-  if (!diagramPointers.has(event.pointerId)) return;
-  diagramPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  if (diagramPinch && diagramPointers.size >= 2) {
-    event.preventDefault();
-    const [a, b] = [...diagramPointers.values()];
-    const distance = Math.hypot(a.x - b.x, a.y - b.y);
-    zoomDiagramAt(diagramPinch.center, diagramPinch.distance / Math.max(1, distance), diagramPinch.view);
-    return;
-  }
-  if (diagramDrag && diagramDrag.pointerId === event.pointerId) {
-    event.preventDefault();
-    const point = diagramClientPoint(event.clientX, event.clientY);
-    // 칸 단위, 0.5칸에 맞춤
-    diagramDragOverride = { id: diagramDrag.stationId, point: { x: Math.round((point.x / diagramUnit) * 2) / 2, y: Math.round((point.y / diagramUnit) * 2) / 2 } };
-    renderMetroDiagram();
-    return;
-  }
-  if (diagramPan && diagramPan.pointerId === event.pointerId) {
-    event.preventDefault();
-    const scale = diagramPixelScale();
-    diagramView = {
-      ...diagramPan.view,
-      x: diagramPan.view.x - (event.clientX - diagramPan.startX) * scale,
-      y: diagramPan.view.y - (event.clientY - diagramPan.startY) * scale,
-    };
-    applyDiagramViewBox();
-  }
-}
-
-function finishDiagramPointer(event: PointerEvent) {
-  diagramPointers.delete(event.pointerId);
-  if (diagramPinch && diagramPointers.size < 2) diagramPinch = null;
-  if (diagramPan?.pointerId === event.pointerId) diagramPan = null;
-  if (!diagramDrag || diagramDrag.pointerId !== event.pointerId) return;
-  const moved = diagramDragOverride;
-  diagramDrag = null;
-  diagramDragOverride = null;
-  document.body.classList.remove("diagram-dragging");
-  if (!moved) return;
-  // 지금 보이는 배치를 그대로 두고 옮긴 역만 놓은 자리로 바꾼다(이어진 구간은 8방향으로 꺾어 그린다).
-  const cache = diagramLayoutCache;
-  if (cache) {
-    const snapshot = Object.fromEntries(Array.from(cache.layout.positions, ([id, point]) => [id, { x: point.x, y: point.y }]));
-    diagramStateOwner.updateLayout(snapshot, { ...diagramStateOwner.current.manualPositions, [moved.id]: moved.point }, cache.signature);
-  } else diagramStateOwner.setManualPosition(moved.id, moved.point);
-  renderMetroDiagram();
-  requestStateSave();
-  void saveCurrentSlot("노선도 배치 저장");
-}
-
-function resetDiagramLayout() {
-  diagramStateOwner.resetLayout();
-  diagramView = null;
-  requestStateSave();
-  renderMetroDiagram();
-  void saveCurrentSlot("노선도 자동 배치");
-  showToast("손으로 옮긴 역을 지우고 노선도를 다시 배치했습니다.");
-}
-
-function saveDiagramSvg() {
-  if (!metroDiagramSvg || metroDiagramSvg.hasAttribute("hidden")) return;
-  const clone = metroDiagramSvg.cloneNode(true) as SVGSVGElement;
-  // 확대·이동과 상관없이 노선도 전체를 내보낸다.
-  const box = diagramContentBox;
-  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  clone.setAttribute("viewBox", `${roundSvg(box.x)} ${roundSvg(box.y)} ${roundSvg(box.width)} ${roundSvg(box.height)}`);
-  clone.setAttribute("width", String(Math.round(box.width)));
-  clone.setAttribute("height", String(Math.round(box.height)));
-  clone.setAttribute("font-family", "Pretendard, 'Noto Sans KR', sans-serif");
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`;
-  downloadTextFile(`${safeFilename(getNetworkTitle())}-노선도.svg`, xml, "image/svg+xml");
-}
-
-function buildMetroDiagramShareData(): MetroDiagramShareData {
-  const graph = buildDiagramGraph();
-  const { layout } = ensureDiagramLayout(graph);
-  const positions = new Map(Array.from(layout.positions, ([id, point]) => [id, { x: point.x * diagramUnit, y: point.y * diagramUnit }]));
-  const logicalStationCount = Array.from(graph.nodes.values()).filter((node) => node.station).length;
-  const routeMap = new Map<string, DiagramShareRoute>();
-  for (const path of graph.paths) {
-    const current = routeMap.get(path.route.id);
-    const stationIds = Array.from(new Set([...(current?.stationIds ?? []), ...path.stationIds]));
-    routeMap.set(path.route.id, { id: path.route.id, name: path.route.name, color: path.route.color, stationIds });
-  }
-  return {
-    kind: "metro-diagram",
-    shareId: createId("share-diagram"),
-    gameVersion,
-    cityDataVersion,
-    requiredExtensions: [],
-    cityId: metaState.current.cityId,
-    generatedAt: Date.now(),
-    network: {
-      title: getNetworkTitle(),
-      cityName: cityConfigs[metaState.current.cityId].name,
-      generatedAt: Date.now(),
-      routeCount: routeMap.size,
-      stationCount: logicalStationCount,
-    },
-    routes: Array.from(routeMap.values()),
-    stations: Array.from(graph.nodes.values())
-      .filter((node) => node.station)
-      .map((node) => ({
-        id: node.id,
-        name: node.station!.name,
-        routeIds: node.routeIds,
-        position: positions.get(node.id) ?? { x: 0, y: 0 },
-        transfer: node.routeIds.length > 1 || Boolean(node.station!.transferGroupId),
-        express: node.express,
-      })),
-  };
-}
-
 function buildRouteDesignShareData(): RouteDesignShareData {
   return {
     kind: "route-design",
@@ -7338,7 +6802,7 @@ function buildShareBundle(): GameShareBundle {
     gameVersion,
     cityDataVersion,
     requiredExtensions: [],
-    diagram: buildMetroDiagramShareData(),
+    diagram: diagramDialog.buildShareData(),
     routeDesign: buildRouteDesignShareData(),
   };
 }
@@ -7351,7 +6815,7 @@ function exportShareBundle() {
 let shareImportInProgress = false;
 
 async function importShareBundle() {
-  const file = importShareJsonInput?.files?.[0];
+  const file = diagramDialog.shareImportFile();
   if (!file || shareImportInProgress) return;
   shareImportInProgress = true;
   const slotId = metaState.current.slotId;
@@ -7374,7 +6838,7 @@ async function importShareBundle() {
     // 공유 파일의 위치는 화면 좌표라 칸 단위(0.5칸 맞춤)로 바꿔 고정 위치로 넣는다.
     const importedPositions = Object.fromEntries(bundle.diagram.stations.filter((station) => knownStationIds.has(station.id)).map((station) => [
       station.id,
-      { x: Math.round((station.position.x / diagramUnit) * 2) / 2, y: Math.round((station.position.y / diagramUnit) * 2) / 2 },
+      { x: Math.round((station.position.x / schematicDiagramUnit) * 2) / 2, y: Math.round((station.position.y / schematicDiagramUnit) * 2) / 2 },
     ]));
     before = cloneState();
     previousActivePlanId = activePlanId;
@@ -7383,7 +6847,7 @@ async function importShareBundle() {
     diagramStateOwner.mergeManualPositions(importedPositions);
     constructionState.replacePlans([...constructionState.plans, ...importedPlans]);
     activePlanId = importedPlans[0]?.id ?? activePlanId;
-    renderMetroDiagram();
+    diagramDialog.render();
     renderPlanningDialog();
     requestUpdate("blueprint-preview");
     await flushStateSave();
@@ -7401,7 +6865,7 @@ async function importShareBundle() {
       undoStack = previousUndoStack;
       redoStack = previousRedoStack;
       requestUpdate("blueprint-preview");
-      try { renderMetroDiagram(); renderPlanningDialog(); }
+      try { diagramDialog.render(); renderPlanningDialog(); }
       catch (renderError) { console.error("[share] 화면 복구 실패", renderError); }
       try { await flushStateSave(); }
       catch { message += " 현재 게임은 복구했지만 저장 장치 오류로 복구 상태를 저장하지 못했습니다."; }
@@ -7409,7 +6873,7 @@ async function importShareBundle() {
     showError(message);
   } finally {
     shareImportInProgress = false;
-    if (importShareJsonInput) importShareJsonInput.value = "";
+    diagramDialog.clearShareImportSelection();
   }
 }
 
@@ -7431,26 +6895,8 @@ function cloneImportedPlan(source: ConstructionPlan) {
   }));
 }
 
-function downloadTextFile(filename: string, contents: string, mimeType: string) {
-  const blob = new Blob([contents], { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function safeFilename(value: string) {
-  return (value || "draw-gyotong").replace(/[\\/:*?"<>|]+/g, "-").trim();
-}
-
 function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
-}
-
-function roundSvg(value: number) {
-  return Math.round(value * 10) / 10;
 }
 
 function createPlanRecord(name = `계획 ${constructionState.plans.length + 1}`): ConstructionPlan {
@@ -11550,7 +10996,7 @@ function saveNetworkTitle() {
   requestStateSave();
   void saveCurrentSlot("철도망 제목 저장");
   renderStatisticsScreen();
-  if (!diagramScreen?.hidden) renderMetroDiagram();
+  diagramDialog.refreshIfOpen();
   showToast(value ? "철도망 제목을 저장했습니다." : `${cityConfigs[metaState.current.cityId].name} 철도망을 기본 제목으로 사용합니다.`);
   playFeedback("confirm");
 }
@@ -14238,7 +13684,7 @@ function openLineManager() {
     fare: String(financeState.economy.fare),
     autoFare: financeState.economy.autoFare,
   });
-  syncColorPicker(lineColorInput);
+  colorPicker.syncInput(lineColorInput);
   renderOperatingServiceList(route.id);
   playFeedback("select");
 }
@@ -17110,11 +16556,11 @@ async function loadViewportOsmData(options: { admin: boolean; landuse: boolean }
   overpassAbort?.abort();
   overpassAbort = new AbortController();
   const query = `[out:json][timeout:10];(${filters});out tags geom 180;`;
-  const cached = sessionStorage.getItem(`osm:${queryKey}`);
+  const cached = overpassCache.read(queryKey);
 
   try {
     const data = cached ? JSON.parse(cached) : await fetchOverpass(query, overpassAbort.signal);
-    if (!cached) sessionStorage.setItem(`osm:${queryKey}`, JSON.stringify(data));
+    if (!cached) overpassCache.write(queryKey, JSON.stringify(data));
     renderOverpass(data.elements ?? [], options);
   } catch (error) {
     if ((error as Error).name !== "AbortError") {
@@ -17929,7 +17375,7 @@ function updateRouteSettingsCard(tool: ToolMode) {
   // 차종은 새 노선을 그릴 때만 고른다. 연장·분기·연결은 대상 노선 차종을 따른다.
   if (draftRouteTrainTypeField) draftRouteTrainTypeField.hidden = tool !== "route";
   if (draftRouteTrainTypeSelect) draftRouteTrainTypeSelect.value = draftRouteTrainType;
-  setColorPickerValue(draftRouteColorInput, selectedColor);
+  colorPicker.setValue(draftRouteColorInput, selectedColor);
   // 연장·분기·연결은 대상 노선을 고르는 상자이므로 제목을 도구에 맞춘다(새 노선 이름은 노선 건설에서만).
   const targetTitles: Partial<Record<ToolMode, string>> = { extend: "연장할 노선", branch: "분기할 노선", merge: "연결할 노선" };
   setText(routeSettingsHeaderName, targetTitles[tool] ?? `새 노선 · ${draftRouteName || "경로 그리기"}`);
@@ -17968,7 +17414,7 @@ function showRouteSettingsTarget(
     draftRouteName = route.name;
     selectedColor = route.color;
     setEditableValue(draftRouteNameInput, route.name);
-    setColorPickerValue(draftRouteColorInput, route.color);
+    colorPicker.setValue(draftRouteColorInput, route.color);
   }
 }
 

@@ -30,7 +30,8 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
     baseConstructionDaysPerKm: 95, stationConstructionCost, transferConstructionCost, filterValidPlanConnections,
     copyConstructionPlan, validateSharedGameBundle, maxShareFileBytes, shareImportInProgress: false,
     createId: (prefix: string) => `${prefix}-new-${++sequence}`,
-    renderMetroDiagram: noop, renderPlanningDialog: noop, requestUpdate: noop, diagramUnit: 64,
+    renderPlanningDialog: noop, requestUpdate: noop, schematicDiagramUnit: 64,
+    diagramDialog: { render: noop, shareImportFile: () => null, clearShareImportSelection: noop },
     requestStateSave: noop, pushHistory: noop, showToast: noop,
     ...globals,
   });
@@ -345,10 +346,16 @@ function importContext() {
     replace(state: typeof this.current) { this.current = structuredClone(state); },
   };
   const errors: string[] = [];
+  const importInput: { files: Array<{ size?: number; text: () => Promise<string> }>; value: string } = { files: [{ text: async () => JSON.stringify(bundle()) }], value: "chosen-file" };
   const context = applicationContext(["validateShareBundle", "cloneImportedPlan", "recalculatePlan", "importShareBundle"], {
     constructionState, diagramStateOwner, activePlanId: original.id,
     undoStack: [{ marker: "undo-before" }], redoStack: [{ marker: "redo-before" }], maxHistory: 30,
-    importShareJsonInput: { files: [{ text: async () => JSON.stringify(bundle()) }], value: "chosen-file" },
+    importShareJsonInput: importInput,
+    diagramDialog: {
+      render: noop,
+      shareImportFile: () => importInput.files[0] ?? null,
+      clearShareImportSelection: () => { importInput.value = ""; },
+    },
     flushStateSave: async () => { throw new Error("disk full"); },
     showError: (message: string) => errors.push(message),
   });
@@ -379,13 +386,16 @@ describe("failed shared bundle import", () => {
     expect(capture()[key]).toEqual(before[key]);
   });
 
-  it.each(["copyConstructionPlan", "renderMetroDiagram", "renderPlanningDialog"] as const)("does not leave partial changes after %s fails", async (method) => {
+  it.each(["copyConstructionPlan", "diagramRender", "renderPlanningDialog"] as const)("does not leave partial changes after %s fails", async (method) => {
     const { context, capture, errors } = importContext();
     const before = capture();
     context.flushStateSave = async () => {};
-    const original = context[method];
+    // 노선도 다시 그리기는 이제 대화상자 컨트롤러가 맡는다(main.ts diagramDialog.render).
+    const target = method === "diagramRender" ? context.diagramDialog : context;
+    const key = method === "diagramRender" ? "render" : method;
+    const original = target[key];
     let attempted = false;
-    context[method] = (...args: unknown[]) => {
+    target[key] = (...args: unknown[]) => {
       if (!attempted) { attempted = true; throw new Error(`${method} failed`); }
       return original(...args);
     };
