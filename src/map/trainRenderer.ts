@@ -24,8 +24,10 @@ export const TRAIN_SYMBOL_STYLES = ["capsule", "consist", "badge", "house"] as c
 export type TrainSymbolStyle = (typeof TRAIN_SYMBOL_STYLES)[number];
 export const TRAIN_SYMBOL_LABELS: Record<TrainSymbolStyle, string> = { capsule: "캡슐", consist: "편성", badge: "노선 배지", house: "집" };
 
-/** 지도 경계를 화면 폭·높이의 이 비율만큼 넓혀서 판단한다. 열차 기호(폭 40px, 노선 배지 화살표 18px)가 경계에 걸쳐 보이지 않을 만큼. */
+/** 화면 크기를 모를 때 쓰는 경계 여유 비율(폴백). */
 export const TRAIN_VIEWPORT_MARGIN_RATIO = 0.1;
+/** 열차 기호(폭 40px, 노선 배지 화살표 18px)가 경계에 걸치지 않도록 화면 픽셀 기준으로 넓히는 여유. */
+export const TRAIN_MARKER_MARGIN_PX = 24;
 
 /** `L.LatLngBounds` 중 경계 판단에 쓰는 값만. 테스트에서 가짜 지도를 넣을 수 있게 최소로 둔다. */
 export type ViewportBoundsSource = {
@@ -36,6 +38,8 @@ export type ViewportBoundsSource = {
 };
 
 export type ViewportBounds = { south: number; west: number; north: number; east: number };
+export type ViewportSize = { x: number; y: number };
+export type ViewportSizeProvider = () => ViewportSize | null | undefined;
 
 export type TrainViewportProvider = () => ViewportBoundsSource | null | undefined;
 
@@ -46,6 +50,7 @@ export type TrainViewportProvider = () => ViewportBoundsSource | null | undefine
 export function expandViewportBounds(
   bounds: ViewportBoundsSource | null | undefined,
   marginRatio = TRAIN_VIEWPORT_MARGIN_RATIO,
+  pixelSize?: ViewportSize | null,
 ): ViewportBounds | null {
   if (!bounds) return null;
   const south = bounds.getSouth();
@@ -53,10 +58,12 @@ export function expandViewportBounds(
   const north = bounds.getNorth();
   const east = bounds.getEast();
   if (![south, west, north, east].every(Number.isFinite)) return null;
-  const latMargin = Math.abs(north - south) * marginRatio;
+  const latSpan = Math.abs(north - south);
   // 경도 경계가 날짜 변경선을 넘으면(west > east) 폭은 한 바퀴 기준으로 잰다.
   const lngSpan = east >= west ? east - west : east - west + 360;
-  const lngMargin = lngSpan * marginRatio;
+  // 화면 픽셀 크기를 알면 기호가 경계에 걸치지 않을 만큼 고정 px로 넓힌다(좁은 화면에서도 안전).
+  const latMargin = pixelSize && pixelSize.y > 0 ? latSpan * (TRAIN_MARKER_MARGIN_PX / pixelSize.y) : latSpan * marginRatio;
+  const lngMargin = pixelSize && pixelSize.x > 0 ? lngSpan * (TRAIN_MARKER_MARGIN_PX / pixelSize.x) : lngSpan * marginRatio;
   return {
     south: south - latMargin,
     west: west - lngMargin,
@@ -81,13 +88,15 @@ export function isPositionInViewport(position: readonly [number, number], viewpo
 export class TrainRenderer {
   private readonly trains: EntityRenderer<TrainRenderEntity, L.Marker>;
   private boundsProvider: TrainViewportProvider | null;
+  private viewportSizeProvider: ViewportSizeProvider | null;
 
   constructor(
     private readonly layer: L.LayerGroup,
     private readonly pane = "trainInteractionPane",
-    options: { boundsProvider?: TrainViewportProvider } = {},
+    options: { boundsProvider?: TrainViewportProvider; viewportSizeProvider?: ViewportSizeProvider } = {},
   ) {
     this.boundsProvider = options.boundsProvider ?? null;
+    this.viewportSizeProvider = options.viewportSizeProvider ?? null;
     this.trains = new EntityRenderer({
       create: (entity) => {
         const marker = L.marker(entity.position, this.options(entity)).addTo(this.layer);
@@ -122,7 +131,7 @@ export class TrainRenderer {
 
   reconcileEntities(entities: readonly TrainRenderEntity[], options: { cull?: boolean } = {}) {
     // 확대 애니메이션처럼 마커를 저장된 좌표로 다시 그리는 동안에는 전부 갱신한다.
-    const viewport = options.cull === false ? null : expandViewportBounds(this.boundsProvider?.() ?? null);
+    const viewport = options.cull === false ? null : expandViewportBounds(this.boundsProvider?.() ?? null, TRAIN_VIEWPORT_MARGIN_RATIO, this.viewportSizeProvider?.() ?? null);
     if (!viewport) {
       this.trains.reconcileEntities(entities);
       return;

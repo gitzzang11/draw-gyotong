@@ -991,7 +991,10 @@ const lineRenderer = new LineRenderer(
   "routeSelectionPane",
 );
 const stationRenderer = new StationRenderer(mapLayers.get("stations"));
-const trainRenderer = new TrainRenderer(mapLayers.get("trains"), "trainInteractionPane", { boundsProvider: () => map.getBounds() });
+const trainRenderer = new TrainRenderer(mapLayers.get("trains"), "trainInteractionPane", {
+  boundsProvider: () => map.getBounds(),
+  viewportSizeProvider: () => map.getSize(),
+});
 const depotRenderer = new DepotRenderer(mapLayers.get("depots"));
 const blueprintRenderer = new BlueprintRenderer(mapLayers.get("blueprints"));
 const constructionRenderer = new ConstructionRenderer(

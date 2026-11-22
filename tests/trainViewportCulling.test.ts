@@ -37,6 +37,7 @@ import {
   expandViewportBounds,
   isPositionInViewport,
   TrainRenderer,
+  TRAIN_MARKER_MARGIN_PX,
   TRAIN_VIEWPORT_MARGIN_RATIO,
   type TrainRenderEntity,
   type ViewportBoundsSource,
@@ -66,6 +67,13 @@ describe("train viewport bounds", () => {
       west: 127 - 0.2 * TRAIN_VIEWPORT_MARGIN_RATIO,
       east: 127.2 + 0.2 * TRAIN_VIEWPORT_MARGIN_RATIO,
     });
+  });
+
+  it("uses a fixed pixel margin when the map size is known", () => {
+    const expanded = expandViewportBounds(seoulViewport, TRAIN_VIEWPORT_MARGIN_RATIO, { x: 160, y: 320 })!;
+
+    expect(expanded.west).toBeCloseTo(127 - 0.2 * (TRAIN_MARKER_MARGIN_PX / 160), 10);
+    expect(expanded.north).toBeCloseTo(37.1 + 0.1 * (TRAIN_MARKER_MARGIN_PX / 320), 10);
   });
 
   it("returns null when the map has no usable bounds yet", () => {
@@ -168,6 +176,23 @@ describe("TrainRenderer viewport culling", () => {
     renderer.reconcileEntities([train({ position: [36.3, 128.3] })]);
 
     expect(marker.getLatLng()).toEqual({ lat: 36.2, lng: 128.2 });
+  });
+
+  it("keeps a marker that is just outside a narrow map inside the pixel margin", () => {
+    const group = L.layerGroup();
+    const renderer = new TrainRenderer(group, "trainInteractionPane", {
+      boundsProvider: () => seoulViewport,
+      viewportSizeProvider: () => ({ x: 160, y: 320 }),
+    });
+    // 화면 밖에서 처음 만든 마커(옛 좌표도 화면 밖).
+    renderer.reconcileEntities([train({ position: [37.05, 126.5] })]);
+    const marker = group.getLayers()[0] as L.Marker;
+    // 160px 폭에서 17px 서쪽: 기호(반폭 20px·화살표 18px)가 걸칠 수 있는 거리.
+    const lng = 127 - 0.2 * (17 / 160);
+
+    renderer.reconcileEntities([train({ position: [37.05, lng] })]);
+
+    expect(marker.getLatLng().lng).toBeCloseTo(lng, 10);
   });
 
   it("updates every train during a zoom even when it is off screen", () => {
