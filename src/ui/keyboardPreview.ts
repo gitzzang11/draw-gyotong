@@ -2,7 +2,9 @@
  * 가상키보드 입력 미리보기.
  *
  * 모바일 가로 화면에서는 가상키보드가 화면 아래쪽 절반 이상을 덮어, 입력 중인 칸이 가려지는 경우가 있다.
- * 글자 입력칸에 포커스가 있고 키보드가 열려 있으면 입력 중인 내용을 키보드에 가리지 않는 영역의 가운데에 크게 보여 준다.
+ * 글자 입력칸에 포커스가 있고 키보드가 열려 있되 입력칸이 가려지거나 화면 위로 벗어났을 때만,
+ * 입력 중인 내용을 키보드에 가리지 않는 영역의 가운데에 크게 보여 준다. 입력칸이 키보드 위로 올라와
+ * 보이면(패널이 --keyboard-inset만큼 들리는 경우) 미리보기를 숨겨 실제 입력칸과 겹치지 않게 한다.
  * 미리보기의 커서는 실제 입력칸의 선택 위치를 보여 주고, 미리보기를 누르거나 끌면 그 자리로 커서를 옮긴다.
  *
  * 키보드 감지:
@@ -51,6 +53,11 @@ export function nearestCaretIndex(boundaries: readonly number[], x: number): num
   return best;
 }
 
+/** 입력칸이 키보드에 가리거나 화면 위로 벗어났을 때만 미리보기가 필요하다. 보이는 입력칸과 겹치지 않게. */
+export function fieldNeedsPreview(field: { top: number; bottom: number }, keyboardTop: number): boolean {
+  return field.bottom > keyboardTop || field.top < 0;
+}
+
 export function installKeyboardPreview(root: HTMLElement = document.body) {
   const preview = document.createElement("div");
   preview.className = "game-ime-preview";
@@ -91,6 +98,20 @@ export function installKeyboardPreview(root: HTMLElement = document.body) {
     const field = activeField();
     const state = keyboard();
     if (!field || !state.visible || !document.contains(field)) {
+      preview.hidden = true;
+      draggingCaret = false;
+      return;
+    }
+    // 키보드 위로 올라온 입력칸(패널이 --keyboard-inset만큼 들린 경우)과 미리보기가 겹치지 않게,
+    // 입력칸이 실제로 보이면 미리보기를 숨긴다.
+    const keyboardTop = (() => {
+      if (nativeKeyboard) return window.innerHeight - nativeKeyboard.height;
+      const virtual = (navigator as Navigator & { virtualKeyboard?: { boundingRect: DOMRect } }).virtualKeyboard;
+      if (virtual && virtual.boundingRect.height > 0) return window.innerHeight - virtual.boundingRect.height;
+      const viewport = window.visualViewport;
+      return viewport ? (viewport.offsetTop ?? 0) + viewport.height : window.innerHeight;
+    })();
+    if (!fieldNeedsPreview(field.getBoundingClientRect(), keyboardTop)) {
       preview.hidden = true;
       draggingCaret = false;
       return;
@@ -190,14 +211,15 @@ export function installKeyboardPreview(root: HTMLElement = document.body) {
   window.addEventListener("native-keyboard", (event) => {
     const detail = (event as CustomEvent<KeyboardState>).detail;
     nativeKeyboard = detail && typeof detail.visible === "boolean" ? { visible: detail.visible, height: Math.max(0, Number(detail.height) || 0) } : null;
-    render();
+    // 패널이 --keyboard-inset만큼 들린 뒤의 입력칸 위치를 재도록 한 프레임 기다린다.
+    window.requestAnimationFrame(render);
   });
   const virtualKeyboard = (navigator as Navigator & { virtualKeyboard?: EventTarget & { overlaysContent: boolean } }).virtualKeyboard;
   if (virtualKeyboard) {
     virtualKeyboard.overlaysContent = true;
-    virtualKeyboard.addEventListener("geometrychange", render);
+    virtualKeyboard.addEventListener("geometrychange", () => window.requestAnimationFrame(render));
   }
-  window.visualViewport?.addEventListener("resize", render);
-  window.visualViewport?.addEventListener("scroll", render);
+  window.visualViewport?.addEventListener("resize", () => window.requestAnimationFrame(render));
+  window.visualViewport?.addEventListener("scroll", () => window.requestAnimationFrame(render));
   return preview;
 }

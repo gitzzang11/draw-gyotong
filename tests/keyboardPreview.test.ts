@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { nearestCaretIndex, previewTextParts } from "../src/ui/keyboardPreview";
+import { fieldNeedsPreview, nearestCaretIndex, previewTextParts } from "../src/ui/keyboardPreview";
+
+describe("fieldNeedsPreview", () => {
+  it("hides the preview when the field is fully visible above the keyboard", () => {
+    expect(fieldNeedsPreview({ top: 400, bottom: 448 }, 532)).toBe(false);
+  });
+
+  it("shows the preview when the keyboard covers part of the field", () => {
+    expect(fieldNeedsPreview({ top: 500, bottom: 560 }, 532)).toBe(true);
+  });
+
+  it("shows the preview when the field scrolled above the screen", () => {
+    expect(fieldNeedsPreview({ top: -40, bottom: 8 }, 532)).toBe(true);
+  });
+});
 
 describe("previewTextParts", () => {
   it("splits the text around the caret", () => {
