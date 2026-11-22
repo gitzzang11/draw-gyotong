@@ -134,7 +134,7 @@ import { DepotPanel } from "./ui/depotPanel.ts";
 import { OperationsPanel } from "./ui/operationsPanel.ts";
 import { ColorPickerController } from "./ui/colorPickerController.ts";
 import { formatCost, formatDate, formatPlayTime, formatSignedCost } from "./ui/displayFormatters.ts";
-import { saveEditedSlot as persistEditedSlot } from "./ui/saveSlotEditorController.ts";
+import { TitleMenuController } from "./ui/titleMenuController.ts";
 import {
   MetroDiagramStateOwner,
   type MetroDiagramState,
@@ -1076,26 +1076,7 @@ const autoFareButton = document.querySelector<HTMLButtonElement>("#autoFareButto
 const loanButton = document.querySelector<HTMLButtonElement>("#loanButton");
 const repayButton = document.querySelector<HTMLButtonElement>("#repayButton");
 const startScreen = byId("startScreen");
-const modeSelect = document.querySelector<HTMLSelectElement>("#modeSelect");
-const difficultySelect = document.querySelector<HTMLSelectElement>("#difficultySelect");
-const citySelect = document.querySelector<HTMLSelectElement>("#citySelect");
-const cityPicker = byId("cityPicker");
-const slotNameInput = document.querySelector<HTMLInputElement>("#slotNameInput");
-const cityNote = byId("cityNote");
 const newGameButton = document.querySelector<HTMLButtonElement>("#newGameButton");
-const continueButton = document.querySelector<HTMLButtonElement>("#continueButton");
-const slotList = byId("slotList");
-const saveEditorDialog = byId("saveEditorDialog");
-const saveEditorForm = document.querySelector<HTMLFormElement>("#saveEditorForm");
-const closeSaveEditorButton = document.querySelector<HTMLButtonElement>("#closeSaveEditorButton");
-const cancelSaveEditorButton = document.querySelector<HTMLButtonElement>("#cancelSaveEditorButton");
-const submitSaveEditorButton = document.querySelector<HTMLButtonElement>("#submitSaveEditorButton");
-const saveEditorNameInput = document.querySelector<HTMLInputElement>("#saveEditorNameInput");
-const saveEditorModeSelect = document.querySelector<HTMLSelectElement>("#saveEditorModeSelect");
-const saveEditorDifficultySelect = document.querySelector<HTMLSelectElement>("#saveEditorDifficultySelect");
-const saveEditorNetworkTitleInput = document.querySelector<HTMLInputElement>("#saveEditorNetworkTitleInput");
-const saveEditorCityReadout = byId("saveEditorCityReadout");
-const saveEditorError = byId("saveEditorError");
 const saveButton = document.querySelector<HTMLButtonElement>("#saveButton");
 const menuButton = document.querySelector<HTMLButtonElement>("#menuButton");
 const openDiagramButton = document.querySelector<HTMLButtonElement>("#openDiagramButton");
@@ -1547,7 +1528,6 @@ const loanState = new LoanStateOwner();
 const financeState = new FinanceState({ ...defaultEconomy }, { ...defaultStatisticsState, dailyRecords: [] });
 const metaState = new ApplicationMetaState<GameMeta>(createDefaultMeta());
 let slotSummaries: SaveSlotSummary[] = [];
-let editingSaveSlotId: string | null = null;
 let hasActiveGameSession = false;
 let slotLoadRequestId = 0;
 let undoStack: SaveState[] = [];
@@ -1762,14 +1742,14 @@ const saveFacade = new SaveFacade<SaveState>({
 const bootstrapController = new BootstrapController({
   createShell: () => initializeGameShell({
     applySettingsToUi,
-    renderCityOptions,
+    renderCityOptions: () => titleMenu.renderCityOptions(),
     listSaveSlots,
     setSlotSummaries: (slots) => { slotSummaries = slots; },
     loadSavedState,
     getCityId: () => metaState.current.cityId,
     applyCityMapConstraints,
     updateEconomyHud,
-    renderStartScreen,
+    renderStartScreen: () => titleMenu.render(),
     showStartScreen: (visible) => {
       if (visible && startScreen) startScreen.hidden = false;
     },
@@ -2182,8 +2162,8 @@ menuReturnTitleButton?.addEventListener("click", () => {
   closeInGameMenu();
   if (startScreen) startScreen.hidden = false;
   // 게임을 시작할 때 열려 있던 안내판은 닫고 타이틀로 돌아온다.
-  showTitleSheet(null);
-  renderStartScreen();
+  titleMenu.showSheet(null);
+  titleMenu.render();
 });
 menuResumeGameButton?.addEventListener("click", closeInGameMenu);
 
@@ -2240,99 +2220,6 @@ autoFareButton?.addEventListener("click", () => {
 });
 loanButton?.addEventListener("click", takeLoan);
 repayButton?.addEventListener("click", repayLoan);
-newGameButton?.addEventListener("click", () => {
-  const mode = (modeSelect?.value as GameMode) || "sandbox";
-  const difficulty = (difficultySelect?.value as Difficulty) || "normal";
-  const cityId = (citySelect?.value as CityId) || "seoul";
-  void createNewGame(mode, difficulty, cityId, slotNameInput?.value || `${cityConfigs[cityId].name} 계획`);
-});
-const continueSlotMeta = byId("continueSlotMeta");
-const loadSlotCount = byId("loadSlotCount");
-/**
- * 시작 화면 안내판(새 게임·불러오기)을 연다. 한 번에 하나만 열린다.
- * 열 때 웹 기록을 하나 쌓아, 안드로이드 뒤로가기(Capacitor는 웹 기록 뒤로가기로 처리)·브라우저 뒤로가기로 안내판부터 닫히게 한다 (MOBILE_UX §9).
- */
-function openTitleSheet(name: string | null) {
-  const wasOpen = Boolean(startScreen?.querySelector("[data-title-panel]:not([hidden])"));
-  if (name && !wasOpen) history.pushState({ titleSheet: name }, "");
-  if (!name && wasOpen && history.state?.titleSheet) {
-    history.back();
-    return;
-  }
-  showTitleSheet(name);
-}
-
-function showTitleSheet(name: string | null) {
-  startScreen?.querySelectorAll<HTMLElement>("[data-title-panel]").forEach((panel) => (panel.hidden = panel.dataset.titlePanel !== name));
-  startScreen?.querySelectorAll<HTMLElement>("[data-title-open]").forEach((item) => item.setAttribute("aria-expanded", String(item.dataset.titleOpen === name)));
-}
-window.addEventListener("popstate", () => {
-  if (startScreen?.querySelector("[data-title-panel]:not([hidden])")) showTitleSheet(null);
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && startScreen && !startScreen.hidden && startScreen.querySelector("[data-title-panel]:not([hidden])")) openTitleSheet(null);
-});
-startScreen?.addEventListener("click", (event) => {
-  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-title-open], [data-title-close], [data-title-settings]");
-  if (!target) return;
-  if (target.dataset.titleOpen) openTitleSheet(target.dataset.titleOpen);
-  else if (target.hasAttribute("data-title-close")) openTitleSheet(null);
-  else openSettings();
-});
-continueButton?.addEventListener("click", () => {
-  const latest = slotSummaries[0];
-  if (latest) loadSlot(latest.slotId);
-});
-closeSaveEditorButton?.addEventListener("click", closeSaveEditor);
-cancelSaveEditorButton?.addEventListener("click", closeSaveEditor);
-saveEditorForm?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  void saveEditedSlot();
-});
-if (saveEditorDialog) bindBackdropDismiss(saveEditorDialog, closeSaveEditor);
-function syncSetupChoice(input: HTMLSelectElement | null) {
-  if (!input) return;
-  document.querySelectorAll<HTMLElement>(`[data-choice-input="${input.id}"]`).forEach((field) => {
-    field.querySelectorAll<HTMLButtonElement>("[data-choice-value]").forEach((button) => {
-      button.setAttribute("aria-checked", String(button.dataset.choiceValue === input.value));
-    });
-  });
-}
-
-document.querySelectorAll<HTMLElement>("[data-choice-input]").forEach((field) => {
-  field.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-choice-value]");
-    const inputId = field.dataset.choiceInput;
-    const input = inputId ? document.getElementById(inputId) as HTMLSelectElement | null : null;
-    const value = button?.dataset.choiceValue;
-    if (!button || !input || !value || input.value === value) return;
-    input.value = value;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-});
-
-// 국비 보조는 커리어에만 있으므로 샌드박스를 고르면 난이도 버튼의 보조율 줄을 숨긴다.
-function syncSubsidyHints() {
-  const sandbox = (modeSelect?.value ?? "sandbox") === "sandbox";
-  document.querySelectorAll<HTMLElement>(".game-start__subsidy").forEach((item) => (item.hidden = sandbox));
-}
-modeSelect?.addEventListener("change", () => {
-  syncSetupChoice(modeSelect);
-  syncSubsidyHints();
-  renderCityOptions();
-});
-difficultySelect?.addEventListener("change", () => syncSetupChoice(difficultySelect));
-citySelect?.addEventListener("change", updateCityNote);
-cityPicker?.addEventListener("click", (event) => {
-  const card = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-city-id]");
-  const cityId = card?.dataset.cityId as CityId | undefined;
-  if (!cityId || card?.disabled || !citySelect) return;
-  citySelect.value = cityId;
-  updateCityNote();
-});
-syncSetupChoice(modeSelect);
-syncSetupChoice(difficultySelect);
-syncSubsidyHints();
 saveButton?.addEventListener("click", () => saveCurrentSlot("수동 저장"));
 openDiagramButton?.addEventListener("click", openDiagramScreen);
 diagramToolButton?.addEventListener("click", openDiagramScreen);
@@ -8667,245 +8554,6 @@ function renderAll(selectedId?: string) {
   flushUpdates(selectedId);
 }
 
-function renderStartScreen() {
-  renderCityOptions();
-  if (!slotList) return;
-  if (slotSummaries.length === 0) {
-    slotList.innerHTML = `<p class="game-news__empty"><strong>저장된 세이브가 없습니다</strong><span class="game-inspector__note">메뉴의 새 게임으로 시작하세요.</span></p>`;
-    if (continueButton) continueButton.disabled = true;
-    setText(continueSlotMeta, "저장된 세이브 없음");
-    setText(loadSlotCount, "");
-    return;
-  }
-  if (continueButton) continueButton.disabled = false;
-  setText(continueSlotMeta, `${slotSummaries[0].slotName} · ${formatDate(slotSummaries[0].updatedAt)}`);
-  setText(loadSlotCount, `세이브 ${slotSummaries.length}개`);
-  slotList.innerHTML = slotSummaries
-    .map((slot) => {
-      const city = cityConfigs[slot.cityId] || { name: "도시" };
-      const mode = slot.mode === "sandbox" ? "샌드박스" : "커리어";
-      const diffLabel = difficultyConfigs[slot.difficulty]?.label || "보통";
-      return `
-        <article class="game-slot">
-          <button class="game-slot__main" data-slot-id="${slot.slotId}" type="button">
-            <span class="game-slot__head"><strong>${escapeHtml(slot.slotName)}</strong><span class="game-slot__cash">${formatSignedCost(slot.cash)}</span></span>
-            <span class="game-slot__tags"><span class="dg-tag">${city.name}</span><span class="dg-tag">${mode}</span><span class="dg-tag">${diffLabel}</span>${slot.bankrupt ? `<span class="dg-tag dg-tag--error"><i class="dg-tag__icon" aria-hidden="true">✕</i>파산</span>` : ""}</span>
-            <small>노선 ${slot.routeCount}개 · 역 ${slot.stationCount}개 · 플레이 ${formatPlayTime(slot.playTimeSeconds)} · ${formatDate(slot.updatedAt)} 저장</small>
-          </button>
-          <button class="dg-icon-btn" data-edit-slot-id="${slot.slotId}" type="button" aria-label="${escapeHtml(`${slot.slotName} 세이브 수정`)}">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" aria-hidden="true"><path d="M4 16 L4.5 12.5 L13 4 L16 7 L7.5 15.5 Z M11 6 L14 9"/></svg>
-          </button>
-          <button class="dg-icon-btn game-slot__delete" data-delete-slot-id="${slot.slotId}" data-slot-name="${escapeHtml(slot.slotName)}" type="button" aria-label="${escapeHtml(`${slot.slotName} 세이브 삭제`)}">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" aria-hidden="true"><path d="M4 6 H16 M8 6 V4 H12 V6 M6 6 L7 17 H13 L14 6"/></svg>
-          </button>
-        </article>
-      `;
-    })
-    .join("");
-  slotList.querySelectorAll<HTMLButtonElement>("[data-slot-id]").forEach((button) => {
-    button.addEventListener("click", () => loadSlot(button.dataset.slotId || ""));
-  });
-  slotList.querySelectorAll<HTMLButtonElement>("[data-edit-slot-id]").forEach((button) => {
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      void openSaveEditor(button.dataset.editSlotId || "");
-    });
-  });
-  slotList.querySelectorAll<HTMLButtonElement>("[data-delete-slot-id]").forEach((button) => {
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      requestSaveSlotDeletion(button.dataset.deleteSlotId || "", button.dataset.slotName || "이 세이브");
-    });
-  });
-}
-
-async function openSaveEditor(slotId: string) {
-  if (!slotId || !saveEditorDialog) return;
-  try {
-    if (isActiveSaveSlot(slotId)) await flushStateSave();
-    const state = await readSaveSlot(slotId);
-    if (!state?.meta) throw new Error("Save metadata is missing");
-    editingSaveSlotId = slotId;
-    if (saveEditorNameInput) saveEditorNameInput.value = state.meta.slotName;
-    if (saveEditorModeSelect) saveEditorModeSelect.value = state.meta.mode;
-    if (saveEditorDifficultySelect) saveEditorDifficultySelect.value = state.meta.difficulty;
-    if (saveEditorNetworkTitleInput) saveEditorNetworkTitleInput.value = state.meta.networkTitle ?? "";
-    setText(saveEditorCityReadout, cityConfigs[state.meta.cityId]?.name ?? "알 수 없는 도시");
-    if (saveEditorError) saveEditorError.hidden = true;
-    saveEditorDialog.hidden = false;
-    requestAnimationFrame(() => {
-      saveEditorNameInput?.focus();
-      saveEditorNameInput?.select();
-    });
-  } catch (error) {
-    console.error(error);
-    showError("세이브 정보를 불러오지 못했습니다. 저장 공간 상태를 확인한 뒤 다시 시도해 주세요.");
-  }
-}
-
-function closeSaveEditor() {
-  if (saveEditorDialog) saveEditorDialog.hidden = true;
-  editingSaveSlotId = null;
-  if (saveEditorError) saveEditorError.hidden = true;
-}
-
-async function saveEditedSlot() {
-  const slotId = editingSaveSlotId;
-  const slotName = saveEditorNameInput?.value.trim() ?? "";
-  if (!slotId || !saveEditorForm) return;
-  if (!slotName) {
-    if (saveEditorError) {
-      setText(saveEditorError, "세이브 이름을 입력해 주세요.");
-      saveEditorError.hidden = false;
-    }
-    saveEditorNameInput?.focus();
-    return;
-  }
-
-  const mode: GameMode = saveEditorModeSelect?.value === "career" ? "career" : "sandbox";
-  const difficultyValue = saveEditorDifficultySelect?.value;
-  const difficulty: Difficulty = difficultyValue === "easy" || difficultyValue === "hard" ? difficultyValue : "normal";
-  const networkTitle = saveEditorNetworkTitleInput?.value.trim() ?? "";
-  if (submitSaveEditorButton) submitSaveEditorButton.disabled = true;
-  try {
-    await persistEditedSlot({ slotId, slotName, mode, difficulty, networkTitle }, {
-      isActiveSlot: isActiveSaveSlot,
-      flushActiveSlot: flushStateSave,
-      readSlot: async (requestedSlotId) => {
-        const state = await readSaveSlot(requestedSlotId);
-        return state?.meta ? { state, meta: state.meta } : null;
-      },
-      buildMeta: (meta, input, updatedAt): GameMeta => ({
-        ...meta,
-        slotName: input.slotName,
-        mode: input.mode,
-        difficulty: input.difficulty,
-        networkTitle: input.networkTitle || undefined,
-        unlockedCityIds: input.mode === "sandbox" ? (Object.keys(cityConfigs) as CityId[]) : meta.unlockedCityIds,
-        updatedAt,
-      }),
-      updateSlot: async (state, meta) => { await saveFacade.update({ ...state, meta }); },
-      applyActiveMeta: (nextMeta) => {
-        metaState.replace({ ...metaState.current, ...nextMeta });
-        renderAll();
-      },
-      refreshSlots: async () => { slotSummaries = await listSaveSlots(); },
-      refreshViews: () => {
-        renderStartScreen();
-        renderInGameSlotList();
-      },
-      setStatus: (status) => setText(saveStatus, status),
-      closeEditor: closeSaveEditor,
-      notifySuccess: () => {
-        showToast("세이브 이름과 설정을 변경했습니다.");
-        playFeedback("confirm");
-      },
-    });
-  } catch (error) {
-    console.error(error);
-    if (saveEditorError) {
-      setText(saveEditorError, "변경사항을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-      saveEditorError.hidden = false;
-    }
-  } finally {
-    if (submitSaveEditorButton) submitSaveEditorButton.disabled = false;
-  }
-}
-
-function requestSaveSlotDeletion(slotId: string, slotName: string) {
-  if (!slotId) return;
-  const isActiveSlot = isActiveSaveSlot(slotId);
-  openDecisionDialog(
-    `“${slotName}” 세이브를 삭제할까요?`,
-    isActiveSlot
-      ? "현재 플레이 중인 세이브입니다. 노선, 계획, 시설, 운영 기록을 삭제하고 시작 화면으로 돌아갑니다. 삭제 후 복구할 수 없습니다."
-      : "노선, 계획, 시설, 운영 기록을 포함한 이 세이브는 삭제 후 복구할 수 없습니다.",
-    "세이브 삭제",
-    () => void deleteSaveSlot(slotId),
-  );
-}
-
-async function deleteSaveSlot(slotId: string) {
-  const deletesActiveSlot = isActiveSaveSlot(slotId);
-  if (deletesActiveSlot) {
-    hasActiveGameSession = false;
-    if (autoSaveTimer) window.clearInterval(autoSaveTimer);
-    autoSaveTimer = 0;
-    saveFacade.cancel();
-  }
-  try {
-    await saveFacade.remove(slotId);
-
-    if (deletesActiveSlot && metaState.current.slotId === slotId) {
-      localRecoveryStore.clear();
-      if (autoSaveTimer) window.clearInterval(autoSaveTimer);
-      autoSaveTimer = 0;
-      hasActiveGameSession = false;
-      resetWorld();
-      setWorkspaceMode("management");
-      metaState.reset(createDefaultMeta());
-      if (startScreen) startScreen.hidden = false;
-      renderAll();
-    }
-
-    slotSummaries = await listSaveSlots();
-    renderStartScreen();
-    showToast("세이브를 삭제했습니다.");
-    playFeedback("confirm");
-  } catch (error) {
-    if (deletesActiveSlot && metaState.current.slotId === slotId) {
-      hasActiveGameSession = true;
-      startAutoSave();
-    }
-    showError("세이브를 삭제하지 못했습니다. 저장 공간 상태를 확인한 뒤 다시 시도해 주세요.");
-    console.error(error);
-  }
-}
-
-function renderCityOptions() {
-  if (!citySelect) return;
-  const selectedMode = (modeSelect?.value as GameMode) || "sandbox";
-  const unlocked = selectedMode === "sandbox" ? (Object.keys(cityConfigs) as CityId[]) : getUnlockedCityIds();
-  const current = (citySelect.value as CityId) || "seoul";
-  const cityIds = Object.keys(cityConfigs) as CityId[];
-  citySelect.innerHTML = cityIds
-    .map((cityId) => {
-      const locked = !unlocked.includes(cityId);
-      return `<option value="${cityId}" ${locked ? "disabled" : ""}>${cityConfigs[cityId].name}${locked ? " 잠김" : ""}</option>`;
-    })
-    .join("");
-  citySelect.value = unlocked.includes(current) ? current : "seoul";
-  const cityPresentation: Record<CityId, { code: string; landmark: string }> = {
-    seoul: { code: "SEO", landmark: "수도권" },
-    busan: { code: "BSN", landmark: "해안 도시" },
-    daejeon: { code: "DJN", landmark: "중부 거점" },
-    gwangju: { code: "GWJ", landmark: "남부 도시" },
-  };
-  if (cityPicker) {
-    cityPicker.innerHTML = cityIds.map((cityId) => {
-      const city = cityConfigs[cityId];
-      const presentation = cityPresentation[cityId];
-      const locked = !unlocked.includes(cityId);
-      const selected = cityId === citySelect.value;
-      const demand = city.demandMultiplier >= 1.2 ? "수요 높음" : city.demandMultiplier <= 0.85 ? "수요 낮음" : "수요 보통";
-      const cost = city.constructionMultiplier > 1 ? "공사비 높음" : city.constructionMultiplier < 1 ? "공사비 절감" : "공사비 보통";
-      return `<button type="button" class="game-city" data-city-id="${cityId}" role="radio" aria-checked="${selected}" ${locked ? "disabled" : ""}>
-        <span class="game-city__code" aria-hidden="true">${presentation.code}</span>
-        <span class="game-route-item__text"><strong>${city.name}${locked ? " · 잠김" : ""}</strong><small>${presentation.landmark} · ${demand} · ${cost}</small></span>
-      </button>`;
-    }).join("");
-  }
-  updateCityNote();
-}
-
-function updateCityNote() {
-  const cityId = ((citySelect?.value as CityId) || "seoul");
-  setText(cityNote, `${cityConfigs[cityId].name}: ${cityConfigs[cityId].description}`);
-  cityPicker?.querySelectorAll<HTMLButtonElement>("[data-city-id]").forEach((card) => {
-    card.setAttribute("aria-checked", String(card.dataset.cityId === cityId));
-  });
-}
-
 function getUnlockedCityIds() {
   const unlocked = new Set<CityId>(["seoul"]);
   for (const slot of slotSummaries) slot.unlockedCityIds.forEach((cityId) => unlocked.add(cityId));
@@ -9189,6 +8837,101 @@ async function listSaveSlots(): Promise<SaveSlotSummary[]> {
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+const titleMenu = new TitleMenuController<SaveState, GameMeta>({
+  startScreen,
+  slotList: byId("slotList"),
+  continueButton: document.querySelector<HTMLButtonElement>("#continueButton"),
+  continueSlotMeta: byId("continueSlotMeta"),
+  loadSlotCount: byId("loadSlotCount"),
+  modeSelect: document.querySelector<HTMLSelectElement>("#modeSelect"),
+  difficultySelect: document.querySelector<HTMLSelectElement>("#difficultySelect"),
+  citySelect: document.querySelector<HTMLSelectElement>("#citySelect"),
+  cityPicker: byId("cityPicker"),
+  cityNote: byId("cityNote"),
+  slotNameInput: document.querySelector<HTMLInputElement>("#slotNameInput"),
+  newGameButton: document.querySelector<HTMLButtonElement>("#newGameButton"),
+  saveEditorDialog: byId("saveEditorDialog"),
+  saveEditorForm: document.querySelector<HTMLFormElement>("#saveEditorForm"),
+  closeSaveEditorButton: document.querySelector<HTMLButtonElement>("#closeSaveEditorButton"),
+  cancelSaveEditorButton: document.querySelector<HTMLButtonElement>("#cancelSaveEditorButton"),
+  submitSaveEditorButton: document.querySelector<HTMLButtonElement>("#submitSaveEditorButton"),
+  saveEditorNameInput: document.querySelector<HTMLInputElement>("#saveEditorNameInput"),
+  saveEditorModeSelect: document.querySelector<HTMLSelectElement>("#saveEditorModeSelect"),
+  saveEditorDifficultySelect: document.querySelector<HTMLSelectElement>("#saveEditorDifficultySelect"),
+  saveEditorNetworkTitleInput: document.querySelector<HTMLInputElement>("#saveEditorNetworkTitleInput"),
+  saveEditorCityReadout: byId("saveEditorCityReadout"),
+  saveEditorError: byId("saveEditorError"),
+}, {
+  getSlots: () => slotSummaries,
+  cities: cityConfigs,
+  difficulties: difficultyConfigs,
+  getUnlockedCityIds,
+  createNewGame: ({ mode, difficulty, cityId, slotName }) => {
+    void createNewGame(mode, difficulty as Difficulty, cityId as CityId, slotName);
+  },
+  loadSlot: (slotId) => { void loadSlot(slotId); },
+  openSettings,
+  isActiveSlot: isActiveSaveSlot,
+  flushActiveSlot: flushStateSave,
+  readSlot: async (slotId) => {
+    const state = await readSaveSlot(slotId);
+    return state?.meta ? { state, meta: state.meta } : null;
+  },
+  buildMeta: (meta, input, updatedAt): GameMeta => ({
+    ...meta,
+    slotName: input.slotName,
+    mode: input.mode,
+    difficulty: input.difficulty,
+    networkTitle: input.networkTitle || undefined,
+    unlockedCityIds: input.mode === "sandbox" ? (Object.keys(cityConfigs) as CityId[]) : meta.unlockedCityIds,
+    updatedAt,
+  }),
+  updateSlot: async (state, meta) => { await saveFacade.update({ ...state, meta }); },
+  applyActiveMeta: (nextMeta) => {
+    metaState.replace({ ...metaState.current, ...nextMeta });
+    renderAll();
+  },
+  refreshSlots: async () => { slotSummaries = await listSaveSlots(); },
+  refreshViews: () => {
+    titleMenu.render();
+    renderInGameSlotList();
+  },
+  setStatus: (status) => setText(saveStatus, status),
+  notifySaveEdited: () => {
+    showToast("세이브 이름과 설정을 변경했습니다.");
+    playFeedback("confirm");
+  },
+  removeSlot: (slotId) => saveFacade.remove(slotId),
+  cancelActiveSession: () => {
+    hasActiveGameSession = false;
+    if (autoSaveTimer) window.clearInterval(autoSaveTimer);
+    autoSaveTimer = 0;
+    saveFacade.cancel();
+  },
+  discardActiveSession: () => {
+    localRecoveryStore.clear();
+    if (autoSaveTimer) window.clearInterval(autoSaveTimer);
+    autoSaveTimer = 0;
+    hasActiveGameSession = false;
+    resetWorld();
+    setWorkspaceMode("management");
+    metaState.reset(createDefaultMeta());
+    renderAll();
+  },
+  restoreActiveSession: () => {
+    hasActiveGameSession = true;
+    startAutoSave();
+  },
+  openDeleteConfirm: (title, detail, confirmLabel, action) => openDecisionDialog(title, detail, confirmLabel, action),
+  showToast,
+  playFeedback,
+  showError,
+  reportError: (error) => console.error(error),
+  history: window.history,
+  windowTarget: window,
+  documentTarget: document,
+});
 
 function hasRouteGaps(route: RouteLine) {
   return (route.disabledSegments?.length ?? 0) > 0;
@@ -17270,7 +17013,7 @@ function handleSystemBack(): boolean {
   // 시작 화면: 새 게임·불러오기 안내판부터 닫는다.
   if (visible(startScreen)) {
     if (startScreen.querySelector("[data-title-panel]:not([hidden])")) {
-      openTitleSheet(null);
+      titleMenu.openSheet(null);
       return true;
     }
     return confirmExitByBack();
