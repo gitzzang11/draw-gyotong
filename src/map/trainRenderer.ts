@@ -131,8 +131,17 @@ export class TrainRenderer {
       visible.add(entity.id);
       // 처음 보는 열차는 화면 밖이어도 만든다(그룹 구성·개수·히트테스트 계약 유지). 위치·아이콘 갱신만 건너뛴다.
       if (!this.trains.has(entity.id)) this.trains.createEntity(entity);
-      // 경계 밖 열차는 다음에 들어올 때 그 프레임에 바로 갱신된다(보관된 이전 값과 달라졌으므로).
-      else if (isPositionInViewport(entity.position, viewport)) this.trains.updateEntity(entity);
+      else {
+        // 지금 위치가 화면 밖이어도 마지막으로 그린 자리가 화면 안이면 갱신한다:
+        // 지도를 되돌렸을 때 옛 자리에 굳은 마커가 남지 않게.
+        const renderedPosition = this.trains.getRendered(entity.id)?.getLatLng();
+        if (
+          isPositionInViewport(entity.position, viewport) ||
+          (renderedPosition ? isPositionInViewport([renderedPosition.lat, renderedPosition.lng], viewport) : false)
+        ) {
+          this.trains.updateEntity(entity);
+        }
+      }
     }
     for (const id of this.trains.renderedIds) {
       if (!visible.has(id)) this.trains.removeEntity(id);

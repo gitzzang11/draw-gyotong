@@ -126,7 +126,8 @@ export function renderSlotListHtml(
 }
 
 export type DeleteSlotFlowDeps = {
-  isActiveSlot: boolean;
+  /** 지금 이 슬롯이 활성 세이브인지. 저장소 작업을 기다리는 동안 활성 세이브가 바뀔 수 있어 매번 다시 묻는다. */
+  isActiveSlot: () => boolean;
   /** 삭제 전: 진행 중 세션이면 자동 저장을 멈추고 대기 중인 쓰기를 취소한다. */
   cancelActiveSession: () => void;
   removeSlot: (slotId: string) => Promise<void>;
@@ -148,10 +149,11 @@ export type DeleteSlotFlowDeps = {
  */
 export async function deleteSaveSlotFlow(slotId: string, deps: DeleteSlotFlowDeps): Promise<boolean> {
   if (!slotId) return false;
-  if (deps.isActiveSlot) deps.cancelActiveSession();
+  if (deps.isActiveSlot()) deps.cancelActiveSession();
   try {
     await deps.removeSlot(slotId);
-    if (deps.isActiveSlot) {
+    // 기다리는 사이 다른 세이브를 불러왔을 수 있다: 그때는 지금 플레이 중인 세이브를 초기화하지 않는다.
+    if (deps.isActiveSlot()) {
       deps.discardActiveSession();
       deps.showStartScreen();
     }
@@ -160,7 +162,7 @@ export async function deleteSaveSlotFlow(slotId: string, deps: DeleteSlotFlowDep
     deps.notifyDeleted();
     return true;
   } catch (error) {
-    if (deps.isActiveSlot) deps.restoreActiveSession();
+    if (deps.isActiveSlot()) deps.restoreActiveSession();
     deps.reportError(error);
     return false;
   }
@@ -443,7 +445,7 @@ export class TitleMenuController<TState, TMeta extends TitleMenuMeta> {
 
   async deleteSlot(slotId: string) {
     await deleteSaveSlotFlow(slotId, {
-      isActiveSlot: this.deps.isActiveSlot(slotId),
+      isActiveSlot: () => this.deps.isActiveSlot(slotId),
       cancelActiveSession: this.deps.cancelActiveSession,
       removeSlot: this.deps.removeSlot,
       discardActiveSession: this.deps.discardActiveSession,

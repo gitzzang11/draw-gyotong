@@ -96,7 +96,7 @@ describe("title menu slot helpers", () => {
 function deleteDeps(overrides: Partial<Parameters<typeof deleteSaveSlotFlow>[1]> = {}) {
   const order: string[] = [];
   const deps = {
-    isActiveSlot: false,
+    isActiveSlot: () => false,
     cancelActiveSession: () => order.push("cancel"),
     removeSlot: async (slotId: string) => { order.push(`remove:${slotId}`); },
     discardActiveSession: () => order.push("discard"),
@@ -121,7 +121,7 @@ describe("deleteSaveSlotFlow", () => {
   });
 
   it("stops the active session first and clears the world only after the save is gone", async () => {
-    const { deps, order } = deleteDeps({ isActiveSlot: true });
+    const { deps, order } = deleteDeps({ isActiveSlot: () => true });
 
     await expect(deleteSaveSlotFlow("slot-1", deps)).resolves.toBe(true);
 
@@ -132,13 +132,31 @@ describe("deleteSaveSlotFlow", () => {
 
   it("restores the active session and skips refreshes when the removal fails", async () => {
     const { deps, order } = deleteDeps({
-      isActiveSlot: true,
+      isActiveSlot: () => true,
       removeSlot: async () => { order.push("remove"); throw new Error("disk full"); },
     });
 
     await expect(deleteSaveSlotFlow("slot-1", deps)).resolves.toBe(false);
 
     expect(order).toEqual(["cancel", "remove", "restore", "error"]);
+  });
+
+  it("does not reset a game loaded while the deletion was pending", async () => {
+    let active = true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { deps, order } = deleteDeps({
+      isActiveSlot: () => active,
+      removeSlot: async (slotId: string) => { order.push(`remove:${slotId}`); await gate; },
+    });
+
+    const pending = deleteSaveSlotFlow("slot-1", deps);
+    // 기다리는 사이 다른 세이브를 불러온다.
+    active = false;
+    release();
+    await expect(pending).resolves.toBe(true);
+
+    expect(order).toEqual(["cancel", "remove:slot-1", "refresh", "views", "notify"]);
   });
 
   it("does not touch the session when an inactive save removal fails", async () => {

@@ -48,7 +48,7 @@ export type StationNamingFlowDependencies = {
   stationNameLookupCache: Map<string, Promise<NearbyStationNames | null>>;
   placeNameMatchCache: Map<string, Promise<StationNameMatch[]>>;
   pendingStationNameTargets: Map<string, { actualStationId?: string }>;
-  applyAutomaticName: (input: ApplyAutomaticStationNameInput) => void;
+  applyAutomaticName: (input: ApplyAutomaticStationNameInput) => void | Promise<void>;
   isInspectorOpen: () => boolean;
   isInspectorShowingStation: (stationId: string) => boolean;
   isNameFieldFocused: () => boolean;
@@ -241,7 +241,7 @@ export class StationNamingFlowController {
     if (!match) return;
     const nextName = match.source === "railway" ? match.name : this.makeUniqueStationName(match.name, stationPosition, latest.id);
     if (nextName === latest.name) return;
-    this.deps.applyAutomaticName({
+    await this.deps.applyAutomaticName({
       target,
       latestId: latest.id,
       stationPosition,

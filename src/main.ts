@@ -1796,12 +1796,18 @@ mapInputListeners.add("window:pointerup-fallback", window, "pointerup", onWindow
 mapInputListeners.add("window:pointercancel-fallback", window, "pointercancel", onWindowPointerCancel, { passive: false, capture: true });
 
 registerMapLifecycle(map, baseLayer, {
-  onReady: () => bootstrapController.initialize().then(() => {
-    updateLoadingProgress(52, "기본 지도를 불러오고 있습니다");
-  }).catch((error) => {
-    console.error("Bootstrap failed", error);
-    showError("게임을 초기화하지 못했습니다.");
-  }),
+  // 지도가 이미 준비된 상태면 Leaflet의 whenReady는 모듈 평가 중에 동기로 이 콜백을 부른다.
+  // 그러면 뒤에서 선언되는 titleMenu 같은 const를 시작 단계가 읽어 TDZ 오류가 난다: 평가가 끝난 뒤로 미룬다.
+  onReady: () => {
+    queueMicrotask(() => {
+      void bootstrapController.initialize().then(() => {
+        updateLoadingProgress(52, "기본 지도를 불러오고 있습니다");
+      }).catch((error) => {
+        console.error("Bootstrap failed", error);
+        showError("게임을 초기화하지 못했습니다.");
+      });
+    });
+  },
   onBaseLayerLoad: () => finishLoading(),
   onBaseLayerError: () => {
     if (tileErrorReported) return;
@@ -8907,6 +8913,18 @@ function reconcileMapTrains() {
   }
   refreshTrainInfoIfOpen();
 }
+
+// 지도를 끌거나 확대하면 화면에 새로 들어온 열차를 같은 프레임에 맞춘다.
+// 열차가 화면 밖에서 움직인 뒤 지도를 되돌렸을 때 옛 자리 마커가 남지 않게 한다.
+let trainViewportSyncHandle: number | null = null;
+function scheduleTrainViewportSync() {
+  if (trainViewportSyncHandle !== null) return;
+  trainViewportSyncHandle = window.requestAnimationFrame(() => {
+    trainViewportSyncHandle = null;
+    reconcileMapTrains();
+  });
+}
+map.on("move zoom", scheduleTrainViewportSync);
 
 // 열차 기호는 매 프레임 갱신되므로 노선 혼잡 여부는 0.5초 동안 재사용한다.
 const routeCrowdingCache = new Map<string, { at: number; crowded: boolean }>();

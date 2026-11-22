@@ -153,6 +153,23 @@ describe("TrainRenderer viewport culling", () => {
     expect(marker.getLatLng()).toEqual({ lat: 37.05, lng: 127.15 });
   });
 
+  it("moves a visible marker with the train even after the train left the viewport", () => {
+    const group = L.layerGroup();
+    const renderer = new TrainRenderer(group, "trainInteractionPane", { boundsProvider: () => seoulViewport });
+    renderer.reconcileEntities([train()]);
+    const marker = group.getLayers()[0] as L.Marker;
+
+    // 화면 안에 있던 마커는 열차가 경계 밖으로 달아나도 그 프레임에 함께 옮겨 간다.
+    renderer.reconcileEntities([train({ position: [36.2, 128.2] })]);
+
+    expect(marker.getLatLng()).toEqual({ lat: 36.2, lng: 128.2 });
+
+    // 화면 밖으로 나간 뒤에는 위치 갱신을 건너뛴다.
+    renderer.reconcileEntities([train({ position: [36.3, 128.3] })]);
+
+    expect(marker.getLatLng()).toEqual({ lat: 36.2, lng: 128.2 });
+  });
+
   it("still creates and removes off-screen markers so the train count and hit targets do not change", () => {
     const group = L.layerGroup();
     const renderer = new TrainRenderer(group, "trainInteractionPane", { boundsProvider: () => seoulViewport });

@@ -185,6 +185,22 @@ describe("nearby station naming", () => {
   });
 });
 
+describe("automatic name application", () => {
+  it("rejects the refinement when applying the chosen name fails", async () => {
+    const failure = new Error("reconcile failed");
+    const stations = [station("target", "임시 이름")];
+    const nearby: NearbyStationNames = {
+      best: { name: "시청", source: "railway", distanceMeters: 120 },
+      candidates: [{ name: "시청", source: "railway", distanceMeters: 120 }],
+      placesFetched: true,
+    };
+    const { flow } = createFlow({ applyAutomaticName: async () => { throw failure; } }, stations);
+    flow.findNearbyStationNames = async () => nearby;
+
+    await expect(flow.refineAutomaticStationName({ kind: "actual", id: "target", initialName: "임시 이름" })).rejects.toBe(failure);
+  });
+});
+
 describe("same-name conflict notice", () => {
   it("describes the nearest same-name station on another line as a transfer option", () => {
     const stations = [
