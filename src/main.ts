@@ -2876,6 +2876,8 @@ document.addEventListener("pointerdown", (event) => {
   if (modifyToolsCard.contains(target) || modifyToolsButton?.contains(target)) return;
   modifyToolsCard.hidden = true;
   modifyToolsButton?.setAttribute("aria-expanded", "false");
+  // 창을 닫으면 켜져 있던 더보기 도구가 더보기 자리로 돌아간다(닫히는 모션이 끝난 뒤).
+  layoutRailTools();
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !modifyToolsCard || modifyToolsCard.hidden) return;
@@ -18457,6 +18459,18 @@ function syncRail() {
   placeModeBanner();
 }
 
+/** 더보기 창의 이탈 모션이 끝난 뒤 도구를 더보기 자리로 옮긴다(닫히는 동안 목록이 줄어 보이지 않게). */
+let railRelayoutAfterOverflowTimer: number | null = null;
+function scheduleRailRelayoutAfterOverflowExit() {
+  if (railRelayoutAfterOverflowTimer !== null) return;
+  railRelayoutAfterOverflowTimer = window.setTimeout(() => {
+    railRelayoutAfterOverflowTimer = null;
+    // 그 사이 더보기 창을 다시 열었으면 열린 목록을 건드리지 않는다.
+    if (modifyToolsCard && !modifyToolsCard.hidden) return;
+    layoutRailTools();
+  }, 160);
+}
+
 function layoutRailTools() {
   if (!workspaceModeBar || !railTools || !railOverflowTools || !modifyToolsButton) return;
   const modeButtons = railToolIds[workspaceMode]
@@ -18482,8 +18496,13 @@ function layoutRailTools() {
   // 도구를 끄면(다시 누르거나 취소) 다음 배치에서 더보기 안으로 돌아가고 더보기가 다시 보인다.
   const overflowActive = railOverflowTools.querySelector<HTMLButtonElement>("[aria-pressed=\"true\"]");
   if (overflowActive && !modifyToolsButton.hidden) {
-    modifyToolsButton.before(overflowActive);
-    modifyToolsButton.hidden = true;
+    // 창이 닫히는 중에 도구 줄을 먼저 빼면 목록이 줄어들며 깜빡인다: 창이 다 닫힌 뒤에 옮긴다.
+    if (modifyToolsCard?.classList.contains("is-leaving")) {
+      scheduleRailRelayoutAfterOverflowExit();
+    } else {
+      modifyToolsButton.before(overflowActive);
+      modifyToolsButton.hidden = true;
+    }
   }
   modifyToolsButton.setAttribute("aria-pressed", "false");
   setText(railMoreLabel, "더보기");
