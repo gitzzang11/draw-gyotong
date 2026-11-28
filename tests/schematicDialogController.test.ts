@@ -280,6 +280,37 @@ describe("SchematicDialogController", () => {
     expect(svg.getAttribute("viewBox")).toBe(fitted);
   });
 
+  it("pans only when zoomed in and keeps the view inside the diagram", () => {
+    const { controller, svg } = setup();
+    controller.open();
+    const fitted = svg.getAttribute("viewBox")!;
+    const [fx, fy, fw, fh] = fitted.split(" ").map(Number);
+    const empty = { closest: () => null };
+    const drag = (dx: number, dy: number) => {
+      svg.emit("pointerdown", dragEvent(7, empty, 0, 0));
+      svg.emit("pointermove", dragEvent(7, empty, dx, dy));
+      svg.emit("pointerup", dragEvent(7, empty, dx, dy));
+    };
+
+    // 전체 보기에서는 끌어도 움직이지 않는다.
+    drag(5000, 5000);
+    expect(svg.getAttribute("viewBox")).toBe(fitted);
+
+    // 확대하면 움직이지만 노선도 범위를 넘지 않는다.
+    svg.emit("wheel", { deltaY: -400, clientX: fx + fw / 2, clientY: fy + fh / 2, preventDefault() {} });
+    const zoomed = svg.getAttribute("viewBox")!;
+    drag(-30, 0);
+    expect(svg.getAttribute("viewBox")).not.toBe(zoomed);
+    for (const [dx, dy] of [[100_000, 100_000], [-100_000, -100_000]]) {
+      drag(dx, dy);
+      const [x, y, w, h] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+      expect(x).toBeGreaterThanOrEqual(fx - 0.1);
+      expect(y).toBeGreaterThanOrEqual(fy - 0.1);
+      expect(x + w).toBeLessThanOrEqual(fx + fw + 0.1);
+      expect(y + h).toBeLessThanOrEqual(fy + fh + 0.1);
+    }
+  });
+
   it("shows the empty state instead of an empty diagram when no route is drawn", () => {
     const { controller, svg, emptyState, status, layers } = setup({
       graph: () => ({ nodes: new Map(), paths: [], adjacency: new Map() }) as unknown as DiagramGraph,

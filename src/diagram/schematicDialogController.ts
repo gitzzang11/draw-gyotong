@@ -267,7 +267,7 @@ export class SchematicDialogController {
     }
     this.contentBox = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
     // 도시 지도의 물(하천·호수·바다)을 배경에 놓는다. 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
-    // 축소는 전체 보기까지지만 끌어서 옮길 수 있으므로, 내용 범위에서 그 크기만큼 넉넉히 보이는 물을 그린다.
+    // 화면 비율이 노선도와 다르면 내용 범위 바깥도 보이므로, 내용 범위에서 그 크기만큼 넉넉히 보이는 물을 그린다.
     const reach = Math.max(this.contentBox.width, this.contentBox.height);
     const waterway = buildSchematicWaterway({
       cityId: this.callbacks.networkInfo().cityId,
@@ -468,13 +468,25 @@ export class SchematicDialogController {
       return;
     }
     const ratio = width / from.width;
-    this.view = {
+    this.view = this.clampToContent({
       x: center.x - (center.x - from.x) * ratio,
       y: center.y - (center.y - from.y) * ratio,
       width,
       height: from.height * ratio,
-    };
+    });
     this.applyViewBox();
+  }
+
+  /** 보이는 범위가 노선도 전체(내용 범위) 밖으로 나가지 않게 한다. 내용보다 넓은 쪽은 가운데에 둔다. */
+  private clampToContent(view: DiagramView): DiagramView {
+    const box = this.contentBox;
+    const clampAxis = (start: number, size: number, min: number, extent: number) =>
+      size >= extent ? min + (extent - size) / 2 : Math.min(min + extent - size, Math.max(min, start));
+    return {
+      ...view,
+      x: clampAxis(view.x, view.width, box.x, box.width),
+      y: clampAxis(view.y, view.height, box.y, box.height),
+    };
   }
 
   private fitView() {
@@ -525,14 +537,15 @@ export class SchematicDialogController {
       this.render();
       return;
     }
-    if (this.pan && this.pan.pointerId === event.pointerId) {
+    // 확대했을 때만 끌어서 옮기고, 노선도 전체 범위 안에서만 움직인다(전체 보기에서는 움직이지 않는다).
+    if (this.pan && this.pan.pointerId === event.pointerId && this.view) {
       event.preventDefault();
       const scale = this.pixelScale();
-      this.view = {
+      this.view = this.clampToContent({
         ...this.pan.view,
         x: this.pan.view.x - (event.clientX - this.pan.startX) * scale,
         y: this.pan.view.y - (event.clientY - this.pan.startY) * scale,
-      };
+      });
       this.applyViewBox();
     }
   }
