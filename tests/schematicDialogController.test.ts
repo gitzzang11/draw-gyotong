@@ -669,7 +669,7 @@ describe("SchematicDialogController", () => {
     expect(layers.stationLayer.innerHTML).not.toContain("diagram-pinned");
   });
 
-  it("keeps stations clear of the search box and zoom buttons in the full view", () => {
+  it("keeps stations clear of the zoom buttons in the full view", () => {
     const { controller, svg } = setup();
     const parse = () => svg.getAttribute("viewBox")!.split(" ").map(Number);
     // 캔버스 크기를 알 수 없으면 여백 없이 내용 범위 그대로가 전체 보기다.
@@ -678,7 +678,7 @@ describe("SchematicDialogController", () => {
     const [cx, cy, cw, ch] = parse();
     controller.close();
 
-    // 휴대폰 세로 화면 크기: 검색칸은 위 64px, 확대 버튼은 오른쪽 72px나 아래 150px를 비워야 한다.
+    // 휴대폰 세로 화면 크기: 확대 버튼은 오른쪽 72px나 아래 150px를 비워야 한다.
     const width = 400;
     const height = 760;
     (svg as unknown as { getBoundingClientRect: () => { width: number; height: number } }).getBoundingClientRect = () => ({ width, height });
@@ -689,7 +689,6 @@ describe("SchematicDialogController", () => {
     const visibleTop = vy + vh / 2 - height / scale / 2;
     const toScreenX = (x: number) => (x - visibleLeft) * scale;
     const toScreenY = (y: number) => (y - visibleTop) * scale;
-    expect(toScreenY(cy)).toBeGreaterThanOrEqual(64 - 0.5);
     const clearOfZoom = width - toScreenX(cx + cw) >= 72 - 0.5 || height - toScreenY(cy + ch) >= 150 - 0.5;
     expect(clearOfZoom).toBe(true);
   });

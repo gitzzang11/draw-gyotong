@@ -1537,7 +1537,6 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
         zoomOutButton: document.querySelector<HTMLButtonElement>("#diagramZoomOutButton"),
         zoomFitButton: document.querySelector<HTMLButtonElement>("#diagramZoomFitButton"),
         exportButton: document.querySelector<HTMLButtonElement>("#diagramExportButton"),
-        sheetExportButton: document.querySelector<HTMLButtonElement>("#diagramSheetExportButton"),
         exportElements: {
           sheet: byId("diagramExportSheet"),
           cancelButton: document.querySelector<HTMLButtonElement>("#diagramExportCancelButton"),

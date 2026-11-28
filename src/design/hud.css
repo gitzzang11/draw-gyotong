@@ -875,8 +875,12 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-diagram__viewmode--sheet { display: none; }
 
 /* 캔버스 위 도구 */
-.game-diagram__search { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; width: min(220px, calc(100% - 20px)); min-height: 38px; padding: 0 10px; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); color: var(--text-3); }
-.game-diagram__search svg { width: 16px; height: 16px; flex: none; color: var(--text-1); }
+/* 검색칸은 머리 띠 안(반전 바탕)에 둔다. 캔버스를 가리지 않는다. */
+.game-diagram__search { display: flex; align-items: center; gap: 6px; flex: 1 1 160px; min-width: 120px; max-width: 280px; min-height: 36px; padding: 0 10px; border: var(--line-strong) solid var(--invert-fg); color: var(--invert-fg); }
+.game-diagram__search svg { width: 16px; height: 16px; flex: none; color: var(--invert-fg); }
+.game-diagram__search .game-diagram__search-input::placeholder { color: var(--invert-fg); opacity: .6; }
+.game-diagram__export-icon { color: var(--invert-fg); }
+.game-diagram--editing .game-diagram__search { display: none; }
 /* dg-input을 달아 옛 전역 입력칸 규칙(styles.css의 !important 바탕)에서 빠지고, 그 밑줄·바탕은 이중 선택자로 지운다. */
 .game-diagram__search .game-diagram__search-input { min-width: 0; min-height: 0; flex: 1; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-1); font: var(--type-label); -webkit-appearance: none; appearance: none; }
 /* 안드로이드 웹뷰가 검색 입력칸에 그리는 기본 상자·지우기 단추를 없앤다. */
@@ -974,8 +978,9 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
   .game-diagram__chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
   .game-diagram__service-chips { display: flex; gap: 6px; overflow-x: auto; }
   .game-diagram__chip { width: auto; flex: none; min-height: 40px; }
-  .game-diagram__sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-1); }
-  .game-diagram__search { right: 10px; width: auto; }
+  .game-diagram__sheet-actions { display: grid; grid-template-columns: 1fr; gap: var(--space-1); }
+  /* 세로: 검색칸은 머리 띠 맨 아래 줄을 폭 전체로 쓴다. */
+  .game-diagram__search { order: 20; flex-basis: 100%; max-width: none; margin-bottom: var(--space-1); }
   .game-diagram__scale-note { bottom: 54px; }
   .game-diagram__export { grid-template-columns: minmax(0, 1fr); }
   .game-diagram__export-preview { border-right: 0; border-bottom: var(--line-hair) solid var(--rule); }

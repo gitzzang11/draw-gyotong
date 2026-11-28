@@ -110,7 +110,6 @@ export type SchematicDialogElements = {
   zoomOutButton?: HTMLButtonElement | null;
   zoomFitButton?: HTMLButtonElement | null;
   exportButton?: HTMLButtonElement | null;
-  sheetExportButton?: HTMLButtonElement | null;
   exportElements?: {
     sheet: HTMLElement | null;
     cancelButton: HTMLButtonElement | null;
@@ -981,7 +980,6 @@ export class SchematicDialogController {
     elements.undoButton?.addEventListener("click", () => this.undoEdit());
     elements.redoButton?.addEventListener("click", () => this.redoEdit());
     elements.exportButton?.addEventListener("click", () => this.openExportSheet("png"));
-    elements.sheetExportButton?.addEventListener("click", () => this.openExportSheet("png"));
     elements.zoomInButton?.addEventListener("click", () => this.zoomFromCenter(0.72));
     elements.zoomOutButton?.addEventListener("click", () => this.zoomFromCenter(1.38));
     elements.zoomFitButton?.addEventListener("click", () => this.fitView());
@@ -1277,29 +1275,22 @@ export class SchematicDialogController {
   }
 
   /**
-   * 캔버스 위 도구(왼쪽 위 검색칸, 오른쪽 아래 확대 버튼)가 전체 보기에서 역을 가리지 않게 내용 범위에 그만큼 여백을 더한다.
-   * 도구마다 비켜 갈 방향이 두 가지(검색칸: 위·왼쪽, 확대 버튼: 오른쪽·아래)라 노선도가 가장 크게 보이는 조합을 고른다.
+   * 캔버스 위 도구(오른쪽 아래 확대 버튼)가 전체 보기에서 역을 가리지 않게 내용 범위에 그만큼 여백을 더한다.
+   * 비켜 갈 방향이 두 가지(오른쪽·아래)라 노선도가 가장 크게 보이는 쪽을 고른다. 검색칸은 머리 띠에 있어 캔버스를 가리지 않는다.
    * 축소 한계·이동 제한이 모두 내용 범위를 기준으로 하므로, 확대했을 때도 끝까지 옮기면 도구 밖으로 역을 꺼낼 수 있다.
    */
   private padForCanvasTools(box: DiagramView): DiagramView {
     const rect = this.elements.svg?.getBoundingClientRect?.();
     if (!rect || rect.width <= 0 || rect.height <= 0) return box;
-    // 검색칸: 위 10 + 높이 48(터치 화면 입력칸) + 간격, 세로 화면에서는 폭 전체를 차지한다.
-    const searchTop = { top: 64, right: 0, bottom: 0, left: 0 };
-    const searchLeft = { top: 0, right: 0, bottom: 0, left: 240 };
     const zoomRight = { top: 0, right: 72, bottom: 0, left: 0 };
     const zoomBottom = { top: 0, right: 0, bottom: 150, left: 0 };
-    const searchOptions = rect.height > rect.width ? [searchTop] : [searchTop, searchLeft];
-    let best: { scale: number; inset: typeof searchTop } | null = null;
-    for (const search of searchOptions) {
-      for (const zoom of [zoomRight, zoomBottom]) {
-        const inset = { top: search.top + zoom.top, right: search.right + zoom.right, bottom: search.bottom + zoom.bottom, left: search.left + zoom.left };
-        const usableWidth = rect.width - inset.left - inset.right;
-        const usableHeight = rect.height - inset.top - inset.bottom;
-        if (usableWidth <= 0 || usableHeight <= 0) continue;
-        const scale = Math.min(usableWidth / box.width, usableHeight / box.height);
-        if (!best || scale > best.scale) best = { scale, inset };
-      }
+    let best: { scale: number; inset: typeof zoomRight } | null = null;
+    for (const inset of [zoomRight, zoomBottom]) {
+      const usableWidth = rect.width - inset.left - inset.right;
+      const usableHeight = rect.height - inset.top - inset.bottom;
+      if (usableWidth <= 0 || usableHeight <= 0) continue;
+      const scale = Math.min(usableWidth / box.width, usableHeight / box.height);
+      if (!best || scale > best.scale) best = { scale, inset };
     }
     if (!best) return box;
     const { scale, inset } = best;

@@ -462,6 +462,7 @@ export function getGameShellHtml() {
         <h2 id="diagramTitle" class="dg-workspace__title">노선도</h2>
         <span id="diagramCompanyName" class="game-workspace__sub game-workspace__title">서울 철도망</span>
         <span class="game-workspace__clock" data-workspace-clock></span>
+        <label class="game-diagram__search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13 L17 17"/></svg><input id="diagramSearchInput" class="dg-input game-diagram__search-input" type="search" placeholder="역 이름 검색" autocomplete="off" /></label>
         <div class="game-diagram__normal-actions">
           <div class="dg-seg game-diagram__viewmode" role="group" aria-label="보기 모드">
             <button type="button" class="dg-seg__item" data-diagram-mode="print" aria-pressed="true">인쇄</button>
@@ -470,7 +471,7 @@ export function getGameShellHtml() {
             <button type="button" class="dg-seg__item" data-diagram-mode="service" aria-pressed="false">운행</button>
           </div>
           <button id="diagramEditButton" class="dg-btn dg-btn--secondary dg-btn--compact game-diagram__header-edit" type="button" aria-pressed="false">편집</button>
-          <button id="diagramExportButton" class="dg-btn dg-btn--primary dg-btn--compact" type="button">내보내기</button>
+          <button id="diagramExportButton" class="dg-icon-btn game-diagram__export-icon" type="button" aria-label="노선도 저장·내보내기" title="저장·내보내기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 3 H14 L17 6 V17 H3 Z"/><path d="M6 3 V8 H13 V3"/><path d="M6 17 V12 H14 V17"/></svg></button>
         </div>
         <div class="game-diagram__header-edit-actions">
           <button id="diagramUndoButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">↶ 되돌리기</button>
@@ -492,7 +493,6 @@ export function getGameShellHtml() {
             <g id="diagramCompanyLayer"></g>
           </svg>
           <p id="diagramEmptyState" class="game-diagram__empty" hidden><strong>표시할 노선이 없습니다</strong><span>실제 노선과 역을 건설하면 노선도가 자동으로 만들어집니다.</span></p>
-          <label class="game-diagram__search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13 L17 17"/></svg><input id="diagramSearchInput" class="dg-input game-diagram__search-input" type="search" placeholder="역 이름 검색" autocomplete="off" /></label>
           <span id="diagramScaleNote" class="game-diagram__scale-note"></span>
           <div class="game-diagram__zoom" role="group" aria-label="확대·축소">
             <button id="diagramZoomInButton" type="button" aria-label="확대">+</button>
@@ -520,7 +520,6 @@ export function getGameShellHtml() {
           <div id="diagramRouteLegend" class="game-diagram__chips" aria-label="노선 색상과 누르면 흐리게"></div>
           <div class="game-diagram__sheet-actions">
             <button id="diagramSheetEditButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">배치 편집</button>
-            <button id="diagramSheetExportButton" class="dg-btn dg-btn--primary dg-btn--compact" type="button">내보내기</button>
           </div>
           <details id="diagramSettingsDetails" class="game-diagram__settings" open>
             <summary class="dg-panel__section-label">설정 · 범례</summary>
