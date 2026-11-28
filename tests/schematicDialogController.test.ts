@@ -245,11 +245,6 @@ function setup(options: SetupOptions = {}) {
   const exportSheet = new FakeNode();
   exportSheet.hidden = true;
   const exportSaveButton = new FakeNode();
-  const exportFormatButtons = ["png", "svg", "json"].map((format) => {
-    const button = new FakeNode();
-    button.dataset.exportFormat = format;
-    return button;
-  });
   const exportRatioButtons = ["screen", "wide", "square", "a3"].map((ratio) => {
     const button = new FakeNode();
     button.dataset.exportRatio = ratio;
@@ -273,9 +268,7 @@ function setup(options: SetupOptions = {}) {
       labelsToggle: labelsToggle as unknown as HTMLInputElement,
       companyToggle: companyToggle as unknown as HTMLInputElement,
       resetLayoutButton: resetLayoutButton as unknown as HTMLButtonElement,
-      saveSvgButton: new FakeNode() as unknown as HTMLButtonElement,
       fitButton: fitButton as unknown as HTMLButtonElement,
-      exportShareButton: new FakeNode() as unknown as HTMLButtonElement,
       importShareButton: new FakeNode() as unknown as HTMLButtonElement,
       importShareInput: importShareInput as unknown as HTMLInputElement,
       companyName: companyName as unknown as HTMLElement,
@@ -307,7 +300,6 @@ function setup(options: SetupOptions = {}) {
         sheet: exportSheet as unknown as HTMLElement,
         cancelButton: new FakeNode() as unknown as HTMLButtonElement,
         titleInput: exportTitleInput as unknown as HTMLInputElement,
-        formatButtons: exportFormatButtons as unknown as HTMLButtonElement[],
         ratioButtons: exportRatioButtons as unknown as HTMLButtonElement[],
         includeInputs: exportIncludeInputs as unknown as HTMLInputElement[],
         preview: exportPreview as unknown as HTMLElement,
@@ -327,7 +319,7 @@ function setup(options: SetupOptions = {}) {
       requestStateSave: () => log.push("request-state-save"),
       saveSlot: (label) => log.push(`save:${label}`),
       notify: (message) => log.push(`notify:${message}`),
-      exportShare: () => log.push("export"),
+      buildShareJson: async () => JSON.stringify({ kind: "draw-gyotong-share" }),
       importShare: () => log.push("import"),
       createShareId: () => "share-diagram-test",
       stationDemand: options.stationDemand,
@@ -340,7 +332,7 @@ function setup(options: SetupOptions = {}) {
   return {
     controller, state, log, screen, body, svg, emptyState, status, companyName, title, routeFilter, backgroundSelect, labelsToggle, companyToggle, importShareInput, resetLayoutButton, layers, routeLegend,
     viewModeButtons, editButton, sheetEditButton, editDoneButton, undoButton, redoButton, stationCard, editPanel, congestionPanel, congestionRank, servicePanel, modeLegend, scaleNote, settingsDetails, searchInput,
-    exportButton, exportSheet, exportTitleInput, exportPreview, exportPreviewLabel, exportSizeNote, exportFormatButtons, exportRatioButtons, exportIncludeInputs, exportSaveButton,
+    exportButton, exportSheet, exportTitleInput, exportPreview, exportPreviewLabel, exportSizeNote, exportRatioButtons, exportIncludeInputs, exportSaveButton,
   };
 }
 
@@ -877,8 +869,8 @@ describe("SchematicDialogController", () => {
     expect(layers.trainLayer.innerHTML).not.toBe(trains);
   });
 
-  it("previews and switches export format, ratio and title", () => {
-    const { controller, exportButton, exportSheet, exportPreview, exportPreviewLabel, exportSizeNote, exportTitleInput, exportFormatButtons, exportRatioButtons, exportIncludeInputs, exportSaveButton, log } = setup();
+  it("previews and switches export ratio and title", () => {
+    const { controller, exportButton, exportSheet, exportPreview, exportPreviewLabel, exportSizeNote, exportTitleInput, exportRatioButtons, exportIncludeInputs } = setup();
     controller.open();
     exportButton.emit("click");
 
@@ -900,14 +892,7 @@ describe("SchematicDialogController", () => {
     exportIncludeInputs[0].emit("change");
 
     exportRatioButtons[2].click();
-    expect(exportPreviewLabel.textContent).toContain("정사각");
-
-    exportFormatButtons[1].click();
-    expect(exportSaveButton.textContent).toBe("SVG 저장");
-    exportFormatButtons[2].click();
-    expect(exportSaveButton.textContent).toBe("공유 JSON");
-    exportSaveButton.emit("click");
-    expect(log).toContain("export");
+    expect(exportPreviewLabel.textContent).toContain("정사각 · PNG");
   });
 
   it("sizes the export frame from every legend row", () => {
@@ -961,17 +946,5 @@ describe("SchematicDialogController", () => {
     blueprint.controller.open();
     blueprint.exportButton.emit("click");
     expect(blueprint.exportPreview.innerHTML).toContain("rgba(158,208,235,.12)");
-  });
-
-  it("exports JSON without needing a rendered image", () => {
-    const { controller, exportButton, exportFormatButtons, exportSaveButton, log } = setup({
-      graph: () => ({ nodes: new Map(), paths: [], adjacency: new Map() }) as unknown as DiagramGraph,
-    });
-    controller.open();
-    exportButton.emit("click");
-    exportFormatButtons[2].click();
-    exportSaveButton.emit("click");
-
-    expect(log).toContain("export");
   });
 });

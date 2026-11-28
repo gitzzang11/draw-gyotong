@@ -60,10 +60,6 @@ export async function saveBlobFile(filename: string, blob: Blob): Promise<FileSa
   return { location: destination.location };
 }
 
-export async function saveTextFile(filename: string, contents: string, mimeType: string) {
-  return saveBlobFile(filename, new Blob([contents], { type: `${mimeType};charset=utf-8` }));
-}
-
 /**
  * 기기가 파일 공유를 지원하면 공유 시트를 연다. 지원하지 않으면 shared=false를 돌려주고,
  * 부르는 쪽이 저장 경로로 내려받게 한다. 네이티브는 앱 캐시에 임시 파일을 쓴다.

@@ -535,11 +535,10 @@ export function getGameShellHtml() {
             <div class="game-diagram__actions">
               <button id="fitDiagramButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">전체 보기</button>
               <button id="resetDiagramLayoutButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">자동 재배치</button>
-              <button id="saveDiagramSvgButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">SVG 저장</button>
-              <button id="exportShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">공유 JSON</button>
-              <button id="importShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">JSON 가져오기…</button>
+              <button id="importShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">공유 이미지 불러오기…</button>
             </div>
-            <input id="importShareJsonInput" type="file" accept="application/json,.json" hidden />
+            <!-- 노선도 PNG(안에 공유 데이터가 들어 있다). 예전에 저장한 공유 JSON도 계속 읽는다. -->
+            <input id="importShareJsonInput" type="file" accept="image/png,.png,application/json,.json" hidden />
             <h3 class="dg-panel__section-label">범례</h3>
             <ul class="game-diagram__legend">
               <!-- 노선도와 같은 기호(src/diagram/schematicRender.ts). 노선 색 자리는 보조 글자색으로 보인다. -->
@@ -559,18 +558,11 @@ export function getGameShellHtml() {
             <span id="diagramExportPreviewLabel" class="dg-panel__section-label">미리보기</span>
             <div id="diagramExportPreview" class="game-diagram__export-thumb"></div>
             <p id="diagramExportSize" class="game-inspector__note"></p>
-            <p class="game-inspector__note">PNG는 갤러리 저장·공유에, SVG는 인쇄·편집에 알맞습니다. 공유 JSON은 다른 세이브의 배치로 옮길 때 씁니다.</p>
+            <p class="game-inspector__note">이미지 안에 노선도 배치와 계획이 함께 저장됩니다. 다른 세이브에서 「공유 이미지 불러오기」로 이 이미지를 열면 그대로 가져옵니다. 메신저로 보낼 때는 사진이 아니라 파일로 보내야 데이터가 지워지지 않습니다.</p>
           </div>
           <div class="game-diagram__export-form">
             <h3 class="dg-panel__title">노선도 내보내기</h3>
             <label class="dg-field"><span class="dg-field__label">제목</span><input id="diagramExportTitle" class="dg-input" type="text" /></label>
-            <div class="dg-field"><span class="dg-field__label">형식</span>
-              <div class="dg-seg" role="group" aria-label="내보내기 형식">
-                <button type="button" class="dg-seg__item" data-export-format="png" aria-pressed="true">PNG 이미지</button>
-                <button type="button" class="dg-seg__item" data-export-format="svg" aria-pressed="false">SVG</button>
-                <button type="button" class="dg-seg__item" data-export-format="json" aria-pressed="false">공유 JSON</button>
-              </div>
-            </div>
             <div class="dg-field"><span class="dg-field__label">비율</span>
               <div class="dg-seg" role="group" aria-label="내보내기 비율">
                 <button type="button" class="dg-seg__item" data-export-ratio="screen" aria-pressed="false">화면 그대로</button>

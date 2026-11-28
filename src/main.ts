@@ -16,7 +16,7 @@ import { schematicDiagramUnit } from "./diagramCanvasUnit.ts";
 import { stationPairAtProgress, type StationPairPosition, type StationProgressEntry } from "./diagram/trainProgress.ts";
 import { LazyInstance } from "./ui/lazyInstance.ts";
 import { SingleFlight } from "./ui/singleFlight.ts";
-import { safeFilename, saveTextFile } from "./ui/fileDownload.ts";
+import { isPng, readShareFromPng } from "./sharePng.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
@@ -1501,9 +1501,7 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
         labelsToggle: document.querySelector<HTMLInputElement>("#diagramLabelsToggle"),
         companyToggle: document.querySelector<HTMLInputElement>("#diagramCompanyToggle"),
         resetLayoutButton: document.querySelector<HTMLButtonElement>("#resetDiagramLayoutButton"),
-        saveSvgButton: document.querySelector<HTMLButtonElement>("#saveDiagramSvgButton"),
         fitButton: document.querySelector<HTMLButtonElement>("#fitDiagramButton"),
-        exportShareButton: document.querySelector<HTMLButtonElement>("#exportShareJsonButton"),
         importShareButton: document.querySelector<HTMLButtonElement>("#importShareJsonButton"),
         importShareInput: document.querySelector<HTMLInputElement>("#importShareJsonInput"),
         companyName: byId("diagramCompanyName"),
@@ -1541,7 +1539,6 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
           sheet: byId("diagramExportSheet"),
           cancelButton: document.querySelector<HTMLButtonElement>("#diagramExportCancelButton"),
           titleInput: document.querySelector<HTMLInputElement>("#diagramExportTitle"),
-          formatButtons: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-export-format]")),
           ratioButtons: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-export-ratio]")),
           includeInputs: Array.from(document.querySelectorAll<HTMLInputElement>("[data-export-include]")),
           preview: byId("diagramExportPreview"),
@@ -1569,9 +1566,7 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
           void saveCurrentSlot(label);
         },
         notify: showToast,
-        exportShare: () => {
-          void exportShareBundle();
-        },
+        buildShareJson: async () => JSON.stringify(await buildShareBundle()),
         importShare: importShareBundle,
         createShareId: () => createId("share-diagram"),
         stationDemand: (stationIds) => {
@@ -6613,16 +6608,6 @@ async function buildShareBundle(): Promise<GameShareBundle> {
   };
 }
 
-async function exportShareBundle() {
-  try {
-    const bundle = await buildShareBundle();
-    const saved = await saveTextFile(`${safeFilename(getNetworkTitle())}-공유.json`, JSON.stringify(bundle, null, 2), "application/json");
-    showToast(`공유 JSON을 ${saved.location}에 저장했습니다.`);
-  } catch (error) {
-    showError(error instanceof Error ? error.message : "공유 데이터를 만들지 못했습니다.");
-  }
-}
-
 let shareImportInProgress = false;
 
 async function importShareBundle() {
@@ -6638,10 +6623,10 @@ async function importShareBundle() {
   let previousUndoStack = undoStack;
   let previousRedoStack = redoStack;
   try {
-    if (file.size > maxShareFileBytes) throw new Error("공유 JSON은 20MB 이하만 가져올 수 있습니다.");
-    const contents = await file.text();
+    if (file.size > maxShareFileBytes) throw new Error("공유 파일은 20MB 이하만 가져올 수 있습니다.");
+    const contents = await readShareFileContents(file);
     if (metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) throw new Error("공유 파일을 읽는 동안 현재 게임이 변경되었습니다. 다시 가져오세요.");
-    if (contents.length > maxShareFileBytes) throw new Error("공유 JSON이 너무 큽니다.");
+    if (contents.length > maxShareFileBytes) throw new Error("공유 데이터가 너무 큽니다.");
     const parsed: unknown = JSON.parse(contents);
     const validation = validateShareBundle(parsed);
     if (!validation.ok || !validation.bundle) throw new Error(validation.error);
@@ -6669,7 +6654,7 @@ async function importShareBundle() {
     redoStack = [];
     showToast(`공유 데이터를 가져왔습니다 · 계획 ${importedPlans.length}개`);
   } catch (error) {
-    let message = error instanceof Error ? error.message : "공유 JSON을 읽을 수 없습니다.";
+    let message = error instanceof Error ? error.message : "공유 파일을 읽을 수 없습니다.";
     if (before && metaState.current.slotId === slotId && metaState.current.cityId === cityId) {
       // Restore only import-owned domains so elapsed simulation is not rewound.
       constructionState.replacePlans(before.plans ?? []);
@@ -6688,6 +6673,22 @@ async function importShareBundle() {
     shareImportInProgress = false;
     dialog.clearShareImportSelection();
   }
+}
+
+/**
+ * 공유 파일 내용(JSON 문자열). 노선도 PNG면 안에 넣어 둔 공유 데이터를 꺼내고,
+ * 예전에 저장한 공유 JSON 파일은 그대로 읽는다.
+ */
+async function readShareFileContents(file: Pick<File, "text"> & Partial<Pick<File, "arrayBuffer">>) {
+  if (typeof file.arrayBuffer === "function") {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isPng(bytes)) {
+      const embedded = await readShareFromPng(bytes);
+      if (embedded === null) throw new Error("이 이미지에는 노선도 공유 데이터가 없습니다. 노선도에서 저장한 원본 이미지를 골라 주세요.");
+      return embedded;
+    }
+  }
+  return file.text();
 }
 
 function validateShareBundle(value: unknown): { ok: boolean; bundle?: GameShareBundle; error?: string } {

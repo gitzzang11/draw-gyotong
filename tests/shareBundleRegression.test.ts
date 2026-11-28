@@ -8,6 +8,7 @@ import { filterValidPlanConnections } from "../src/domain/planConversion";
 import { copyConstructionPlan } from "../src/domain/planCopy";
 import { stationConstructionCost, transferConstructionCost } from "../src/domain/economyConfig";
 import { maxShareFileBytes, validateSharedGameBundle } from "../src/shareBundle";
+import { isPng, readShareFromPng } from "../src/sharePng";
 import { StateRecoveryCoordinator } from "../src/runtime/stateRecoveryCoordinator";
 
 const sourceText = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
@@ -142,6 +143,15 @@ describe("shared bundle validation", () => {
   });
   it("accepts the valid reference fixture", () => {
     expect(applicationContext(["validateShareBundle"]).validateShareBundle(bundle()).ok).toBe(true);
+  });
+  it("accepts planned-route fields the game writes (train type, extension geometry, branch kind)", () => {
+    const value = bundle();
+    const route = value.routeDesign.plans[0].routes[0] as Record<string, unknown>;
+    Object.assign(route, { trainType: "light", extensionGeometry: "addition", operationKind: "branch" });
+    expect(applicationContext(["validateShareBundle"]).validateShareBundle(value).ok).toBe(true);
+
+    route.trainType = "maglev";
+    expect(applicationContext(["validateShareBundle"]).validateShareBundle(value).ok).toBe(false);
   });
 
   it.each<[string, (value: ShareFixture) => void]>([
@@ -348,7 +358,8 @@ function importContext() {
   };
   const errors: string[] = [];
   const importInput: { files: Array<{ size?: number; text: () => Promise<string> }>; value: string } = { files: [{ text: async () => JSON.stringify(bundle()) }], value: "chosen-file" };
-  const context = applicationContext(["validateShareBundle", "cloneImportedPlan", "recalculatePlan", "importShareBundle"], {
+  const context = applicationContext(["validateShareBundle", "cloneImportedPlan", "recalculatePlan", "readShareFileContents", "importShareBundle"], {
+    isPng, readShareFromPng,
     constructionState, diagramStateOwner, activePlanId: original.id,
     undoStack: [{ marker: "undo-before" }], redoStack: [{ marker: "redo-before" }], maxHistory: 30,
     importShareJsonInput: importInput,

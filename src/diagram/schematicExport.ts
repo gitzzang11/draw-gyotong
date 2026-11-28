@@ -1,10 +1,9 @@
 /**
  * 노선도 내보내기의 비율 계산.
  *
- * 미리보기·PNG·SVG가 같은 상자를 쓰도록 화면과 무관한 순수 계산만 둔다. "screen"은 지금
+ * 미리보기와 PNG가 같은 상자를 쓰도록 화면과 무관한 순수 계산만 둔다. "screen"은 지금
  * 캔버스 비율을 그대로 쓰고, 나머지는 인쇄·공유에 익숙한 고정 비율이다.
  */
-export type DiagramExportFormat = "png" | "svg" | "json";
 export type DiagramExportRatio = "screen" | "wide" | "square" | "a3";
 
 export type DiagramBox = { x: number; y: number; width: number; height: number };

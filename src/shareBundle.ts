@@ -1,4 +1,5 @@
 import type { ConstructionPlan } from "./domain/constructionTypes.ts";
+import { TRAIN_TYPES } from "./domain/trainTypes.ts";
 
 type CityId = ConstructionPlan["cityId"];
 export type DiagramShareStation = { id: string; name: string; routeIds: string[]; position: { x: number; y: number }; transfer: boolean; express: boolean };
@@ -54,12 +55,19 @@ const segment = object({
   riverCrossings: optional(array(object({ id, position: coordinate, mode, cost: number() }))),
   mountainLengthKm: optional(number()), constructionDays: optional(number()),
 });
+const junction = object({ id, targetLineId: id, sourceSegmentId: id, position: geoPoint, splitRatio: number(0, 1), createsStation: boolean, stationBlueprintId: optional(id), status, parentBranchBlueprintId: optional(id) });
+// PlannedRoute(src/domain/constructionTypes.ts)와 같은 칸을 둔다. 칸이 늘면 여기도 늘려야 공유 파일을 불러올 수 있다.
 const route = object({
+  // 기획 단계에서 정한 차종. 없으면 건설 때 기본 차종을 쓴다.
+  trainType: optional(choice(...TRAIN_TYPES)),
   id, name: text(), color, coordinates: array(coordinate, 100000, 2), segments: array(segment), completedSegmentIds: ids,
   expectedCost: number(), constructionDays: number(), expectedDemand: number(), expectedRevenue: number(), transferEffect: number(),
   actualExtension: optional(object({ routeId: id, atStart: boolean })), actualRouteId: optional(id),
-  operationKind: optional(choice("new-line", "extension")), rootLineId: optional(id), targetLineId: optional(id),
+  operationKind: optional(choice("new-line", "extension", "branch")),
+  actualBranch: optional(object({ routeId: id, junction: coordinate, junctionBlueprint: optional(junction) })),
+  rootLineId: optional(id), targetLineId: optional(id),
   parentBlueprintId: optional(id), extensionAtStart: optional(boolean),
+  extensionGeometry: optional(choice("addition")),
   branches: optional(array(object({ branchId: id, junctionNodeId: id, segmentIds: ids }))),
 });
 const entityType = choice("station", "line-endpoint", "blueprint-station", "blueprint-endpoint", "line", "depot-access");
@@ -82,7 +90,7 @@ const plan = object({
   depots: array(object({ id, name: text(), polygon: array(coordinate, 100000, 3), connectedPlannedRouteIds: ids, connectedActualRouteIds: ids, expectedCost: number(), constructionDays: number(), capacity: number(), completed: boolean, actualDepotId: optional(id) })),
   transfers: array(object({ id, stationIds: ids, actualStationIds: optional(ids), expectedEffect: number(), completed: boolean })),
   connections: optional(array(connection)),
-  junctions: optional(array(object({ id, targetLineId: id, sourceSegmentId: id, position: geoPoint, splitRatio: number(0, 1), createsStation: boolean, stationBlueprintId: optional(id), status, parentBranchBlueprintId: optional(id) }))),
+  junctions: optional(array(junction)),
   routePlanningDrafts: optional(array(object({
     id, tool, stage: choice("idle", "selecting-source", "drawing", "selecting-target", "reviewing", "committing", "completed", "cancelled"),
     sourceEntityId: optional(id), sourceLineId: optional(id), sourceBlueprintId: optional(id), targetEntityId: optional(id), targetLineId: optional(id),

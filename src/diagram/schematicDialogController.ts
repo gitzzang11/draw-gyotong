@@ -3,7 +3,7 @@
  *
  * 노선망 상태는 게임(main)이 소유하고, 이 컨트롤러는 노선도 화면 하나의 표면을 맡는다:
  * 배치·SVG 렌더링, 역을 손으로 옮겨 고정하기(핀), 확대·이동, 배경·범례·철도망 정보 설정,
- * SVG 내려받기와 공유 JSON 내보내기·가져오기 버튼. 환경 설정과 손으로 옮긴 위치는 주입받은
+ * 공유 데이터가 든 PNG 저장·공유와 그 이미지 불러오기 버튼. 환경 설정과 손으로 옮긴 위치는 주입받은
  * MetroDiagramStateOwner가 그대로 보관한다(세이브 포함). 저장·토스트·공유 데이터 생성처럼
  * 게임 상태가 필요한 일은 콜백으로 넘긴다.
  */
@@ -18,7 +18,8 @@ import { escapeHtml, lineMarkHtml, lineMarkLabel, prefersDarkText } from "../ui/
 import { formatDate } from "../ui/displayFormatters.ts";
 import { MetroDiagramStateOwner, type DiagramLabelSide, type DiagramPoint } from "../ui/metroDiagramStateOwner.ts";
 import { buildCongestionModel, formatCrowding, summarizeStationDemand, type CongestionModel, type DiagramStationDemandInput } from "./diagramInsights.ts";
-import { diagramExportAspect, diagramExportPixelSize, fitDiagramBoxToAspect, layoutExportLegendRows, type DiagramExportFormat, type DiagramExportRatio } from "./schematicExport.ts";
+import { diagramExportAspect, diagramExportPixelSize, fitDiagramBoxToAspect, layoutExportLegendRows, type DiagramExportRatio } from "./schematicExport.ts";
+import { embedShareInPng } from "../sharePng.ts";
 import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type SchematicPoint, type SchematicStation } from "./schematicLayout.ts";
 import { renderSchematic, renderSchematicTrains, type SchematicRenderResult, type SchematicServiceTrain } from "./schematicRender.ts";
 import { buildSchematicWaterway, type DiagramWaterway } from "./schematicWaterway.ts";
@@ -73,9 +74,7 @@ export type SchematicDialogElements = {
   labelsToggle: HTMLInputElement | null;
   companyToggle: HTMLInputElement | null;
   resetLayoutButton: HTMLButtonElement | null;
-  saveSvgButton: HTMLButtonElement | null;
   fitButton: HTMLButtonElement | null;
-  exportShareButton: HTMLButtonElement | null;
   importShareButton: HTMLButtonElement | null;
   importShareInput: HTMLInputElement | null;
   companyName: HTMLElement | null;
@@ -114,7 +113,6 @@ export type SchematicDialogElements = {
     sheet: HTMLElement | null;
     cancelButton: HTMLButtonElement | null;
     titleInput: HTMLInputElement | null;
-    formatButtons: HTMLButtonElement[];
     ratioButtons: HTMLButtonElement[];
     includeInputs: HTMLInputElement[];
     preview: HTMLElement | null;
@@ -141,7 +139,8 @@ export type SchematicDialogCallbacks = {
   /** 배치를 바꾼 뒤 세이브 슬롯 저장(라벨은 저장 알림에 쓴다) */
   saveSlot: (label: string) => void;
   notify: (message: string) => void;
-  exportShare: () => void;
+  /** PNG 안에 넣을 공유 데이터(공유 묶음 JSON). 이 이미지만 불러오면 배치·계획을 가져온다. */
+  buildShareJson: () => Promise<string>;
   importShare: () => void;
   createShareId: () => string;
   /** 역 카드의 하루 수요(실제 StationDemandState). 없으면 수요 행을 숨긴다. */
@@ -214,7 +213,6 @@ export class SchematicDialogController {
   private currentLayout: SchematicLayout | null = null;
   private currentResult: SchematicRenderResult | null = null;
   private currentCongestion: CongestionModel | null = null;
-  private exportFormat: DiagramExportFormat = "png";
   private exportRatio: DiagramExportRatio = "wide";
   private exportOpen = false;
   private lastTrainRefresh = 0;
@@ -687,18 +685,17 @@ export class SchematicDialogController {
     legend.innerHTML = "";
   }
 
-  private openExportSheet(format: DiagramExportFormat) {
+  private openExportSheet() {
     const elements = this.elements.exportElements;
     if (!elements?.sheet) return;
     this.exportOpen = true;
-    this.exportFormat = format;
     elements.sheet.hidden = false;
     const info = this.callbacks.networkInfo();
     if (elements.titleInput) {
       elements.titleInput.value = info.title;
     }
-    // 제목 칸에 초점을 주면 휴대폰 키보드가 바로 올라와 시트를 가린다. 고른 형식 버튼으로 초점만 옮긴다.
-    const pressed = elements.formatButtons.find((button) => button.dataset?.exportFormat === format) ?? elements.formatButtons[0];
+    // 제목 칸에 초점을 주면 휴대폰 키보드가 바로 올라와 시트를 가린다. 고른 비율 버튼으로 초점만 옮긴다.
+    const pressed = elements.ratioButtons.find((button) => button.dataset?.exportRatio === this.exportRatio) ?? elements.ratioButtons[0];
     if (typeof pressed?.focus === "function") pressed.focus();
     // 처음 연 시트의 포함 항목은 지금 화면의 철도망 정보 표시를 따른다.
     const showInfo = this.callbacks.state.current.showCompanyInfo;
@@ -736,14 +733,11 @@ export class SchematicDialogController {
   private renderExportPreview() {
     const elements = this.elements.exportElements;
     if (!elements || !this.exportOpen) return;
-    for (const button of elements.formatButtons) {
-      button.setAttribute("aria-pressed", String(button.dataset.exportFormat === this.exportFormat));
-    }
     for (const button of elements.ratioButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.exportRatio === this.exportRatio));
     }
     const artifact = this.buildExportArtifact();
-    setText(elements.previewLabel, `미리보기 · ${ratioLabel(this.exportRatio)} · ${formatLabel(this.exportFormat)}`);
+    setText(elements.previewLabel, `미리보기 · ${ratioLabel(this.exportRatio)} · PNG`);
     if (elements.preview) {
       elements.preview.innerHTML = artifact?.markup ?? "";
       const rect = this.elements.svg?.getBoundingClientRect() ?? { width: 16, height: 9 };
@@ -751,10 +745,6 @@ export class SchematicDialogController {
       if (previewStyle) previewStyle.aspectRatio = String(diagramExportAspect(this.exportRatio, rect.width, rect.height));
     }
     setText(elements.sizeNote ?? null, artifact ? `${artifact.width} × ${artifact.height} px` : "");
-    if (elements.saveButton) {
-      elements.saveButton.textContent = this.exportFormat === "png" ? "이미지 저장" : this.exportFormat === "svg" ? "SVG 저장" : "공유 JSON";
-    }
-    if (elements.shareButton) elements.shareButton.hidden = this.exportFormat === "json";
   }
 
   private buildExportArtifact(): { markup: string; width: number; height: number } | null {
@@ -839,26 +829,21 @@ export class SchematicDialogController {
   }
 
   private async saveExport(share: boolean) {
-    if (this.exportFormat === "json") {
-      // JSON은 공유 데이터 생성 경로가 파일 저장까지 맡는다(렌더링된 이미지가 필요 없다).
-      this.closeExportSheet();
-      this.callbacks.exportShare();
-      return;
-    }
     const artifact = this.buildExportArtifact();
     if (!artifact) return;
     const title = this.exportTitle();
     this.setExportBusy(true);
     try {
-      const filename = `${safeFilename(title)}-노선도.${this.exportFormat}`;
-      const mime = this.exportFormat === "svg" ? "image/svg+xml" : "image/png";
-      const blob = this.exportFormat === "svg"
-        ? new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${artifact.markup}`], { type: `${mime};charset=utf-8` })
-        : await this.rasterizePng(artifact.markup, artifact.width, artifact.height);
-      if (!blob) {
-        this.callbacks.notify("이미지를 만들지 못했습니다. 다른 형식을 골라 주세요.");
+      const filename = `${safeFilename(title)}-노선도.png`;
+      const mime = "image/png";
+      const image = await this.rasterizePng(artifact.markup, artifact.width, artifact.height);
+      if (!image) {
+        this.callbacks.notify("이미지를 만들지 못했습니다.");
         return;
       }
+      // 공유 데이터를 PNG 안에 넣어, 이 이미지만 불러오면 배치·계획을 가져올 수 있게 한다.
+      const withShare = await embedShareInPng(new Uint8Array(await image.arrayBuffer()), await this.callbacks.buildShareJson());
+      const blob = new Blob([withShare], { type: mime });
       if (share) {
         const result = await shareBlobFile(filename, blob, mime);
         if (!result.shared) {
@@ -870,7 +855,7 @@ export class SchematicDialogController {
       } else {
         const saved = await saveBlobFile(filename, blob);
         this.closeExportSheet();
-        this.callbacks.notify(`${this.exportFormat.toUpperCase()} 파일을 ${saved.location}에 저장했습니다.`);
+        this.callbacks.notify(`노선도 이미지를 ${saved.location}에 저장했습니다. 이 이미지를 「공유 이미지 불러오기」로 열면 배치를 가져옵니다.`);
       }
     } catch (error) {
       this.callbacks.notify(error instanceof Error ? error.message : "노선도를 저장하지 못했습니다.");
@@ -964,8 +949,6 @@ export class SchematicDialogController {
       this.render();
     });
     elements.resetLayoutButton?.addEventListener("click", () => this.resetLayout());
-    elements.saveSvgButton?.addEventListener("click", () => this.openExportSheet("svg"));
-    elements.exportShareButton?.addEventListener("click", () => this.callbacks.exportShare());
     elements.importShareButton?.addEventListener("click", () => elements.importShareInput?.click());
     elements.importShareInput?.addEventListener("change", () => this.callbacks.importShare());
     for (const button of elements.viewModeButtons ?? []) {
@@ -979,7 +962,7 @@ export class SchematicDialogController {
     elements.editDoneButton?.addEventListener("click", () => this.setEditing(false));
     elements.undoButton?.addEventListener("click", () => this.undoEdit());
     elements.redoButton?.addEventListener("click", () => this.redoEdit());
-    elements.exportButton?.addEventListener("click", () => this.openExportSheet("png"));
+    elements.exportButton?.addEventListener("click", () => this.openExportSheet());
     elements.zoomInButton?.addEventListener("click", () => this.zoomFromCenter(0.72));
     elements.zoomOutButton?.addEventListener("click", () => this.zoomFromCenter(1.38));
     elements.zoomFitButton?.addEventListener("click", () => this.fitView());
@@ -991,15 +974,6 @@ export class SchematicDialogController {
       if ((event as KeyboardEvent).key === "Escape") this.closeExportSheet();
     });
     elements.exportElements?.titleInput?.addEventListener("input", () => this.renderExportPreview());
-    for (const button of elements.exportElements?.formatButtons ?? []) {
-      button.addEventListener("click", () => {
-        const format = button.dataset.exportFormat;
-        if (format === "png" || format === "svg" || format === "json") {
-          this.exportFormat = format;
-          this.renderExportPreview();
-        }
-      });
-    }
     for (const button of elements.exportElements?.ratioButtons ?? []) {
       button.addEventListener("click", () => {
         const ratio = button.dataset.exportRatio;
@@ -1655,12 +1629,6 @@ function ratioLabel(ratio: DiagramExportRatio) {
   if (ratio === "square") return "정사각";
   if (ratio === "a3") return "A3 인쇄";
   return "화면 그대로";
-}
-
-function formatLabel(format: DiagramExportFormat) {
-  if (format === "svg") return "SVG";
-  if (format === "json") return "공유 JSON";
-  return "PNG";
 }
 
 function escapeXmlText(value: string) {
