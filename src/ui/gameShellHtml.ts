@@ -458,10 +458,25 @@ export function getGameShellHtml() {
     </aside>
 
     <section id="diagramScreen" class="dg-workspace game-workspace game-diagram" hidden aria-labelledby="diagramTitle">
-      <header class="dg-workspace__bar">
+      <header class="dg-workspace__bar game-diagram__bar">
         <h2 id="diagramTitle" class="dg-workspace__title">노선도</h2>
         <span id="diagramCompanyName" class="game-workspace__sub game-workspace__title">서울 철도망</span>
         <span class="game-workspace__clock" data-workspace-clock></span>
+        <div class="game-diagram__normal-actions">
+          <div class="dg-seg game-diagram__viewmode" role="group" aria-label="보기 모드">
+            <button type="button" class="dg-seg__item" data-diagram-mode="print" aria-pressed="true">인쇄</button>
+            <button type="button" class="dg-seg__item" data-diagram-mode="congestion" aria-pressed="false">혼잡</button>
+            <button type="button" class="dg-seg__item" data-diagram-mode="demand" aria-pressed="false">수요</button>
+            <button type="button" class="dg-seg__item" data-diagram-mode="service" aria-pressed="false">운행</button>
+          </div>
+          <button id="diagramEditButton" class="dg-btn dg-btn--secondary dg-btn--compact game-diagram__header-edit" type="button" aria-pressed="false">편집</button>
+          <button id="diagramExportButton" class="dg-btn dg-btn--primary dg-btn--compact" type="button">내보내기</button>
+        </div>
+        <div class="game-diagram__header-edit-actions">
+          <button id="diagramUndoButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">↶ 되돌리기</button>
+          <button id="diagramRedoButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">↷ 다시</button>
+          <button id="diagramEditDoneButton" class="dg-btn dg-btn--primary dg-btn--compact" type="button">완료</button>
+        </div>
         <button id="closeDiagramButton" class="dg-icon-btn" type="button" aria-label="노선도 닫고 지도로"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15"/></svg></button>
       </header>
       <div class="game-diagram__body">
@@ -472,42 +487,112 @@ export function getGameShellHtml() {
             <g id="diagramBackgroundLayer"></g>
             <g id="diagramRouteLayer"></g>
             <g id="diagramStationLayer"></g>
+            <g id="diagramTrainLayer"></g>
             <g id="diagramLabelLayer"></g>
             <g id="diagramCompanyLayer"></g>
           </svg>
           <p id="diagramEmptyState" class="game-diagram__empty" hidden><strong>표시할 노선이 없습니다</strong><span>실제 노선과 역을 건설하면 노선도가 자동으로 만들어집니다.</span></p>
+          <label class="game-diagram__search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13 L17 17"/></svg><input id="diagramSearchInput" class="game-diagram__search-input" type="search" placeholder="역 이름 검색" autocomplete="off" /></label>
+          <span id="diagramScaleNote" class="game-diagram__scale-note"></span>
+          <div class="game-diagram__zoom" role="group" aria-label="확대·축소">
+            <button id="diagramZoomInButton" type="button" aria-label="확대">+</button>
+            <button id="diagramZoomOutButton" type="button" aria-label="축소">−</button>
+            <button id="diagramZoomFitButton" type="button" aria-label="전체 보기">전체</button>
+          </div>
         </div>
         <aside class="game-diagram__side" aria-label="노선도 설정">
-          <label class="dg-field"><span class="dg-field__label">표시 노선</span><select id="diagramRouteFilter" class="dg-input"></select></label>
-          <label class="dg-field"><span class="dg-field__label">배경</span><select id="diagramBackgroundSelect" class="dg-input">
-            <option value="theme">지도 테마 따름</option><option value="dark">어두운 바탕</option><option value="light">밝은 바탕</option><option value="blueprint">청사진</option>
-          </select></label>
-          <label class="game-check"><input id="diagramLabelsToggle" type="checkbox" checked /><span>역 이름</span></label>
-          <label class="game-check"><input id="diagramCompanyToggle" type="checkbox" checked /><span>철도망 정보</span></label>
-          <p class="game-inspector__note">역을 끌어 옮기면 그 자리에 고정되고 다른 역은 그대로 있습니다(세이브에 저장, 「자동 재배치」로 되돌림). 빈 곳을 끌면 이동, 휠·두 손가락으로 확대합니다.</p>
-          <div class="game-diagram__actions">
-            <button id="fitDiagramButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">전체 보기</button>
-            <button id="resetDiagramLayoutButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">자동 재배치</button>
+          <div class="game-diagram__sheet-handle" aria-hidden="true"></div>
+          <div class="dg-seg game-diagram__viewmode game-diagram__viewmode--sheet" role="group" aria-label="보기 모드">
+            <button type="button" class="dg-seg__item" data-diagram-mode="print" aria-pressed="true">인쇄</button>
+            <button type="button" class="dg-seg__item" data-diagram-mode="congestion" aria-pressed="false">혼잡</button>
+            <button type="button" class="dg-seg__item" data-diagram-mode="demand" aria-pressed="false">수요</button>
+            <button type="button" class="dg-seg__item" data-diagram-mode="service" aria-pressed="false">운행</button>
           </div>
-          <h3 class="dg-panel__section-label">내보내기</h3>
-          <div class="game-diagram__actions">
-            <button id="saveDiagramSvgButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">SVG 저장</button>
-            <button id="exportShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">공유 JSON</button>
-            <button id="importShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">JSON 가져오기…</button>
+          <section id="diagramStationCard" class="game-diagram__card" hidden></section>
+          <section id="diagramEditPanel" class="game-diagram__edit-panel" hidden></section>
+          <section id="diagramCongestionPanel" class="game-diagram__mode-panel" hidden>
+            <h3 class="dg-panel__section-label">혼잡 구간 · 누르면 그 구간으로</h3>
+            <ol id="diagramCongestionRank" class="game-diagram__rank"></ol>
+          </section>
+          <section id="diagramServicePanel" class="game-diagram__mode-panel" hidden></section>
+          <div id="diagramModeLegend" class="game-diagram__mode-legend" hidden></div>
+          <h3 class="dg-panel__section-label">표시 노선 · 누르면 흐리게</h3>
+          <div id="diagramRouteLegend" class="game-diagram__chips" aria-label="노선 색상과 누르면 흐리게"></div>
+          <div class="game-diagram__sheet-actions">
+            <button id="diagramSheetEditButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">배치 편집</button>
+            <button id="diagramSheetExportButton" class="dg-btn dg-btn--primary dg-btn--compact" type="button">내보내기</button>
           </div>
-          <input id="importShareJsonInput" type="file" accept="application/json,.json" hidden />
-          <h3 class="dg-panel__section-label">범례</h3>
-          <ul class="game-diagram__legend">
-            <!-- 노선도와 같은 기호(src/diagram/schematicRender.ts). 노선 색 자리는 보조 글자색으로 보인다. -->
-            <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14 H26" stroke="currentColor" stroke-width="5"/><circle cx="14" cy="14" r="6" fill="var(--surface-0)" stroke="currentColor" stroke-width="3"/></svg>일반역</li>
-            <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14 H26" stroke="currentColor" stroke-width="5"/><circle cx="14" cy="14" r="6" fill="var(--surface-0)" stroke="currentColor" stroke-width="3"/><circle cx="14" cy="14" r="2.5" fill="var(--text-1)"/></svg>급행 정차역</li>
-            <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="3"/></svg>환승역</li>
-            <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="5" width="18" height="18" rx="2" fill="currentColor"/><text x="14" y="19" text-anchor="middle" font-size="12" font-weight="800" fill="var(--surface-0)">1</text></svg>종착역 노선 표지</li>
-            <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 14 H27" stroke="currentColor" stroke-width="5" stroke-dasharray="7 4"/></svg>공사 중 노선</li>
-          </ul>
-          <div id="diagramRouteLegend" class="game-diagram__routes" aria-label="노선 색상 범례"></div>
+          <details id="diagramSettingsDetails" class="game-diagram__settings" open>
+            <summary class="dg-panel__section-label">설정 · 범례</summary>
+            <label class="dg-field"><span class="dg-field__label">표시 노선</span><select id="diagramRouteFilter" class="dg-input"></select></label>
+            <label class="dg-field"><span class="dg-field__label">배경</span><select id="diagramBackgroundSelect" class="dg-input">
+              <option value="theme">지도 테마 따름</option><option value="dark">어두운 바탕</option><option value="light">밝은 바탕</option><option value="blueprint">청사진</option>
+            </select></label>
+            <div class="game-diagram__checks">
+              <label class="game-check"><input id="diagramLabelsToggle" type="checkbox" checked /><span>역 이름</span></label>
+              <label class="game-check"><input id="diagramCompanyToggle" type="checkbox" checked /><span>철도망 정보</span></label>
+            </div>
+            <p class="game-inspector__note">「편집」을 켜야 역을 옮길 수 있습니다. 옮긴 역은 그 자리에 고정되고 세이브에 저장되며, 「자동 재배치」로 모두 되돌립니다. 빈 곳을 끌면 이동, 휠·두 손가락으로 확대합니다.</p>
+            <div class="game-diagram__actions">
+              <button id="fitDiagramButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">전체 보기</button>
+              <button id="resetDiagramLayoutButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">자동 재배치</button>
+              <button id="saveDiagramSvgButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">SVG 저장</button>
+              <button id="exportShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">공유 JSON</button>
+              <button id="importShareJsonButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">JSON 가져오기…</button>
+            </div>
+            <input id="importShareJsonInput" type="file" accept="application/json,.json" hidden />
+            <h3 class="dg-panel__section-label">범례</h3>
+            <ul class="game-diagram__legend">
+              <!-- 노선도와 같은 기호(src/diagram/schematicRender.ts). 노선 색 자리는 보조 글자색으로 보인다. -->
+              <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14 H26" stroke="currentColor" stroke-width="5"/><circle cx="14" cy="14" r="6" fill="var(--surface-0)" stroke="currentColor" stroke-width="3"/></svg>일반역</li>
+              <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14 H26" stroke="currentColor" stroke-width="5"/><circle cx="14" cy="14" r="6" fill="var(--surface-0)" stroke="currentColor" stroke-width="3"/><circle cx="14" cy="14" r="2.5" fill="var(--text-1)"/></svg>급행 정차역</li>
+              <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="3"/></svg>환승역</li>
+              <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="5" width="18" height="18" rx="2" fill="currentColor"/><text x="14" y="19" text-anchor="middle" font-size="12" font-weight="800" fill="var(--surface-0)">1</text></svg>종착역 노선 표지</li>
+              <li><svg class="game-diagram__symbol" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 14 H27" stroke="currentColor" stroke-width="5" stroke-dasharray="7 4"/></svg>공사 중 노선</li>
+            </ul>
+          </details>
           <p id="diagramStatus" class="game-inspector__note">자동 배치</p>
         </aside>
+      </div>
+      <div id="diagramExportSheet" class="dg-scrim game-diagram__export-scrim" hidden>
+        <div class="game-diagram__export" role="dialog" aria-modal="true" aria-label="노선도 내보내기">
+          <div class="game-diagram__export-preview">
+            <span id="diagramExportPreviewLabel" class="dg-panel__section-label">미리보기</span>
+            <div id="diagramExportPreview" class="game-diagram__export-thumb"></div>
+            <p id="diagramExportSize" class="game-inspector__note"></p>
+            <p class="game-inspector__note">PNG는 갤러리 저장·공유에, SVG는 인쇄·편집에 알맞습니다. 공유 JSON은 다른 세이브의 배치로 옮길 때 씁니다.</p>
+          </div>
+          <div class="game-diagram__export-form">
+            <h3 class="dg-panel__title">노선도 내보내기</h3>
+            <label class="dg-field"><span class="dg-field__label">제목</span><input id="diagramExportTitle" class="dg-input" type="text" /></label>
+            <div class="dg-field"><span class="dg-field__label">형식</span>
+              <div class="dg-seg" role="group" aria-label="내보내기 형식">
+                <button type="button" class="dg-seg__item" data-export-format="png" aria-pressed="true">PNG 이미지</button>
+                <button type="button" class="dg-seg__item" data-export-format="svg" aria-pressed="false">SVG</button>
+                <button type="button" class="dg-seg__item" data-export-format="json" aria-pressed="false">공유 JSON</button>
+              </div>
+            </div>
+            <div class="dg-field"><span class="dg-field__label">비율</span>
+              <div class="dg-seg" role="group" aria-label="내보내기 비율">
+                <button type="button" class="dg-seg__item" data-export-ratio="screen" aria-pressed="false">화면 그대로</button>
+                <button type="button" class="dg-seg__item" data-export-ratio="wide" aria-pressed="true">가로 16:9</button>
+                <button type="button" class="dg-seg__item" data-export-ratio="square" aria-pressed="false">정사각</button>
+                <button type="button" class="dg-seg__item" data-export-ratio="a3" aria-pressed="false">A3 인쇄</button>
+              </div>
+            </div>
+            <div class="game-diagram__export-checks">
+              <label class="game-check"><input type="checkbox" data-export-include="title" checked /><span>제목</span></label>
+              <label class="game-check"><input type="checkbox" data-export-include="legend" checked /><span>노선 범례</span></label>
+              <label class="game-check"><input type="checkbox" data-export-include="date" checked /><span>날짜</span></label>
+              <label class="game-check"><input type="checkbox" data-export-include="water" checked /><span>수계</span></label>
+            </div>
+            <div class="game-diagram__export-actions">
+              <button id="diagramExportCancelButton" class="dg-btn dg-btn--quiet dg-btn--compact" type="button" data-title-close>취소</button>
+              <button id="diagramExportShareButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">공유…</button>
+              <button id="diagramExportSaveButton" class="dg-btn dg-btn--primary dg-btn--compact" type="button">이미지 저장</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 

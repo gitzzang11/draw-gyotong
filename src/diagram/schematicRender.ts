@@ -21,23 +21,65 @@ export type SchematicTheme = {
   grid?: string;
 };
 
+export type SchematicLabelSide = "e" | "w" | "n" | "s" | "ne" | "nw" | "se" | "sw";
+
+export type SchematicServiceTrain = {
+  routeId: string;
+  /** 직통 운행 계통이 지나는 모든 노선. 역 쌍을 포함한 경로를 여기서 찾는다. */
+  routeIds?: readonly string[];
+  fromNodeId: string;
+  toNodeId: string;
+  /** fromNodeId→toNodeId 사이 위치(0~1). 두 역이 같으면 역 위에 선다. */
+  fraction: number;
+  forward: boolean;
+  crowded?: boolean;
+};
+
+export type SchematicEditOptions = {
+  /** 편집 모드인지(끌기 안내·고정 표식·이름 위치를 적용한다) */
+  active?: boolean;
+  /** 지금 고른 역(연한 파란 고리) */
+  selectedId?: string | null;
+  /** 손으로 옮긴 역(편집 모드에서 작은 먹 사각형) */
+  pinnedIds?: ReadonlySet<string>;
+  labelSides?: Record<string, SchematicLabelSide>;
+};
+
 export type SchematicRenderOptions = {
   /** 구간 1칸의 화면 크기 */
   unit: number;
   showNames: boolean;
   /** 손으로 옮기는 중인 역의 임시 위치(단위 좌표) */
   override?: { id: string; point: SchematicPoint } | null;
+  /** 편집 모드 표시(선택 고리·고정 표식·역 이름 위치) */
+  edit?: SchematicEditOptions;
+  /** 구간별 혼잡도(키는 정렬한 `a|b`) */
+  congestion?: { edgeCrowding: ReadonlyMap<string, number> };
+  /** 누르면 흐리게 한 노선(숨기지 않는다) */
+  dimmedLineIds?: ReadonlySet<string>;
+  /** 수요 보기의 역 원 크기(값은 하루 이용 수요) */
+  demand?: { values: ReadonlyMap<string, number>; trends?: ReadonlyMap<string, "rising" | "falling" | "stable"> };
+  /** 운행 보기의 열차 위치(실제 선로 진행률을 역-역 구간 위치로 바꾼 값) */
+  service?: { trains: ReadonlyArray<SchematicServiceTrain> };
+  /** 수요·운행 보기에서 노선을 낮은 대비로 둔다(숨기지 않는다). */
+  lineOpacity?: number;
+  /** false면 역 기호를 포커스·클릭 대상이 아닌 그림으로 그린다(내보내기 미리보기·파일). */
+  interactive?: boolean;
 };
 
 export type SchematicRenderResult = {
   routes: string;
   stations: string;
   labels: string;
+  trains: string;
   /** 그린 내용의 범위(화면 좌표) */
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   /** 역 중심(화면 좌표), 손으로 옮기기·공유에 쓴다 */
   stationPoints: Map<string, SchematicPoint>;
 };
+
+const LABEL_SIDE_INDEX: Record<SchematicLabelSide, number> = { e: 0, w: 1, n: 2, s: 3, ne: 4, nw: 5, se: 6, sw: 7 };
+const CONGESTION_DANGER = "#C8242C";
 
 type Box = { x: number; y: number; width: number; height: number };
 type Segment = { a: SchematicPoint; b: SchematicPoint };
@@ -190,11 +232,55 @@ export function renderSchematic(
   }
   const edgeById = new Map(layout.edges.map((edge) => [edge.id, edge]));
   const edgeOf = (from: string, to: string) => edgeById.get(from < to ? `${from}|${to}` : `${to}|${from}`);
+  const stationPairKey = (left: string, right: string) => (left < right ? `${left}|${right}` : `${right}|${left}`);
+
+  // 꺾임점(bend:)으로 나뉜 그리기 구간을 실제 역-역 구간에 되돌린다.
+  // 혼잡도는 역-역 구간 단위로 오므로, 역 A→꺾임→역 B 조각도 A|B 혼잡도를 찾아야 한다.
+  const edgeStationPair = new Map<string, string>();
+  for (const paths of layout.linePaths.values()) {
+    for (const path of paths) {
+      let fromStation: string | null = null;
+      for (let index = 1; index < path.length; index += 1) {
+        const from = path[index - 1];
+        const to = path[index];
+        if (!layout.bendIds.has(from)) fromStation = from;
+        let toStation: string | null = layout.bendIds.has(to) ? null : to;
+        if (!toStation) {
+          for (let ahead = index + 1; ahead < path.length; ahead += 1) {
+            if (layout.bendIds.has(path[ahead])) continue;
+            toStation = path[ahead];
+            break;
+          }
+        }
+        const edge = edgeOf(from, to);
+        if (edge && fromStation && toStation && fromStation !== toStation) {
+          edgeStationPair.set(edge.id, stationPairKey(fromStation, toStation));
+        }
+      }
+    }
+  }
+
+  const congestionWidth = (line: SchematicLine, edge: SchematicEdge) => {
+    if (!options.congestion || line.status === "building") return LINE_WIDTH;
+    const key = edgeStationPair.get(edge.id) ?? edge.id;
+    const crowding = options.congestion.edgeCrowding.get(key);
+    return crowding === undefined ? LINE_WIDTH : 4 + Math.min(1.8, Math.max(0, crowding)) * 9;
+  };
 
   /** 이 구간에서 노선이 차지하는 나란한 자리(법선 방향 거리, a→b 기준) */
   const offsetFor = (edge: SchematicEdge, lineId: string) => {
     const index = edge.lineIds.indexOf(lineId);
-    return (index - (edge.lineIds.length - 1) / 2) * LINE_GAP;
+    if (!options.congestion) return (index - (edge.lineIds.length - 1) / 2) * LINE_GAP;
+    // 혼잡 보기는 선 굵기가 달라지므로, 케이싱까지 포함한 폭으로 간격을 벌려 같은 회랑의 노선이 겹치지 않게 한다.
+    const extents = edge.lineIds.map((id) => {
+      const line = lineById.get(id);
+      const width = line ? congestionWidth(line, edge) : LINE_WIDTH;
+      return (width + CASING * 2) / 2 + 1;
+    });
+    const total = extents.reduce((sum, value) => sum + value, 0) * 2;
+    let cursor = -total / 2;
+    for (let position = 0; position < index; position += 1) cursor += extents[position] * 2;
+    return cursor + extents[index];
   };
 
   // 8방향이 아닌 구간은 한 번 꺾어 그린다. 꺾는 방법 두 가지 중, 양끝 역에서 다른 구간이 이미 쓰는
@@ -259,8 +345,11 @@ export function renderSchematic(
   const colorPaths: string[] = [];
   const orderedLines = [...lines].filter((line) => layout.linePaths.has(line.id)).sort((left, right) => (layout.lineOrder.get(left.id) ?? 0) - (layout.lineOrder.get(right.id) ?? 0));
   for (const line of orderedLines) {
+    const lineDimmed = options.dimmedLineIds?.has(line.id) ?? false;
+    const lineOpacity = lineDimmed ? 0.18 : options.lineOpacity ?? 1;
     for (const path of layout.linePaths.get(line.id) ?? []) {
       const points: SchematicPoint[] = [];
+      const pieces: Array<{ key: string; crowding?: number; width: number; points: SchematicPoint[] }> = [];
       for (let index = 1; index < path.length; index += 1) {
         const from = path[index - 1];
         const to = path[index];
@@ -290,6 +379,27 @@ export function renderSchematic(
         rememberStationPoint(from, line.id, shifted[0], shifted[1]);
         rememberStationPoint(to, line.id, shifted[shifted.length - 1], shifted[shifted.length - 2]);
         for (let k = 1; k < shifted.length; k += 1) segmentsForLabels.push({ a: shifted[k - 1], b: shifted[k] });
+        if (options.congestion) {
+          // 같은 역-역 구간의 꺾임 조각은 하나의 path로 이어 그린다(꺾임마다 butt 캡이 생겨 선이 끊겨 보이지 않게).
+          const key = edgeStationPair.get(edge.id) ?? edge.id;
+          const crowding = line.status === "building" ? undefined : options.congestion.edgeCrowding.get(key);
+          const lastPiece = pieces.at(-1);
+          if (lastPiece && lastPiece.key === key) {
+            const lastPoint = lastPiece.points[lastPiece.points.length - 1];
+            if (lastPoint.x === shifted[0].x && lastPoint.y === shifted[0].y) lastPiece.points.push(...shifted.slice(1));
+            else {
+              const corner = layout.bendIds.has(from) && lastPiece.points.length >= 2 && shifted.length >= 2
+                ? intersectLines(lastPiece.points[lastPiece.points.length - 2], lastPoint, shifted[0], shifted[1])
+                : null;
+              if (corner) {
+                lastPiece.points[lastPiece.points.length - 1] = corner;
+                lastPiece.points.push(...shifted.slice(1));
+              } else lastPiece.points.push(...shifted);
+            }
+          } else {
+            pieces.push({ key, crowding, width: congestionWidth(line, edge), points: [...shifted] });
+          }
+        }
         const last = points[points.length - 1];
         if (points.length === 0) points.push(...shifted);
         else if (last.x === shifted[0].x && last.y === shifted[0].y) points.push(...shifted.slice(1));
@@ -305,11 +415,26 @@ export function renderSchematic(
         }
       }
       if (points.length < 2) continue;
-      const d = routePathData(points);
       const dash = line.status === "building" ? ` stroke-dasharray="14 8"` : "";
-      // casing과 색 경로는 같은 d를 쓴다(둥글림·끊김 자리가 어긋나면 테두리가 삐져나온다).
-      casingPaths.push(`<path d="${d}" fill="none" stroke="${theme.background}" stroke-width="${LINE_WIDTH + CASING * 2}" stroke-linecap="round" stroke-linejoin="round"/>`);
-      colorPaths.push(`<path class="diagram-route" data-route-id="${escapeXml(line.id)}" d="${d}" fill="none" stroke="${escapeXml(line.color)}" stroke-width="${LINE_WIDTH}" stroke-linecap="butt" stroke-linejoin="round"${dash}/>`);
+      if (options.congestion) {
+        // 케이싱을 모두 먼저 깔고 색은 나중에 그린다. 한 구간씩 케이싱+색을 묶으면 뒤 노선의 케이싱이
+        // 앞 노선의 색을 덮어 같은 회랑에서 색이 사라진다. 정원 초과는 같은 굵기의 빨간 점선 케이싱을
+        // 표면 케이싱 위에 겹쳐, 색만으로 구분하지 않게 한다.
+        for (const piece of pieces) {
+          if (piece.points.length < 2) continue;
+          const segment = routePathData(piece.points);
+          const over = piece.crowding !== undefined && piece.crowding >= 1;
+          const data = piece.crowding === undefined ? "" : ` data-crowding="${Math.round(piece.crowding * 100)}"`;
+          casingPaths.push(`<path d="${segment}" fill="none" stroke="${theme.background}" stroke-width="${round(piece.width + CASING * 2)}" stroke-linecap="butt" stroke-linejoin="round" opacity="${lineOpacity}"/>`);
+          if (over) casingPaths.push(`<path d="${segment}" fill="none" stroke="${CONGESTION_DANGER}" stroke-width="${round(piece.width + CASING * 2)}" stroke-dasharray="5 3" stroke-linecap="butt" stroke-linejoin="round" opacity="${lineOpacity}"/>`);
+          colorPaths.push(`<path class="diagram-route" data-route-id="${escapeXml(line.id)}"${data} d="${segment}" fill="none" stroke="${escapeXml(line.color)}" stroke-width="${round(piece.width)}" stroke-linecap="butt" stroke-linejoin="round"${dash} opacity="${lineOpacity}"/>`);
+        }
+      } else {
+        const d = routePathData(points);
+        // casing과 색 경로는 같은 d를 쓴다(둥글림·끊김 자리가 어긋나면 테두리가 삐져나온다).
+        casingPaths.push(`<path d="${d}" fill="none" stroke="${theme.background}" stroke-width="${LINE_WIDTH + CASING * 2}" stroke-linecap="round" stroke-linejoin="round" opacity="${lineOpacity}"/>`);
+        colorPaths.push(`<path class="diagram-route" data-route-id="${escapeXml(line.id)}" d="${d}" fill="none" stroke="${escapeXml(line.color)}" stroke-width="${LINE_WIDTH}" stroke-linecap="butt" stroke-linejoin="round"${dash} opacity="${lineOpacity}"/>`);
+      }
       // 종착역(경로 양끝): 바깥쪽 방향으로 노선 기호를 둔다.
       const ends: Array<[number, number]> = [[0, 1], [points.length - 1, points.length - 2]];
       for (const [endIndex, innerIndex] of ends) {
@@ -341,6 +466,21 @@ export function renderSchematic(
   const stationPoints = new Map<string, SchematicPoint>();
   const stationRadius = new Map<string, number>();
   const transferShapes = new Map<string, TransferStationShape>();
+  // 끄는 동안 원래 자리(점선 원)와 8방향 안내선을 함께 보여, 손을 떼면 어디로 돌아가는지 알 수 있게 한다.
+  if (options.edit?.active && options.override) {
+    const stationId = options.override.id;
+    const original = layout.positions.get(stationId);
+    const current = center.get(stationId);
+    if (original && current) {
+      const origin = { x: original.x * unit, y: original.y * unit };
+      stationSymbols.push(`<g class="diagram-drag-guides" pointer-events="none">`);
+      for (const [dx, dy] of [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]]) {
+        stationSymbols.push(`<path d="M ${round(current.x)} ${round(current.y)} l ${dx * unit * 1.5} ${dy * unit * 1.5}" fill="none" stroke="#1D5FC2" stroke-width="1.5" stroke-dasharray="4 4"/>`);
+      }
+      stationSymbols.push(`<circle cx="${round(origin.x)}" cy="${round(origin.y)}" r="8" fill="none" stroke="${theme.muted}" stroke-width="2" stroke-dasharray="3 3"/>`);
+      stationSymbols.push(`</g>`);
+    }
+  }
   for (const [stationId] of layout.positions) {
     const station = stationById.get(stationId);
     if (!station) continue;
@@ -363,10 +503,28 @@ export function renderSchematic(
       const color = (anchor && lineById.get(anchor.id)?.color) ?? theme.ink;
       symbol = `<circle cx="${round(point.x)}" cy="${round(point.y)}" r="${radius}" fill="${theme.surface}" stroke="${escapeXml(color)}" stroke-width="3"/>`;
     }
+    const demand = options.demand?.values.get(stationId);
+    if (demand !== undefined && demand > 0) {
+      // 실제 하루 이용 수요의 제곱근으로 원을 키운다(면적이 수요에 비례하고, 작은 역도 보인다).
+      const demandRadius = Math.min(30, 4 + Math.sqrt(demand) / 18);
+      const trend = options.demand?.trends?.get(stationId);
+      stationSymbols.push(`<circle class="diagram-demand" cx="${round(point.x)}" cy="${round(point.y)}" r="${round(demandRadius)}" fill="rgba(21,23,26,.12)" stroke="${theme.ink}" stroke-width="1.5" pointer-events="none"/>`);
+      if (trend && trend !== "stable") {
+        stationSymbols.push(`<text class="diagram-demand-trend" x="${round(point.x + demandRadius - 2)}" y="${round(point.y - demandRadius + 5)}" font-size="13" font-weight="800" fill="${trend === "rising" ? "#1D7F47" : "#C8242C"}" pointer-events="none">${trend === "rising" ? "▲" : "▼"}</text>`);
+      }
+      obstacles.push({ x: point.x - demandRadius, y: point.y - demandRadius, width: demandRadius * 2, height: demandRadius * 2 });
+    }
     const express = station.express ? `<circle cx="${round(point.x)}" cy="${round(point.y)}" r="3" fill="${theme.ink}"/>` : "";
-    stationSymbols.push(`<g class="diagram-station" data-station-id="${escapeXml(stationId)}" role="button" tabindex="0" aria-label="${escapeXml(station.name)} 위치 조정">${symbol}${express}</g>`);
+    const interactive = options.interactive !== false;
+    stationSymbols.push(`<g class="diagram-station" data-station-id="${escapeXml(stationId)}"${interactive ? ` role="button" tabindex="0" aria-label="${escapeXml(station.name)} ${options.edit?.active ? "위치 조정" : "역 정보"}"` : ""}>${symbol}${express}</g>`);
     stationPoints.set(stationId, point);
     stationRadius.set(stationId, radius);
+    if (options.edit?.active && options.edit.pinnedIds?.has(stationId)) {
+      stationSymbols.push(`<rect class="diagram-pinned" x="${round(point.x + 6)}" y="${round(point.y - 14)}" width="8" height="8" fill="${theme.ink}" pointer-events="none"/>`);
+    }
+    if (options.edit?.selectedId === stationId) {
+      stationSymbols.push(`<circle class="diagram-selected" cx="${round(point.x)}" cy="${round(point.y)}" r="17" fill="none" stroke="#1D5FC2" stroke-width="3" pointer-events="none"/>`);
+    }
     obstacles.push(transferShapes.get(stationId)?.bounds ?? { x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2 });
   }
 
@@ -388,7 +546,8 @@ export function renderSchematic(
     terminalMarkDirection.set(end.stationId, end.outward);
     const textColor = luminance(line.color) > 0.45 ? "#15171A" : "#FFFFFF";
     const fontSize = line.label.length > 2 ? 10 : line.label.length > 1 ? 12 : 14;
-    terminalMarks.push(`<g class="diagram-terminal-mark" pointer-events="none"><rect x="${round(box.x)}" y="${round(box.y)}" width="${markSize}" height="${markSize}" rx="2" fill="${escapeXml(line.color)}" stroke="${theme.background}" stroke-width="2"/><text x="${round(cx)}" y="${round(cy + fontSize * 0.36)}" text-anchor="middle" font-size="${fontSize}" font-weight="800" fill="${textColor}">${escapeXml(line.label)}</text></g>`);
+    const dimmed = options.dimmedLineIds?.has(line.id) ? ` opacity="0.18"` : "";
+    terminalMarks.push(`<g class="diagram-terminal-mark" pointer-events="none"${dimmed}><rect x="${round(box.x)}" y="${round(box.y)}" width="${markSize}" height="${markSize}" rx="2" fill="${escapeXml(line.color)}" stroke="${theme.background}" stroke-width="2"/><text x="${round(cx)}" y="${round(cy + fontSize * 0.36)}" text-anchor="middle" font-size="${fontSize}" font-weight="800" fill="${textColor}">${escapeXml(line.label)}</text></g>`);
   }
 
   // ----- 역명 -----
@@ -430,20 +589,24 @@ export function renderSchematic(
         return { index, direction, box: { x, y, width, height } };
       });
       const markDirection = terminalMarkDirection.get(stationId);
-      let best = candidates[0];
-      let bestScore = Number.POSITIVE_INFINITY;
-      for (const candidate of candidates) {
-        let score = candidate.index * 2;
-        // 다른 역명과 바짝 붙으면 한 이름처럼 읽히므로 여백을 두고 잰다.
-        const padded = { x: candidate.box.x - 6, y: candidate.box.y - 4, width: candidate.box.width + 12, height: candidate.box.height + 8 };
-        for (const other of placed) score += boxesOverlap(padded, other) * 8;
-        for (const other of obstacles) score += boxesOverlap(candidate.box, other) * 4;
-        for (const segment of segmentsForLabels) if (segmentHitsBox(segment, candidate.box)) score += 900;
-        // 종착 노선 기호 쪽은 피한다.
-        if (markDirection && candidate.direction.dx * markDirection.x + candidate.direction.dy * markDirection.y > 0.5) score += 1500;
-        if (score < bestScore) {
-          bestScore = score;
-          best = candidate;
+      const chosenSide = options.edit?.labelSides?.[stationId];
+      const chosen = chosenSide ? candidates[LABEL_SIDE_INDEX[chosenSide]] : undefined;
+      let best = chosen ?? candidates[0];
+      if (!chosen) {
+        let bestScore = Number.POSITIVE_INFINITY;
+        for (const candidate of candidates) {
+          let score = candidate.index * 2;
+          // 다른 역명과 바짝 붙으면 한 이름처럼 읽히므로 여백을 두고 잰다.
+          const padded = { x: candidate.box.x - 6, y: candidate.box.y - 4, width: candidate.box.width + 12, height: candidate.box.height + 8 };
+          for (const other of placed) score += boxesOverlap(padded, other) * 8;
+          for (const other of obstacles) score += boxesOverlap(candidate.box, other) * 4;
+          for (const segment of segmentsForLabels) if (segmentHitsBox(segment, candidate.box)) score += 900;
+          // 종착 노선 기호 쪽은 피한다.
+          if (markDirection && candidate.direction.dx * markDirection.x + candidate.direction.dy * markDirection.y > 0.5) score += 1500;
+          if (score < bestScore) {
+            bestScore = score;
+            best = candidate;
+          }
         }
       }
       placed.push(best.box);
@@ -454,6 +617,13 @@ export function renderSchematic(
     }
     obstacles.push(...placed);
   }
+
+  // ----- 열차(운행 보기) -----
+  const trainRender = options.service
+    ? renderSchematicTrains(layout, lines, unit, options.service.trains, theme)
+    : { svg: "", boxes: [] as Box[] };
+  obstacles.push(...trainRender.boxes);
+  const trains = trainRender.svg;
 
   // ----- 범위 -----
   const allBoxes = [...obstacles];
@@ -469,7 +639,120 @@ export function renderSchematic(
     routes: casingPaths.join("") + colorPaths.join(""),
     stations: stationSymbols.join("") + terminalMarks.join(""),
     labels: labels.join(""),
+    trains,
     bounds: Number.isFinite(bounds.minX) ? bounds : { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     stationPoints,
   };
+}
+
+/**
+ * 열차 표식만 다시 그린다(운행 보기 1초 갱신용). 역·노선·라벨·수계를 건드리지 않는다.
+ * 열차는 실제 선로 진행률을 옮긴 역-역 구간 위치를 쓰므로, 역 위에서는 역 좌표에 정확히 선다.
+ */
+export function renderSchematicTrains(
+  layout: SchematicLayout,
+  lines: SchematicLine[],
+  unit: number,
+  trains: readonly SchematicServiceTrain[],
+  theme: SchematicTheme,
+) {
+  const lineById = new Map(lines.map((line) => [line.id, line]));
+  const svg: string[] = [];
+  const boxes: Box[] = [];
+  const pointOf = (id: string) => {
+    const point = layout.positions.get(id);
+    return point ? { x: point.x * unit, y: point.y * unit } : null;
+  };
+  const pathSection = (path: readonly string[], from: string, to: string) => {
+    const fromIndexes = path.flatMap((id, index) => (id === from ? [index] : []));
+    const toIndexes = path.flatMap((id, index) => (id === to ? [index] : []));
+    let best: { start: number; end: number } | null = null;
+    for (const fromIndex of fromIndexes) {
+      for (const toIndex of toIndexes) {
+        if (fromIndex === toIndex) continue;
+        const start = Math.min(fromIndex, toIndex);
+        const end = Math.max(fromIndex, toIndex);
+        if (!best || end - start < best.end - best.start) best = { start, end };
+      }
+    }
+    return best;
+  };
+  const stationTangent = (routeIds: readonly string[], stationId: string, forward: boolean) => {
+    for (const routeId of routeIds) {
+      for (const path of layout.linePaths.get(routeId) ?? []) {
+        const indexes = path.flatMap((id, index) => (id === stationId ? [index] : []));
+        for (const index of indexes) {
+          const neighborIndex = index < path.length - 1 ? index + 1 : index - 1;
+          if (neighborIndex < 0) continue;
+          const stationPoint = pointOf(path[index]);
+          const neighbor = pointOf(path[neighborIndex]);
+          if (!stationPoint || !neighbor) continue;
+          const dx = index < path.length - 1 ? neighbor.x - stationPoint.x : stationPoint.x - neighbor.x;
+          const dy = index < path.length - 1 ? neighbor.y - stationPoint.y : stationPoint.y - neighbor.y;
+          if (Math.hypot(dx, dy) < 1e-6) continue;
+          return {
+            routeId,
+            angle: (Math.atan2(dy, dx) * 180) / Math.PI + (forward ? 0 : 180),
+          };
+        }
+      }
+    }
+    return null;
+  };
+  for (const train of trains) {
+    const routeIds = train.routeIds?.length ? train.routeIds : [train.routeId];
+    let line = lineById.get(train.routeId);
+    const fromPoint = pointOf(train.fromNodeId);
+    const toPoint = pointOf(train.toNodeId);
+    if (!fromPoint || !toPoint) continue;
+    let x = fromPoint.x;
+    let y = fromPoint.y;
+    let angle = 0;
+    if (train.fromNodeId === train.toNodeId) {
+      // 역에 정차한 열차는 마지막/다음 역 쌍의 접선 방향으로 세운다.
+      const tangent = stationTangent(routeIds, train.fromNodeId, train.forward);
+      if (tangent) {
+        line = lineById.get(tangent.routeId) ?? line;
+        angle = tangent.angle;
+      }
+    } else {
+      let section: SchematicPoint[] | null = null;
+      for (const routeId of routeIds) {
+        if (!lineById.has(routeId)) continue;
+        for (const path of layout.linePaths.get(routeId) ?? []) {
+          const found = pathSection(path, train.fromNodeId, train.toNodeId);
+          if (!found) continue;
+          const points = path.slice(found.start, found.end + 1).map(pointOf).filter((point): point is SchematicPoint => Boolean(point));
+          if (points.length < 2) continue;
+          section = path[found.start] === train.fromNodeId ? points : [...points].reverse();
+          line = lineById.get(routeId) ?? line;
+          break;
+        }
+        if (section) break;
+      }
+      if (!section) section = [fromPoint, toPoint];
+      const lengths = [0];
+      for (let index = 1; index < section.length; index += 1) {
+        lengths.push(lengths[index - 1] + Math.hypot(section[index].x - section[index - 1].x, section[index].y - section[index - 1].y));
+      }
+      const total = lengths[lengths.length - 1];
+      const distance = Math.max(0, Math.min(1, train.fraction)) * total;
+      let segment = 1;
+      while (segment < lengths.length - 1 && lengths[segment] < distance) segment += 1;
+      const start = section[segment - 1];
+      const end = section[segment];
+      const span = lengths[segment] - lengths[segment - 1];
+      const t = span > 0 ? (distance - lengths[segment - 1]) / span : 0;
+      x = start.x + (end.x - start.x) * t;
+      y = start.y + (end.y - start.y) * t;
+      angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI + (train.forward ? 0 : 180);
+    }
+    if (!line) continue;
+    svg.push(`<g class="diagram-train" pointer-events="none" transform="translate(${round(x)} ${round(y)}) rotate(${round(angle)})"><rect x="-10" y="-6" width="20" height="12" rx="2" fill="${escapeXml(line.color)}" stroke="${theme.ink}" stroke-width="2"/></g>`);
+    if (train.crowded) {
+      svg.push(`<g class="diagram-train-crowded" pointer-events="none"><path d="M ${round(x)} ${round(y - 25)} l 8 13 h -16 z" fill="#F2BE00" stroke="${theme.ink}" stroke-width="1.5"/><text x="${round(x)}" y="${round(y - 14)}" text-anchor="middle" font-size="9" font-weight="800" fill="${theme.ink}">!</text></g>`);
+    }
+    boxes.push({ x: x - 10, y: y - 10, width: 20, height: 20 });
+  }
+  return { svg: svg.join(""), boxes };
 }

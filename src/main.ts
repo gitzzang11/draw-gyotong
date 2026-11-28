@@ -13,9 +13,10 @@ import { renderOperatingForecastTable } from "./ui/operatingForecastTable.ts";
 import { getGameShellHtml, SCREEN_ORIENTATION_SETTINGS, type ScreenOrientationSetting } from "./ui/gameShellHtml.ts";
 import type { SchematicDialogController, DiagramGraph, DiagramNode, DiagramPath } from "./diagram/schematicDialogController.ts";
 import { schematicDiagramUnit } from "./diagramCanvasUnit.ts";
+import { stationPairAtProgress, type StationPairPosition, type StationProgressEntry } from "./diagram/trainProgress.ts";
 import { LazyInstance } from "./ui/lazyInstance.ts";
 import { SingleFlight } from "./ui/singleFlight.ts";
-import { downloadTextFile, safeFilename } from "./ui/fileDownload.ts";
+import { safeFilename, saveTextFile } from "./ui/fileDownload.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
@@ -1510,11 +1511,46 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
         backgroundLayer: document.querySelector<SVGGElement>("#diagramBackgroundLayer"),
         routeLayer: document.querySelector<SVGGElement>("#diagramRouteLayer"),
         stationLayer: document.querySelector<SVGGElement>("#diagramStationLayer"),
+        trainLayer: document.querySelector<SVGGElement>("#diagramTrainLayer"),
         labelLayer: document.querySelector<SVGGElement>("#diagramLabelLayer"),
         companyLayer: document.querySelector<SVGGElement>("#diagramCompanyLayer"),
         emptyState: byId("diagramEmptyState"),
         status: byId("diagramStatus"),
         routeLegend: byId("diagramRouteLegend"),
+        title: byId("diagramTitle"),
+        viewModeButtons: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-diagram-mode]")),
+        editButton: document.querySelector<HTMLButtonElement>("#diagramEditButton"),
+        sheetEditButton: document.querySelector<HTMLButtonElement>("#diagramSheetEditButton"),
+        editDoneButton: document.querySelector<HTMLButtonElement>("#diagramEditDoneButton"),
+        undoButton: document.querySelector<HTMLButtonElement>("#diagramUndoButton"),
+        redoButton: document.querySelector<HTMLButtonElement>("#diagramRedoButton"),
+        stationCard: byId("diagramStationCard"),
+        editPanel: byId("diagramEditPanel"),
+        congestionPanel: byId("diagramCongestionPanel"),
+        congestionRank: byId("diagramCongestionRank"),
+        servicePanel: byId("diagramServicePanel"),
+        modeLegend: byId("diagramModeLegend"),
+        scaleNote: byId("diagramScaleNote"),
+        settingsDetails: document.querySelector<HTMLDetailsElement>("#diagramSettingsDetails"),
+        searchInput: document.querySelector<HTMLInputElement>("#diagramSearchInput"),
+        zoomInButton: document.querySelector<HTMLButtonElement>("#diagramZoomInButton"),
+        zoomOutButton: document.querySelector<HTMLButtonElement>("#diagramZoomOutButton"),
+        zoomFitButton: document.querySelector<HTMLButtonElement>("#diagramZoomFitButton"),
+        exportButton: document.querySelector<HTMLButtonElement>("#diagramExportButton"),
+        sheetExportButton: document.querySelector<HTMLButtonElement>("#diagramSheetExportButton"),
+        exportElements: {
+          sheet: byId("diagramExportSheet"),
+          cancelButton: document.querySelector<HTMLButtonElement>("#diagramExportCancelButton"),
+          titleInput: document.querySelector<HTMLInputElement>("#diagramExportTitle"),
+          formatButtons: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-export-format]")),
+          ratioButtons: Array.from(document.querySelectorAll<HTMLButtonElement>("[data-export-ratio]")),
+          includeInputs: Array.from(document.querySelectorAll<HTMLInputElement>("[data-export-include]")),
+          preview: byId("diagramExportPreview"),
+          previewLabel: byId("diagramExportPreviewLabel"),
+          sizeNote: byId("diagramExportSize"),
+          saveButton: document.querySelector<HTMLButtonElement>("#diagramExportSaveButton"),
+          shareButton: document.querySelector<HTMLButtonElement>("#diagramExportShareButton"),
+        },
       },
       {
         state: diagramStateOwner,
@@ -1539,6 +1575,27 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
         },
         importShare: importShareBundle,
         createShareId: () => createId("share-diagram"),
+        stationDemand: (stationIds) => {
+          const wanted = new Set(stationIds);
+          return demandState.stationDemandStates
+            .filter((state) => wanted.has(state.stationId))
+            .map((state) => ({
+              stationId: state.stationId,
+              realizedDemand: state.realizedDemand,
+              previousRealizedDemand: state.previousRealizedDemand,
+              potentialDemand: state.potentialDemand,
+              trend: state.trend,
+            }));
+        },
+        segmentCongestion: () => congestionRuntimeState.segmentCongestion,
+        routeHeadway: (routeId) => calculateRouteOperation(routeId).headwayMin,
+        trainPositions: () => collectDiagramTrains(),
+        focusStation: (stationId, openInfo) => {
+          focusStationOnMap(stationId, openInfo);
+        },
+        knownDiagramNodeIds: () => new Set(networkState.stations.map((station) => (
+          station.transferGroupId ? `transfer:${station.transferGroupId}` : station.id
+        ))),
       },
     );
   },
@@ -6560,7 +6617,8 @@ async function buildShareBundle(): Promise<GameShareBundle> {
 async function exportShareBundle() {
   try {
     const bundle = await buildShareBundle();
-    downloadTextFile(`${safeFilename(getNetworkTitle())}-공유.json`, JSON.stringify(bundle, null, 2), "application/json");
+    const saved = await saveTextFile(`${safeFilename(getNetworkTitle())}-공유.json`, JSON.stringify(bundle, null, 2), "application/json");
+    showToast(`공유 JSON을 ${saved.location}에 저장했습니다.`);
   } catch (error) {
     showError(error instanceof Error ? error.message : "공유 데이터를 만들지 못했습니다.");
   }
@@ -8940,11 +8998,67 @@ function leafletDistanceMeters(from: [number, number], to: [number, number]) {
   return map.distance(L.latLng(from[0], from[1]), L.latLng(to[0], to[1]));
 }
 
-function reconcileMapTrains() {
-  mapLayers.setVisible("trains", map.getZoom() >= 14);
-  if (performance.now() < trainInteractionLockedUntil) return;
+type VisibleServiceTrain = {
+  service: OperatingService;
+  ownerRoute: RouteLine;
+  operation: ReturnType<typeof getOperatingServiceOperation>;
+  displayedTrain: { fleet: TrainFleet; setNumber: number };
+  geometry: TrainPathGeometry;
+  index: number;
+  progress: number;
+  circular: boolean;
+  forward: boolean;
+  travelProgress: number;
+  position: LatLng;
+  nearStation: boolean;
+  crowded: boolean;
+  stationPair: StationPairPosition | null;
+};
 
-  const trainEntities: TrainRenderEntity[] = [];
+type ServiceStationProgressCacheEntry = {
+  pathCoordinates: OperatingService["pathCoordinates"];
+  stationsToken: unknown;
+  stationIdsKey: string;
+  entries: StationProgressEntry[];
+};
+
+const serviceStationProgressCache = new Map<string, ServiceStationProgressCacheEntry>();
+
+/** 서비스 경로 위 역 진행률. 경로·역 목록·역 좌표가 그대로면 다시 투영하지 않는다. */
+function getServiceStationProgress(service: OperatingService) {
+  const stationIdsKey = service.stationIds.join("\u0000");
+  const cached = serviceStationProgressCache.get(service.id);
+  if (
+    cached
+    && cached.pathCoordinates === service.pathCoordinates
+    && cached.stationsToken === networkState.stations
+    && cached.stationIdsKey === stationIdsKey
+  ) return cached.entries;
+  const path = service.pathCoordinates.map(([latitude, longitude]) => L.latLng(latitude, longitude));
+  const entries: StationProgressEntry[] = [];
+  for (const stationId of service.stationIds) {
+    const station = networkState.stations.find((candidate) => candidate.id === stationId);
+    if (!station) continue;
+    const projection = projectLatLngToDiagramPath(L.latLng(station.position[0], station.position[1]), path);
+    if (projection.distance <= 650) entries.push({ stationId, progress: projection.progress });
+  }
+  entries.sort((left, right) => left.progress - right.progress || left.stationId.localeCompare(right.stationId));
+  // 순환선은 마지막 역에서 첫 역으로 돌아가는 구간이 있어, 첫 역을 경로 끝(1)에도 한 번 둔다.
+  if (entries.length > 0 && service.pathCoordinates.length > 2 && coordinatesEqual(service.pathCoordinates[0], service.pathCoordinates.at(-1)!)) {
+    const first = entries[0];
+    if (first.progress < 0.01 && entries.at(-1)?.progress !== 1) entries.push({ stationId: first.stationId, progress: 1 });
+  }
+  serviceStationProgressCache.set(service.id, {
+    pathCoordinates: service.pathCoordinates,
+    stationsToken: networkState.stations,
+    stationIdsKey,
+    entries,
+  });
+  return entries;
+}
+
+/** 지도와 노선도가 같은 열차 위치 계산을 쓰도록 한 번만 훑는다. */
+function forEachVisibleServiceTrain(visit: (train: VisibleServiceTrain) => void, includeStationPair = false) {
   const maxVisiblePerService = settings.performanceMode === "battery" ? 8 : 18;
   for (const service of operationsState.services) {
     const ownerRoute = networkState.routes.find((route) => route.id === service.ownerRouteId);
@@ -8969,6 +9083,7 @@ function reconcileMapTrains() {
       stationsToken: networkState.stations,
       resolveStationPosition: findStationPosition,
     });
+    const stationProgress = includeStationPair ? getServiceStationProgress(service) : null;
     for (let index = 0; index < displaySets; index += 1) {
       const displayedTrain = displayedFleetSets[index];
       if (!displayedTrain) continue;
@@ -8979,41 +9094,101 @@ function reconcileMapTrains() {
       const forward = loopPosition?.forward ?? progress <= 0.5;
       const travelProgress = loopPosition?.progress ?? (progress <= 0.5 ? progress * 2 : (1 - progress) * 2);
       const [latitude, longitude] = pointAtProgress(geometry, travelProgress);
-      const position = L.latLng(latitude, longitude);
       const nearStation = stationNearProgress(geometry, travelProgress, leafletDistanceMeters);
-      const key = `${service.id}:${displayedTrain.fleet.id}:${displayedTrain.setNumber}`;
-      trainHitTargets.set(key, {
-        key,
-        routeId: ownerRoute.id,
-        fleetId: displayedTrain.fleet.id,
-        setNumber: displayedTrain.setNumber,
-        label: `${service.name} ${displayedTrain.setNumber}편성`,
-        position: [position.lat, position.lng],
-        serviceId: service.id,
-        state: !circular && (progress < 0.02 || Math.abs(progress - 0.5) < 0.02) ? "turning" : nearStation ? "stopped" : "running",
+      let stationPair = stationProgress ? stationPairAtProgress(stationProgress, travelProgress) : null;
+      if (nearStation && stationProgress && stationProgress.length > 0) {
+        // 지도에서 역에 정차한 열차는 다이어그램에서도 그 역 위에 정확히 선다.
+        const nearest = stationProgress.reduce((best, entry) => (
+          Math.abs(entry.progress - travelProgress) < Math.abs(best.progress - travelProgress) ? entry : best
+        ));
+        stationPair = { fromStationId: nearest.stationId, toStationId: nearest.stationId, fraction: 0 };
+      }
+      visit({
+        service,
+        ownerRoute,
+        operation,
+        displayedTrain,
+        geometry,
+        index,
+        progress,
+        circular,
         forward,
         travelProgress,
-        path: service.pathCoordinates,
-        stopStationIds: operation.stopStationIds,
-      });
-      trainEntities.push({
-        id: key,
-        position: [position.lat, position.lng],
-        color: ownerRoute.color,
-        serviceKind: "local",
-        label: `${service.name} ${displayedTrain.setNumber}편성 열차`,
-        title: `${service.name} · ${displayedTrain.fleet.cars}량 ${displayedTrain.setNumber}편성`,
-        state: !circular && (progress < 0.02 || Math.abs(progress - 0.5) < 0.02) ? "turning" : nearStation ? "stopped" : "running",
-        ...trainSymbolFields(ownerRoute, position, pointAhead(geometry, travelProgress, forward), displayedTrain.fleet.cars),
+        position: L.latLng(latitude, longitude),
+        nearStation,
+        crowded: isRouteCrowdedCached(ownerRoute.id),
+        stationPair,
       });
     }
   }
+}
+
+function reconcileMapTrains() {
+  mapLayers.setVisible("trains", map.getZoom() >= 14);
+  if (performance.now() < trainInteractionLockedUntil) return;
+
+  const trainEntities: TrainRenderEntity[] = [];
+  forEachVisibleServiceTrain((train) => {
+    const { service, ownerRoute, operation, displayedTrain, progress, circular, forward, travelProgress, position, nearStation } = train;
+    const key = `${service.id}:${displayedTrain.fleet.id}:${displayedTrain.setNumber}`;
+    const state = !circular && (progress < 0.02 || Math.abs(progress - 0.5) < 0.02) ? "turning" : nearStation ? "stopped" : "running";
+    trainHitTargets.set(key, {
+      key,
+      routeId: ownerRoute.id,
+      fleetId: displayedTrain.fleet.id,
+      setNumber: displayedTrain.setNumber,
+      label: `${service.name} ${displayedTrain.setNumber}편성`,
+      position: [position.lat, position.lng],
+      serviceId: service.id,
+      state,
+      forward,
+      travelProgress,
+      path: service.pathCoordinates,
+      stopStationIds: operation.stopStationIds,
+    });
+    trainEntities.push({
+      id: key,
+      position: [position.lat, position.lng],
+      color: ownerRoute.color,
+      serviceKind: "local",
+      label: `${service.name} ${displayedTrain.setNumber}편성 열차`,
+      title: `${service.name} · ${displayedTrain.fleet.cars}량 ${displayedTrain.setNumber}편성`,
+      state,
+      ...trainSymbolFields(ownerRoute, position, pointAhead(train.geometry, travelProgress, forward), displayedTrain.fleet.cars),
+    });
+  });
   const visibleKeys = new Set(trainEntities.map((entity) => entity.id));
   trainRenderer.reconcileEntities(trainEntities, { cull: !trainViewportZooming });
   for (const key of trainHitTargets.keys()) {
     if (!visibleKeys.has(key)) trainHitTargets.delete(key);
   }
   refreshTrainInfoIfOpen();
+}
+
+/** 노선도 운행 보기에 넘길 열차 위치. 지도와 같은 진행률을 역-역 구간 위치로 바꿔 넘긴다. */
+function collectDiagramTrains() {
+  const trains: Array<{
+    routeId: string;
+    routeIds: readonly string[];
+    fromStationId: string;
+    toStationId: string;
+    fraction: number;
+    forward: boolean;
+    crowded: boolean;
+  }> = [];
+  forEachVisibleServiceTrain((train) => {
+    if (!train.stationPair) return;
+    trains.push({
+      routeId: train.ownerRoute.id,
+      routeIds: train.service.routeIds,
+      fromStationId: train.stationPair.fromStationId,
+      toStationId: train.stationPair.toStationId,
+      fraction: train.stationPair.fraction,
+      forward: train.forward,
+      crowded: train.crowded,
+    });
+  }, true);
+  return trains;
 }
 
 // 지도를 끌거나 확대하면 화면에 새로 들어온 열차를 같은 프레임에 맞춘다.
@@ -12208,6 +12383,7 @@ function updateGameClockHud() {
     `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`,
   );
   syncWorkspaceClocks();
+  diagramDialogLoader.current?.refreshTrainsIfOpen();
 }
 
 /** 열린 전체 화면 제목 띠에 지도 HUD와 같은 시간·재생 상태를 적는다. */

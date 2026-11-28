@@ -55,6 +55,7 @@ type ManualAnalysisState = {
 type ManualDiagramState = {
   autoPositions: Record<string, { x: number; y: number }>;
   manualPositions: Record<string, { x: number; y: number }>;
+  labelSides: Record<string, "e" | "w" | "n" | "s" | "ne" | "nw" | "se" | "sw">;
   background: "light";
   showStationNames: boolean;
   showCompanyInfo: boolean;
@@ -181,6 +182,7 @@ export function createManualVerificationState(now = Date.now()): ManualVerificat
     diagramState: {
       autoPositions: {},
       manualPositions: {},
+      labelSides: {},
       background: "light",
       showStationNames: true,
       showCompanyInfo: true,

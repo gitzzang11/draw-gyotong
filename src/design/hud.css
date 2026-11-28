@@ -854,8 +854,124 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-diagram__legend li { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; }
 .game-diagram__symbol { width: 24px; height: 24px; flex: none; color: var(--text-2); }
 .game-diagram__routes { display: grid; }
+
+/* 보기 모드 · 편집 · 내보내기 (시안 A–E) */
+.game-diagram [hidden] { display: none !important; }
+.game-diagram__bar { gap: var(--space-2); }
+.game-diagram__bar .dg-btn--secondary { background: transparent; color: var(--invert-fg); border-color: var(--invert-fg); }
+.game-diagram__bar .dg-btn--primary { background: var(--invert-fg); color: var(--invert-bg); border-color: var(--invert-fg); }
+.game-diagram__bar .dg-seg { border-color: var(--invert-fg); }
+.game-diagram__bar .dg-seg__item { background: transparent; color: var(--invert-fg); }
+.game-diagram__bar .dg-seg__item[aria-pressed="true"] { background: var(--invert-fg); color: var(--invert-bg); }
+.game-diagram__normal-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+.game-diagram__header-edit-actions { display: none; align-items: center; gap: var(--space-1); margin-left: auto; }
+.game-diagram--editing .game-diagram__normal-actions { display: none; }
+.game-diagram--editing .game-diagram__header-edit-actions { display: flex; }
+.game-diagram--editing .game-diagram__bar { border-bottom-color: var(--signal-caution); }
+.game-diagram__viewmode { flex: none; }
+.game-diagram__viewmode .dg-seg__item { padding: 0 var(--space-2); }
+.game-diagram__viewmode--sheet { display: none; }
+
+/* 캔버스 위 도구 */
+.game-diagram__search { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; width: min(220px, calc(100% - 20px)); min-height: 38px; padding: 0 10px; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); color: var(--text-3); }
+.game-diagram__search svg { width: 16px; height: 16px; flex: none; color: var(--text-1); }
+.game-diagram__search-input { min-width: 0; flex: 1; border: 0; background: transparent; color: var(--text-1); font: var(--type-label); }
+.game-diagram__search-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.game-diagram__scale-note { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 78px); padding: 4px 8px; border: var(--line-hair) solid var(--rule); background: var(--surface-0); color: var(--text-2); font: var(--type-label); }
+.game-diagram__scale-note:empty { display: none; }
+.game-diagram__zoom { position: absolute; right: 10px; bottom: 10px; display: grid; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); }
+.game-diagram__zoom button { width: 44px; height: 40px; border: 0; border-bottom: var(--line-hair) solid var(--rule); background: transparent; color: var(--text-1); font-weight: 800; cursor: pointer; }
+.game-diagram__zoom button:last-child { border-bottom: 0; font-size: 11px; }
+
+/* 노선 칩 · 혼잡 순위 · 역 카드 */
+.game-diagram__chips { display: grid; gap: 4px; }
+.game-diagram__chip { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); color: var(--text-1); font: var(--type-label); text-align: left; cursor: pointer; }
+.game-diagram__chip[aria-pressed="false"] { border-color: var(--rule); color: var(--text-3); text-decoration: line-through; }
+.game-diagram__chip--static { cursor: default; }
+.game-diagram__chip-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-diagram__chip-state { flex: none; color: var(--text-2); font-size: 11px; font-weight: 700; }
+.game-diagram__mode-panel { display: grid; gap: var(--space-1); }
+.game-diagram__rank { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.game-diagram__rank li { border-top: var(--line-hair) solid var(--rule); }
+.game-diagram__rank-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--text-1); font: var(--type-label); text-align: left; cursor: pointer; }
+.game-diagram__rank-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-diagram__rank-row b { font-weight: 800; }
+.game-diagram__over { color: var(--signal-danger); }
+.game-diagram__rank-empty { padding: var(--space-2) 0; color: var(--text-2); font: var(--type-label); }
+.game-diagram__mode-legend { display: grid; gap: 2px; }
+.game-diagram__mode-legend ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.game-diagram__mode-legend li { display: flex; align-items: center; gap: var(--space-2); min-height: 26px; font: var(--type-label); color: var(--text-2); }
+.game-diagram__mode-legend svg { width: 28px; height: 22px; flex: none; }
+.game-diagram__service-chips { display: grid; gap: 4px; }
+.game-diagram__card { display: grid; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); }
+.game-diagram__card-band { display: flex; height: 8px; }
+.game-diagram__card-band i { flex: 1; }
+.game-diagram__card-head { display: grid; gap: 4px; padding: 8px 10px 6px; border-bottom: var(--line-hair) solid var(--rule); }
+.game-diagram__card-name { font: var(--type-display); font-size: 22px; line-height: 28px; }
+.game-diagram__card-lines { display: flex; align-items: center; gap: 4px; color: var(--text-2); font: var(--type-label); }
+.game-diagram__card-row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: var(--line-hair) solid var(--rule); font: var(--type-label); }
+.game-diagram__card-row > span:first-child { color: var(--text-2); }
+.game-diagram__card-row b { font-weight: 800; text-align: right; }
+.game-diagram__trend { font-weight: 800; }
+.game-diagram__trend--rising { color: var(--signal-ok); }
+.game-diagram__trend--falling { color: var(--signal-danger); }
+.game-diagram__card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; }
+
+/* 배치 편집 */
+.game-diagram__edit-panel { display: grid; gap: var(--space-1); }
+.game-diagram__edit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.game-diagram__dirpick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; max-width: 150px; }
+.game-diagram__dirpick button { min-height: 36px; border: var(--line-hair) solid var(--rule); background: var(--surface-0); color: var(--text-1); font-weight: 800; cursor: pointer; }
+.game-diagram__dirpick button[aria-pressed="true"] { background: var(--invert-bg); color: var(--invert-fg); }
+.game-diagram__pinlist { margin: 0; padding: 0; list-style: none; }
+.game-diagram__pinlist li { display: flex; align-items: center; justify-content: space-between; min-height: 34px; border-top: var(--line-hair) solid var(--rule); font: var(--type-label); }
+.game-diagram__pinlist button { min-height: 30px; border: 0; background: transparent; color: var(--signal-info); font: var(--type-label); font-weight: 700; cursor: pointer; }
+.game-diagram__checks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.game-diagram__settings { display: grid; gap: var(--space-2); }
+.game-diagram__settings > summary { cursor: pointer; }
+.game-diagram__sheet-handle { display: none; }
+.game-diagram__sheet-actions { display: none; }
+
+/* 내보내기 시트 */
+.game-diagram__export-scrim { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; padding: var(--space-3); background: rgba(21, 23, 26, .45); }
+.game-diagram__export { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); width: min(680px, 100%); max-height: 100%; overflow: auto; border: var(--line-strong) solid var(--edge); border-top: 6px solid var(--text-1); background: var(--surface-0); }
+.game-diagram__export-preview { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-3); border-right: var(--line-hair) solid var(--rule); }
+.game-diagram__export-thumb { aspect-ratio: 16 / 9; overflow: hidden; border: var(--line-hair) solid var(--rule); background: #FFFFFF; }
+.game-diagram__export-thumb svg { display: block; width: 100%; height: 100%; }
+.game-diagram__export-form { display: grid; align-content: start; gap: var(--space-2); padding: var(--space-3); }
+.game-diagram__export-form h3 { margin: 0; }
+.game-diagram__export-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.game-diagram__export-actions { display: flex; justify-content: flex-end; gap: var(--space-1); margin-top: var(--space-1); }
+
 @media (max-width: 719px) {
   .game-diagram__body { grid-template-columns: minmax(0, 1fr) 196px; }
+  .game-diagram__viewmode .dg-seg__item { min-width: 0; padding: 0 6px; }
+  .game-diagram__header-edit { padding: 0 8px; }
+}
+
+@media (max-width: 719px) and (orientation: landscape) {
+  .game-diagram__bar .game-workspace__sub { display: none; }
+}
+
+@media (orientation: portrait) {
+  /* 세로: 설정 열을 화면 아래 낮은 시트로 내려 노선도가 화면 대부분을 쓴다. */
+  .game-diagram__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .game-diagram__side { max-height: min(250px, 32dvh); gap: var(--space-1); overflow-y: auto; padding: var(--space-2) var(--edge-inset-right) max(var(--space-2), env(safe-area-inset-bottom)) var(--edge-inset-left); border-left: 0; border-top: 3px solid var(--text-1); }
+  .game-diagram__viewmode { display: none; }
+  .game-diagram__viewmode--sheet { display: flex; width: 100%; margin: 0 auto; }
+  .game-diagram__viewmode--sheet .dg-seg__item { flex: 1; min-height: 40px; }
+  .game-diagram__sheet-handle { display: block; width: 44px; height: 4px; margin: 0 auto 2px; background: var(--rule); }
+  .game-diagram__header-edit { display: none; }
+  .game-diagram--editing .game-workspace__clock { display: none; }
+  .game-diagram__chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .game-diagram__service-chips { display: flex; gap: 6px; overflow-x: auto; }
+  .game-diagram__chip { width: auto; flex: none; min-height: 40px; }
+  .game-diagram__sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-1); }
+  .game-diagram__search { right: 10px; width: auto; }
+  .game-diagram__scale-note { bottom: 54px; }
+  .game-diagram__export { grid-template-columns: minmax(0, 1fr); }
+  .game-diagram__export-preview { border-right: 0; border-bottom: var(--line-hair) solid var(--rule); }
+  .game-diagram__export-thumb { max-height: 160px; }
 }
 
 /* ===== 운영 분석 (뉴스와 같은 집계 열 + 목록 배치) ===== */
@@ -1170,4 +1286,9 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
   .game-title__sheet:not([hidden]) { animation: dg-in-up var(--dur-panel) var(--ease-out); }
   .game-title__sheet.is-leaving { animation: dg-out-down var(--dur-exit) var(--ease-out) forwards; }
 }
+/* 노선도 세로 시트는 위의 공통 세로 규칙(42dvh)보다 낮게 둔다(시안 E). */
+@media (orientation: portrait) {
+  .game-diagram__side { max-height: min(250px, 32dvh); border-top: 3px solid var(--text-1); }
+}
+
 @keyframes game-rail-modes-open-up { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }

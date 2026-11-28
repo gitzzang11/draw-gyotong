@@ -35,6 +35,7 @@ describe("MetroDiagramStateOwner", () => {
     expect(owner.current).toEqual({
       autoPositions: {},
       manualPositions: {},
+      labelSides: {},
       background: "theme",
       showStationNames: false,
       showCompanyInfo: false,
@@ -56,6 +57,33 @@ describe("MetroDiagramStateOwner", () => {
       networkSignature: "n",
     });
     expect(owner.current).toMatchObject({ autoPositions: {}, manualPositions: {}, background: "blueprint", layoutVersion: 4 });
+  });
+
+  it("persists per-station label sides and clears them back to automatic", () => {
+    const owner = new MetroDiagramStateOwner();
+    owner.setLabelSide("station-1", "ne");
+    owner.setLabelSide("station-2", "s");
+
+    expect(owner.current.labelSides).toEqual({ "station-1": "ne", "station-2": "s" });
+
+    owner.setLabelSide("station-1", null);
+    expect(owner.current.labelSides).toEqual({ "station-2": "s" });
+
+    owner.replaceLabelSides({ "station-3": "w" });
+    expect(owner.current.labelSides).toEqual({ "station-3": "w" });
+  });
+
+  it("prunes only edit entries for stations that no longer exist", () => {
+    const owner = new MetroDiagramStateOwner();
+    owner.updateLayout({}, { keep: { x: 1, y: 2 }, ghost: { x: 3, y: 4 } }, "network");
+    owner.setLabelSide("keep", "n");
+    owner.setLabelSide("ghost", "s");
+
+    owner.pruneEditEntries(new Set(["keep"]));
+
+    expect(owner.current.manualPositions).toEqual({ keep: { x: 1, y: 2 } });
+    expect(owner.current.labelSides).toEqual({ keep: "n" });
+    expect(owner.current.networkSignature).toBe("network");
   });
 
   it("removes invalid diagram nodes without changing other saved settings", () => {
