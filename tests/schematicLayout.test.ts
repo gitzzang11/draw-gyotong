@@ -193,7 +193,7 @@ describe("schematic render", () => {
 describe("schematic waterway", () => {
   const pathPoints = (path: string) => path.split(/(?=M)/).map((part) => [...part.matchAll(/[ML] (-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)] as const));
 
-  it("draws every mapped river, lake and the sea of the city in octilinear shapes", () => {
+  it("draws the city's major rivers and the sea in octilinear shapes", () => {
     // 부산 도심을 지나는 노선: 서면 → 부산역 → 남포, 서면 → 광안 → 해운대
     const stations = [
       station("seomyeon", 35.1578, 129.06), station("busanStation", 35.1149, 129.0397), station("nampo", 35.0977, 129.035),
@@ -204,11 +204,11 @@ describe("schematic waterway", () => {
     const options = { layout, stations, unit: 64, background: "blueprint" } as const;
     const water = buildSchematicWaterway({ ...options, cityId: "busan" })!;
 
-    expect(water.bands.length).toBeGreaterThan(10);
+    // 주요 하천만 그린다(작은 지류는 빼서 노선도가 어지럽지 않게).
+    expect(new Set(water.bands.map((band) => band.name))).toEqual(new Set(["낙동강", "서낙동강", "수영강", "온천천"]));
     expect(water.bands.find((band) => band.name === "낙동강")?.width).toBe(36);
     expect(water.bands.find((band) => band.name === "수영강")?.width).toBe(14);
-    expect(water.areas.some((area) => area.kind === "sea")).toBe(true);
-    expect(water.areas.some((area) => area.kind === "lake")).toBe(true);
+    expect(water.areas.map((area) => area.kind)).toEqual(["sea"]);
     expect(water.color).toBe("#254A65");
     for (const path of [...water.bands.map((band) => band.path), ...water.areas.map((area) => area.path)]) {
       expect(path).not.toMatch(/NaN|Infinity/);

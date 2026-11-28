@@ -23,8 +23,21 @@ const ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
+/** 노선도에 그리는 주요 하천(도시를 읽는 데 필요한 강만, 작은 지류는 노선도를 어지럽힌다) */
+const MAJOR_RIVERS = {
+  seoul: ["한강", "중랑천", "안양천", "탄천"],
+  busan: ["낙동강", "서낙동강", "수영강", "온천천"],
+  daejeon: ["금강", "갑천", "유등천", "대전천"],
+  gwangju: ["영산강", "황룡강", "광주천"],
+};
+/** 노선도에 그리는 주요 호수(도시 지도에서 랜드마크로 읽히는 것만) */
+const MAJOR_LAKES = {
+  seoul: [],
+  busan: [],
+  daejeon: ["대청호"],
+  gwangju: [],
+};
 const MIN_RIVER_KM = 2;
-const MIN_UNNAMED_RIVER_KM = 3;
 const MIN_LAKE_KM2 = 0.15;
 const LARGE_RIVER_AREA_KM2 = 2;
 const RIVER_TOLERANCE_M = 60;
@@ -322,9 +335,10 @@ async function buildCity(cityId, [[south, west], [north, east]]) {
   const rivers = [];
   for (const [groupKey, lines] of groups) {
     const name = groupKey.startsWith("way:") ? "" : groupKey;
+    if (!MAJOR_RIVERS[cityId].includes(name)) continue;
     const parts = mergeLines(lines, false).flatMap((line) => clipLine(line, bounds));
     const total = parts.reduce((sum, part) => sum + lengthKm(part, toPlane), 0);
-    if (total < (name ? MIN_RIVER_KM : MIN_UNNAMED_RIVER_KM)) continue;
+    if (total < MIN_RIVER_KM) continue;
     // 띠 두께 단계: 1 큰 강(하천 면 2km² 이상), 2 중간 하천(8km 이상), 3 작은 하천
     const tier = (riverAreaByName.get(name) ?? 0) >= LARGE_RIVER_AREA_KM2 ? 1 : total >= 8 ? 2 : 3;
     for (const part of parts) {
@@ -338,7 +352,7 @@ async function buildCity(cityId, [[south, west], [north, east]]) {
   const areas = [];
   for (const element of elements) {
     const tags = element.tags ?? {};
-    if (tags.natural !== "water" || /^(river|stream|canal|ditch|drain|riverbank|wastewater)$/.test(tags.water ?? "")) continue;
+    if (tags.natural !== "water" || !MAJOR_LAKES[cityId].includes(tags.name ?? "")) continue;
     let outer = [];
     let inner = [];
     if (element.type === "way" && element.geometry) {
