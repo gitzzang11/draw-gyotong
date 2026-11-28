@@ -191,36 +191,47 @@ describe("schematic render", () => {
 });
 
 describe("schematic waterway", () => {
-  it("draws Seoul's water band in the selected background palette but skips unknown cities", () => {
-    const stations = [station("west", 37.55, 126.85), station("east", 37.52, 127.10)];
-    const lines = [line("1", [["west", "east"]])];
+  const pathPoints = (path: string) => path.split(/(?=M)/).map((part) => [...part.matchAll(/[ML] (-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)] as const));
+
+  it("draws every mapped river, lake and the sea of the city in octilinear shapes", () => {
+    // 부산 도심을 지나는 노선: 서면 → 부산역 → 남포, 서면 → 광안 → 해운대
+    const stations = [
+      station("seomyeon", 35.1578, 129.06), station("busanStation", 35.1149, 129.0397), station("nampo", 35.0977, 129.035),
+      station("gwangan", 35.1574, 129.113), station("haeundae", 35.1631, 129.159),
+    ];
+    const lines = [line("1", [["seomyeon", "busanStation", "nampo"]]), line("2", [["seomyeon", "gwangan", "haeundae"]])];
     const layout = buildSchematicLayout(stations, lines);
     const options = { layout, stations, unit: 64, background: "blueprint" } as const;
-    const water = buildSchematicWaterway({ ...options, cityId: "seoul" });
-    const points = [...(water?.path ?? "").matchAll(/[ML] (-?[\d.]+) (-?[\d.]+)/g)]
-      .map(([, x, y]) => [Number(x), Number(y)] as const);
-    expect(points.length).toBeGreaterThan(2);
-    for (let index = 1; index < points.length; index += 1) {
-      const dx = Math.abs(points[index][0] - points[index - 1][0]);
-      const dy = Math.abs(points[index][1] - points[index - 1][1]);
-      expect(Math.min(dx, dy, Math.abs(dx - dy))).toBeLessThanOrEqual(0.101);
+    const water = buildSchematicWaterway({ ...options, cityId: "busan" })!;
+
+    expect(water.bands.length).toBeGreaterThan(10);
+    expect(water.bands.find((band) => band.name === "낙동강")?.width).toBe(36);
+    expect(water.bands.find((band) => band.name === "수영강")?.width).toBe(14);
+    expect(water.areas.some((area) => area.kind === "sea")).toBe(true);
+    expect(water.areas.some((area) => area.kind === "lake")).toBe(true);
+    expect(water.color).toBe("#254A65");
+    for (const path of [...water.bands.map((band) => band.path), ...water.areas.map((area) => area.path)]) {
+      expect(path).not.toMatch(/NaN|Infinity/);
+      for (const points of pathPoints(path)) {
+        for (let index = 1; index < points.length; index += 1) {
+          const dx = Math.abs(points[index][0] - points[index - 1][0]);
+          const dy = Math.abs(points[index][1] - points[index - 1][1]);
+          expect(Math.min(dx, dy, Math.abs(dx - dy))).toBeLessThanOrEqual(0.101);
+        }
+      }
     }
-    expect(water?.path).not.toMatch(/NaN|Infinity/);
-    expect(water?.width).toBeGreaterThanOrEqual(32);
-    expect(water?.width).toBeLessThanOrEqual(40);
-    expect(water?.color).toBe("rgba(158, 208, 235, 0.18)");
     expect(buildSchematicWaterway({ ...options, cityId: "unknown" })).toBeNull();
   });
 
-  it.each([
-    ["busan", 35.17479, 129.12099],
-    ["daejeon", 36.37261, 127.38805],
-    ["gwangju", 35.14804, 126.91022],
-  ] as const)("aligns the %s water band at the mapped river crossing", (cityId, latitude, longitude) => {
-    const stations = [station("west", latitude, longitude - 0.005), station("east", latitude, longitude + 0.005)];
+  it("places water where it lies relative to the stations and skips water outside the clip", () => {
+    // 두 역의 실제 위치를 노선도의 (-2, 0)·(2, 0)에 고정하면, 두 역을 잇는 강은 그 사이를 곧게 지난다.
+    const stations = [station("west", 36.37, 127.38), station("east", 36.37, 127.4)];
     const lines = [line("1", [["west", "east"]])];
     const layout = buildSchematicLayout(stations, lines, { west: { x: -2, y: 0 }, east: { x: 2, y: 0 } });
-    const water = buildSchematicWaterway({ layout, stations, unit: 64, background: "light", cityId });
-    expect(water?.path).toMatch(/\bL 0 0(?: |$)/);
+    const data = { rivers: [{ name: "시험강", tier: 2 as const, points: [36.37, 127.38, 36.37, 127.39, 36.37, 127.4] }], areas: [] };
+    const water = buildSchematicWaterway({ layout, stations, unit: 64, background: "light", cityId: "daejeon", data });
+    expect(water?.bands).toEqual([{ name: "시험강", path: "M -128 0 L 128 0", width: 14 }]);
+    const far = buildSchematicWaterway({ layout, stations, unit: 64, background: "light", cityId: "daejeon", data, clip: { x: 1000, y: 1000, width: 100, height: 100 } });
+    expect(far).toBeNull();
   });
 });

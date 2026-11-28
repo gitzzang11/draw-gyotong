@@ -266,13 +266,16 @@ export class SchematicDialogController {
       maxX = Math.max(maxX, minX + 560);
     }
     this.contentBox = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
-    // 서울일 때만 배경에 한강을 놓는다. 띠는 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
+    // 도시 지도의 물(하천·호수·바다)을 배경에 놓는다. 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
+    // 가장 멀리 축소한 화면(내용 폭의 2.5배)까지 보이는 물만 그린다.
+    const reach = Math.max(this.contentBox.width, this.contentBox.height);
     const waterway = buildSchematicWaterway({
       cityId: this.callbacks.networkInfo().cityId,
       layout,
       stations,
       unit: schematicDiagramUnit,
       background: state.background,
+      clip: { x: this.contentBox.x - reach, y: this.contentBox.y - reach, width: this.contentBox.width + reach * 2, height: this.contentBox.height + reach * 2 },
     });
     this.renderBackground(waterway);
     this.applyViewBox();
@@ -413,9 +416,15 @@ export class SchematicDialogController {
       for (let gx = Math.floor(box.x / step) * step; gx <= box.x + box.width; gx += step) gridLines.push(`<path d="M ${gx} ${box.y} V ${box.y + box.height}" stroke="${theme.grid}" stroke-width="1"/>`);
       for (let gy = Math.floor(box.y / step) * step; gy <= box.y + box.height; gy += step) gridLines.push(`<path d="M ${box.x} ${gy} H ${box.x + box.width}" stroke="${theme.grid}" stroke-width="1"/>`);
     }
-    // 수계는 격자 위, 노선(별도 층) 아래에 놓는다. 둥근 끝의 두꺼운 띠 하나로만 그려 조용한 지리 문맥이 된다.
+    // 수계는 격자 위, 노선(별도 층) 아래에 놓는다. 바다·호수 면 위에 하천 띠를 얹고, 한 가지 낮은 대비 색만 써서
+    // 조용한 지리 문맥이 된다. 면 가장자리도 같은 색으로 둥글게 감싸 8방향 모서리를 부드럽게 한다.
+    const color = waterway ? escapeHtml(waterway.color) : "";
     const water = waterway
-      ? `<path class="diagram-water" data-waterway="han" d="${waterway.path}" fill="none" stroke="${escapeHtml(waterway.color)}" stroke-width="${waterway.width}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`
+      ? `<g class="diagram-water" pointer-events="none">${waterway.areas
+        .map((area) => `<path data-water="${area.kind}" d="${area.path}" fill="${color}" fill-rule="evenodd" stroke="${color}" stroke-width="6" stroke-linejoin="round"/>`)
+        .join("")}${waterway.bands
+        .map((band) => `<path data-water="river"${band.name ? ` data-name="${escapeHtml(band.name)}"` : ""} d="${band.path}" fill="none" stroke="${color}" stroke-width="${band.width}" stroke-linecap="round" stroke-linejoin="round"/>`)
+        .join("")}</g>`
       : "";
     layer.innerHTML = `<rect x="${roundSvg(x)}" y="${roundSvg(y)}" width="${roundSvg(width)}" height="${roundSvg(height)}" fill="${theme.background}"/>${gridLines.join("")}${water}`;
   }
