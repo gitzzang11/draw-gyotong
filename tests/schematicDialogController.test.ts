@@ -229,6 +229,42 @@ describe("SchematicDialogController", () => {
     expect(svg.getAttribute("viewBox")).not.toBeNull();
   });
 
+  it("closes a circular route into a ring without terminal marks", () => {
+    // 여섯 역을 도는 순환선. 선로는 시작 자리로 돌아오고, 역은 선로 위 위치 순서로 한 번씩만 온다.
+    const angles = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5].map((step) => (step / 6) * Math.PI * 2);
+    const stationNodes = angles.map((angle, index) => node(`s${index}`, `역${index}`, { lat: 37.5 + Math.sin(angle) * 0.03, lng: 127 + Math.cos(angle) * 0.04 }));
+    const track = Array.from({ length: 49 }, (_, index) => {
+      const angle = (index / 48) * Math.PI * 2;
+      return new FakeLatLng(37.5 + Math.sin(angle) * 0.03, 127 + Math.cos(angle) * 0.04);
+    });
+    const ids = stationNodes.map((item) => item.id);
+    const graph = () => ({
+      nodes: new Map(stationNodes.map((item) => [item.id, item])),
+      paths: [{
+        id: "r1:0",
+        route: { id: "r1", name: "2호선", color: "#2E9E4F" },
+        pathIndex: 0,
+        nodeIds: ids,
+        stationIds: ids,
+        track,
+        stationProgress: [0.5, 1.5, 2.5, 3.5, 4.5, 5.5].map((step) => step / 6),
+        branch: false,
+        loop: true,
+      }],
+      adjacency: new Map(),
+    }) as unknown as DiagramGraph;
+    const { controller, layers } = setup({ graph });
+
+    controller.open();
+
+    expect(layers.stationLayer.innerHTML).not.toContain("diagram-terminal-mark");
+    const route = layers.routeLayer.innerHTML.match(/class="diagram-route"[^>]*\bd="([^"]+)"/)?.[1] ?? "";
+    const points = [...route.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)]);
+    // 마지막 역에서 첫 역으로 돌아와 고리가 닫힌다.
+    expect(points.length).toBeGreaterThan(6);
+    expect(points[points.length - 1]).toEqual(points[0]);
+  });
+
   it("shows the empty state instead of an empty diagram when no route is drawn", () => {
     const { controller, svg, emptyState, status, layers } = setup({
       graph: () => ({ nodes: new Map(), paths: [], adjacency: new Map() }) as unknown as DiagramGraph,

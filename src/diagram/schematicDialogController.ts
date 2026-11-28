@@ -41,6 +41,8 @@ export type DiagramPath = {
   track: LatLng[];
   stationProgress: number[];
   branch: boolean;
+  /** 순환선: 선로가 처음 자리로 돌아온다(마지막 역에서 첫 역으로 다시 이어 그린다). */
+  loop: boolean;
 };
 
 /** 게임 노선망을 노선도 입력으로 투영한 결과(그래프 구성은 게임 쪽이 한다). */
@@ -587,6 +589,15 @@ function buildSchematicInput(graph: DiagramGraph, routeStatus: (routeId: string)
         const piece = sliceDiagramTrack(path.track, path.stationProgress[index - 1], path.stationProgress[index]);
         if (piece.length >= 3) tracks[`${path.stationIds[index - 1]}>${path.stationIds[index]}`] = piece;
       }
+      // 순환선은 마지막 역에서 선로 끝(= 처음 자리)을 지나 첫 역까지가 한 구간이다.
+      if (path.loop && path.stationIds.length >= 3) {
+        const last = path.stationIds.length - 1;
+        const closing = [
+          ...sliceDiagramTrack(path.track, path.stationProgress[last], 1),
+          ...sliceDiagramTrack(path.track, 0, path.stationProgress[0]).slice(1),
+        ];
+        if (closing.length >= 3) tracks[`${path.stationIds[last]}>${path.stationIds[0]}`] = closing;
+      }
     }
     const mainStationIds = paths.filter((path) => path.pathIndex === 0).flatMap((path) => path.stationIds);
     const sequences = paths.map((path) => {
@@ -600,6 +611,8 @@ function buildSchematicInput(graph: DiagramGraph, routeStatus: (routeId: string)
           if (nearest && ids[0] !== nearest.id && !ids.includes(nearest.id)) ids.unshift(nearest.id);
         }
       }
+      // 닫힌 경로(첫 역이 끝에 다시 온다)로 넘기면 배치·그리기가 순환선으로 다룬다(종착 표지 없음).
+      if (path.loop && ids.length >= 3) ids.push(ids[0]);
       return ids;
     }).filter((ids) => ids.length >= 2);
     if (sequences.length === 0) continue;

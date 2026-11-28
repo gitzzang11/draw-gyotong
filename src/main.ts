@@ -6493,7 +6493,8 @@ function buildDiagramGraph(): DiagramGraph {
         adjacency.get(nodeIds[index - 1])?.add(nodeIds[index]);
         adjacency.get(nodeIds[index])?.add(nodeIds[index - 1]);
       }
-      paths.push({ id: `${route.id}:${pathIndex}`, route, pathIndex, nodeIds, stationIds, track: path, stationProgress, branch: pathIndex > 0 });
+      const loop = path.length > 2 && path[0].equals(path[path.length - 1]);
+      paths.push({ id: `${route.id}:${pathIndex}`, route, pathIndex, nodeIds, stationIds, track: path, stationProgress, branch: pathIndex > 0, loop });
     });
   }
   return { nodes, paths, adjacency };

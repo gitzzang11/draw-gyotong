@@ -92,6 +92,19 @@ function turnPenalty(steps: number, atBend: boolean) {
   return (atBend ? BEND_TURN_PENALTY : TURN_PENALTY)[steps];
 }
 
+/** 순환선: 첫 점이 끝에 다시 오는 닫힌 경로 */
+function isClosedPath(path: string[]) {
+  return path.length > 3 && path[0] === path[path.length - 1];
+}
+
+/** 경로를 따라 이어지는 세 점(앞, 가운데, 뒤). 닫힌 경로는 처음 점에서 끝과 처음이 이어지는 것도 넣는다. */
+function pathTriples(path: string[]) {
+  const triples: Array<[string, string, string]> = [];
+  for (let index = 1; index < path.length - 1; index += 1) triples.push([path[index - 1], path[index], path[index + 1]]);
+  if (isClosedPath(path)) triples.push([path[path.length - 2], path[0], path[1]]);
+  return triples;
+}
+
 export function edgeKey(a: string, b: string) {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
@@ -316,6 +329,8 @@ export function buildSchematicLayout(
   for (const line of orderedLines) {
     for (const path of linePaths.get(line.id) ?? []) {
       let previous: number | null = null;
+      // 닫힌 경로의 마지막 구간은 첫 구간으로 다시 이어지므로 그 꺾임도 본다.
+      let first: number | null = null;
       // 누적 위치: 실제(geoSum)와 노선도(drawnSum), 단위는 중간 구간 길이
       const geoSum = { x: 0, y: 0 };
       const drawnSum = { x: 0, y: 0 };
@@ -343,6 +358,7 @@ export function buildSchematicLayout(
             const vector = DIRECTIONS[candidate];
             const score = Math.hypot(drawnSum.x + vector.x * length - geoSum.x, drawnSum.y + vector.y * length - geoSum.y)
               + (previous !== null ? turnPenalty(sectorSteps(previous, candidate), isBend(from)) : 0)
+              + (first !== null && index === path.length - 1 && isClosedPath(path) ? turnPenalty(sectorSteps(candidate, first), isBend(to)) : 0)
               + (candidate !== nearest ? 0.15 : 0)
               + (sectorAngleGap(angle, candidate) > Math.PI / 3 ? 1.5 : 0);
             if (score < bestScore) {
@@ -358,6 +374,7 @@ export function buildSchematicLayout(
         drawnSum.x += DIRECTIONS[sector].x * length;
         drawnSum.y += DIRECTIONS[sector].y * length;
         previous = sector;
+        first ??= sector;
       }
     }
   }
@@ -377,12 +394,12 @@ export function buildSchematicLayout(
   const continuations = new Map<string, Array<{ node: string; other: string }>>();
   for (const paths of linePaths.values()) {
     for (const path of paths) {
-      for (let index = 1; index < path.length - 1; index += 1) {
-        const first = edgeKey(path[index - 1], path[index]);
-        const second = edgeKey(path[index], path[index + 1]);
+      for (const [before, node, after] of pathTriples(path)) {
+        const first = edgeKey(before, node);
+        const second = edgeKey(node, after);
         if (first === second) continue;
-        continuations.set(first, [...(continuations.get(first) ?? []), { node: path[index], other: second }]);
-        continuations.set(second, [...(continuations.get(second) ?? []), { node: path[index], other: first }]);
+        continuations.set(first, [...(continuations.get(first) ?? []), { node, other: second }]);
+        continuations.set(second, [...(continuations.get(second) ?? []), { node, other: first }]);
       }
     }
   }
@@ -401,8 +418,7 @@ export function buildSchematicLayout(
   const triplesAt = new Map<string, Array<[string, string, string]>>();
   for (const paths of linePaths.values()) {
     for (const path of paths) {
-      for (let index = 1; index < path.length - 1; index += 1) {
-        const triple: [string, string, string] = [path[index - 1], path[index], path[index + 1]];
+      for (const triple of pathTriples(path)) {
         for (const node of triple) triplesAt.set(node, [...(triplesAt.get(node) ?? []), triple]);
       }
     }
