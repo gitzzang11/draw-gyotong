@@ -170,13 +170,13 @@ function closedOctilinearPath(ring: SchematicPoint[]): string | null {
   return commands.join(" ");
 }
 
-type Similarity = { a: number; b: number; tx: number; ty: number };
+export type Similarity = { a: number; b: number; tx: number; ty: number };
 
 /**
  * 역의 실제 위치(위도 보정 평면)와 노선도 칸 좌표 사이의 유사변환.
  * q = (a·px - b·py + tx, b·px + a·py + ty). 회전·축척·이동을 함께 맞춘다.
  */
-function fitLayoutTransform(layout: SchematicLayout, stations: readonly SchematicStation[], latitude0: number): Similarity | null {
+export function fitLayoutTransform(layout: SchematicLayout, stations: readonly SchematicStation[], latitude0: number): Similarity | null {
   const samples: Array<{ geo: [number, number]; layout: SchematicPoint }> = [];
   for (const station of stations) {
     const layoutPoint = layout.positions.get(station.id);
@@ -220,7 +220,7 @@ function fitLayoutTransform(layout: SchematicLayout, stations: readonly Schemati
   };
 }
 
-function project(point: SchematicPoint, transform: Similarity): SchematicPoint {
+export function project(point: SchematicPoint, transform: Similarity): SchematicPoint {
   return {
     x: transform.a * point.x - transform.b * point.y + transform.tx,
     y: transform.b * point.x + transform.a * point.y + transform.ty,

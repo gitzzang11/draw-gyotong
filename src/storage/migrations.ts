@@ -5,8 +5,9 @@ import {
   type DemandZone,
 } from "../demandModel";
 import { legacyRouteTrainType, normalizeTrainType, roundCost, trainCatalog, DEFAULT_TRAIN_TYPE } from "../domain/trainTypes";
+import { grantLegacyOwnedRegions, initialOwnedRegionIds, normalizeOwnedRegionIds } from "../domain/regions.ts";
 
-export const CURRENT_SAVE_SCHEMA_VERSION = 6;
+export const CURRENT_SAVE_SCHEMA_VERSION = 7;
 
 type AnyRecord = Record<string, any>;
 
@@ -39,6 +40,7 @@ export function migrateSaveStateRecord<T>(input: unknown, options: SaveMigration
     difficulty: "normal",
     cityId: "seoul",
     unlockedCityIds: ["seoul"],
+    ownedRegionIds: initialOwnedRegionIds("seoul"),
     createdAt: 0,
     updatedAt: 0,
     bankrupt: false,
@@ -71,6 +73,9 @@ export function migrateSaveStateRecord<T>(input: unknown, options: SaveMigration
       ...asRecord(sourceMeta.tutorialProgress),
     },
   };
+  const rawCityId = String(meta.cityId ?? "seoul");
+  const metaCityId = ["seoul", "busan", "daejeon", "gwangju"].includes(rawCityId) ? rawCityId : "seoul";
+  const ownedRegionIds = normalizeOwnedRegionIds(metaCityId, sourceMeta.ownedRegionIds ?? meta.ownedRegionIds);
 
   const routes = arrayValue(source.routes).map((routeValue, index) => {
     const route = asRecord(routeValue);
@@ -130,7 +135,7 @@ export function migrateSaveStateRecord<T>(input: unknown, options: SaveMigration
   return {
     ...source,
     schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
-    meta,
+    meta: { ...meta, cityId: metaCityId, ownedRegionIds },
     routes,
     stations,
     demandZones,
@@ -225,7 +230,29 @@ function upgradeVersionedSource(input: AnyRecord): AnyRecord {
   const version3 = version < 3 ? migrateVersion2To3(version2) : version2;
   const version4 = version < 4 ? migrateVersion3To4(version3) : version3;
   const version5 = version < 5 ? { ...version4, schemaVersion: 5 } : version4;
-  return version < 6 ? migrateVersion5To6(version5) : version5;
+  const version6 = version < 6 ? migrateVersion5To6(version5) : version5;
+  return version < 7 ? migrateVersion6To7(version6) : version6;
+}
+
+/**
+ * 행정구역 구매 도입(schema 7): 이미 역·선로·차량기지가 있는 시·군은 무료로 보유 처리한다.
+ * 예전 65km 규칙 안에서 지은 시설이 갑자기 공사 불가 지역이 되지 않게 한다.
+ */
+function migrateVersion6To7(source: AnyRecord): AnyRecord {
+  const meta = asRecord(source.meta);
+  const rawCityId = String(meta.cityId ?? "seoul");
+  const cityId = ["seoul", "busan", "daejeon", "gwangju"].includes(rawCityId) ? rawCityId : "seoul";
+  const ownedRegionIds = grantLegacyOwnedRegions(cityId, {
+    stations: arrayValue(source.stations),
+    routes: arrayValue(source.routes),
+    depots: arrayValue(source.depots),
+    projects: arrayValue(source.constructionProjects),
+  });
+  return {
+    ...source,
+    schemaVersion: 7,
+    meta: { ...meta, cityId, ownedRegionIds },
+  };
 }
 
 /**

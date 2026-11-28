@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { SaveFacade, type SaveSlotGateway } from "../src/storage/saveFacade.ts";
 import { SaveSlotService } from "../src/storage/saveSlotService.ts";
-import { migrateSaveStateRecord } from "../src/storage/migrations.ts";
+import { CURRENT_SAVE_SCHEMA_VERSION, migrateSaveStateRecord } from "../src/storage/migrations.ts";
 import type { SaveSlotRepository } from "../src/storage/storageTypes.ts";
 
 type Save = {
@@ -307,7 +307,7 @@ describe("SaveFacade", () => {
 
     await facade.create(representativeSave());
     const loaded = await facade.load("slot-v5");
-    expect(loaded?.schemaVersion).toBe(6);
+    expect(loaded?.schemaVersion).toBe(CURRENT_SAVE_SCHEMA_VERSION);
     expect(loaded?.stations[0].connectedRouteIds).toEqual(["line-a"]);
     expect(loaded?.depots[0].connectedRouteIds).toEqual(["line-a"]);
     expect(loaded?.trainFleets[0]).toMatchObject({ id: "fleet-a", routeId: "line-a", serviceId: "service-a" });

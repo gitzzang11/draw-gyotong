@@ -1310,4 +1310,57 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
   .game-diagram__side { height: var(--diagram-sheet-height, min(250px, 32dvh)); max-height: none; border-top: 3px solid var(--text-1); }
 }
 
+/* ===== 행정구역 이름표 ===== */
+.game-region-label {
+  background: transparent !important;
+  border: 0 !important;
+  pointer-events: none !important;
+}
+.game-region-label span {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: var(--type-label);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--map-label);
+  background: color-mix(in srgb, var(--surface-0) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--map-label) 32%, transparent);
+}
+.game-region-label--core span,
+.game-region-label--owned span {
+  color: var(--signal-ok);
+  border-color: color-mix(in srgb, var(--signal-ok) 42%, transparent);
+}
+.game-region-label--purchasable span {
+  color: var(--signal-caution-text);
+  border-color: color-mix(in srgb, var(--signal-caution) 58%, transparent);
+}
+.game-region-label--locked span { opacity: 0.72; }
+
+/* ===== 시·군 구매 시트 ===== */
+.game-region-purchase .dg-dialog { width: min(440px, 100%); display: flex; flex-direction: column; max-height: 100%; }
+.game-region-purchase__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.game-region-purchase__metrics > div {
+  padding: var(--space-2);
+  border: var(--line-hair) solid var(--rule);
+  background: var(--surface-1);
+}
+.game-region-purchase__metrics span { display: block; font: var(--type-label); color: var(--text-3); }
+.game-region-purchase__metrics strong { display: block; margin-top: 2px; font: var(--type-metric); font-size: 16px; }
+.game-region-purchase__status { margin: var(--space-2) 0 0; font: var(--type-body); color: var(--text-2); }
+@media (max-width: 480px) {
+  .game-region-purchase__metrics { grid-template-columns: 1fr; }
+  .game-region-purchase__metrics > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+  .game-region-purchase__metrics strong { margin-top: 0; }
+}
+
 @keyframes game-rail-modes-open-up { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }

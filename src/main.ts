@@ -91,6 +91,20 @@ import { calculateNetworkFinancials as calculateNetworkFinancialsModel } from ".
 import type { ConstructionPlan, ConstructionProject, ConstructionProjectKind, ConstructionProjectStatus, ManualTransferEndpoint, PlanPriority, PlanStatus, PlannedDepot, PlannedRoute, PlannedStation } from "./domain/constructionTypes.ts";
 import { addStagedPlanSegments } from "./domain/stagedPlanRoute.ts";
 import { calculateDepotCapacity, calculateDepotMaintenance } from "./domain/depotExpansion.ts";
+import { planConversionRegionViolation } from "./domain/planRegionAccess.ts";
+import {
+  describeRegionAccessViolation,
+  findRegionAt,
+  getBundledRegions,
+  getCityRegionData,
+  getCoreRegionId,
+  getRegionPurchaseQuote,
+  initialOwnedRegionIds,
+  normalizeOwnedRegionIds,
+  regionAccessViolation,
+  regionStatus,
+  type RegionStatus,
+} from "./domain/regions.ts";
 import { isDepotOperational } from "./domain/depotStatus.ts";
 import { getFleetCapacityPerSet, getFleetMaintenanceCost, updateFleetSetCount } from "./domain/fleetMetrics.ts";
 import type { EconomyState, Loan, StatisticsState } from "./domain/financeStateTypes.ts";
@@ -342,6 +356,8 @@ type GameMeta = {
   difficulty: Difficulty;
   cityId: CityId;
   unlockedCityIds: CityId[];
+  /** 보유한 시·군 지역 id. 핵심 도시 지역은 항상 포함한다. 옛 세이브는 마이그레이션에서 채운다. */
+  ownedRegionIds?: string[];
   createdAt: number;
   updatedAt: number;
   bankrupt: boolean;
@@ -901,6 +917,7 @@ function applyCityMapConstraints(cityId: CityId) {
   map.setMaxBounds(cityMapBounds(cityId));
   map.setView(city.center, Math.max(12, city.minZoom));
   updateDynamicLayers();
+  renderRegionLayer();
 }
 
 const baseLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -992,6 +1009,16 @@ const populationDensityPane = map.createPane("populationDensityPane");
 populationDensityPane.style.zIndex = "350";
 populationDensityPane.style.pointerEvents = "none";
 
+// 행정구역 경계는 지도 타일·인구 밀도 위, 노선·역 아래에 둔다. 이름표는 노선을 가리지 않게 별도 층에 작게 놓는다.
+const regionPane = map.createPane("regionPane");
+regionPane.style.zIndex = "360";
+regionPane.style.pointerEvents = "none";
+const regionLabelPane = map.createPane("regionLabelPane");
+regionLabelPane.style.zIndex = "440";
+regionLabelPane.style.pointerEvents = "none";
+const regionLayer = L.layerGroup().addTo(map);
+const regionLabelLayer = L.layerGroup().addTo(map);
+
 const mapLayers = new LayerManager(map);
 const previewLayer = mapLayers.get("construction-preview");
 const depotGuideLayer = mapLayers.get("depot-guide");
@@ -1020,6 +1047,228 @@ const layers: Record<OverlayKey, L.Layer> = {
   rail: railLayer,
   population: populationDensityLayer,
 };
+
+function currentOwnedRegionIds() {
+  return normalizeOwnedRegionIds(metaState.current.cityId, metaState.current.ownedRegionIds);
+}
+
+/** 행정구역 상태별 지도 색. 보유=초록 실선, 구매 가능=노랑 파선, 잠김=회색 점선. */
+function regionStyle(status: RegionStatus, core: boolean): L.PathOptions {
+  if (status === "core" || status === "owned") {
+    const color = themeTokenColor("--signal-ok", "#1D7F47");
+    return { color, weight: core ? 2.6 : 2, opacity: core ? 0.8 : 0.65, fillColor: color, fillOpacity: core ? 0.075 : 0.055 };
+  }
+  if (status === "purchasable") {
+    const color = themeTokenColor("--signal-caution", "#F2BE00");
+    return { color, weight: 2, opacity: 0.85, fillColor: color, fillOpacity: 0.06, dashArray: "8 5" };
+  }
+  const color = themeTokenColor("--map-label", "#7A7D80");
+  return { color, weight: 1, opacity: 0.5, fillOpacity: 0, dashArray: "3 6" };
+}
+
+let regionLabelRefreshTimer = 0;
+/** 지도 컨테이너 크기가 잡힌 뒤 이름표를 한 번 더 배치한다(모바일 첫 진입·회전 대응). */
+function scheduleRegionLabelRefresh(delay = 120) {
+  if (regionLabelRefreshTimer) window.clearTimeout(regionLabelRefreshTimer);
+  regionLabelRefreshTimer = window.setTimeout(() => {
+    regionLabelRefreshTimer = 0;
+    updateRegionLabels();
+  }, delay);
+}
+
+function renderRegionLayer() {
+  regionLayer.clearLayers();
+  const cityId = metaState.current.cityId;
+  if (!getCityRegionData(cityId)) return;
+  const owned = currentOwnedRegionIds();
+  const styleByStatus = new Map<RegionStatus, L.PathOptions>();
+  for (const region of getBundledRegions(cityId)) {
+    const status = regionStatus(cityId, region.id, owned);
+    let style = styleByStatus.get(status);
+    if (!style) {
+      style = regionStyle(status, region.id === getCoreRegionId(cityId));
+      styleByStatus.set(status, style);
+    }
+    for (const ring of region.rings) {
+      const points: LatLng[] = [];
+      for (let index = 0; index + 1 < ring.length; index += 2) points.push(L.latLng(ring[index], ring[index + 1]));
+      if (points.length < 3) continue;
+      L.polygon(points, { ...style, pane: "regionPane", interactive: false }).addTo(regionLayer);
+    }
+  }
+  updateRegionLabels();
+  scheduleRegionLabelRefresh();
+}
+
+const regionLabelPriority: Record<RegionStatus, number> = { core: 0, owned: 1, purchasable: 2, locked: 3 };
+
+/** 지도 위 지역 이름표. 겹치면 뒤 순위(잠김)부터 숨겨 경계와 이름이 서로를 가리지 않게 한다. */
+function updateRegionLabels() {
+  regionLabelLayer.clearLayers();
+  const cityId = metaState.current.cityId;
+  if (!getCityRegionData(cityId) || map.getZoom() < 9) return;
+  const owned = currentOwnedRegionIds();
+  const bounds = map.getBounds().pad(0.02);
+  const candidates = getBundledRegions(cityId)
+    .map((region) => {
+      const status = regionStatus(cityId, region.id, owned);
+      return { region, status, point: map.latLngToContainerPoint(L.latLng(region.center[0], region.center[1])) };
+    })
+    .filter(({ region }) => bounds.contains(L.latLng(region.center[0], region.center[1])))
+    .sort((left, right) => regionLabelPriority[left.status] - regionLabelPriority[right.status] || right.region.population - left.region.population);
+  const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+  for (const { region, status, point } of candidates) {
+    const width = Math.max(42, region.name.length * 11 + 12);
+    const height = 18;
+    const box = { left: point.x - width / 2, top: point.y - height / 2, right: point.x + width / 2, bottom: point.y + height / 2 };
+    if (placed.some((other) => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom)) continue;
+    placed.push(box);
+    const className = `game-region-label game-region-label--${status}`;
+    L.marker(L.latLng(region.center[0], region.center[1]), {
+      pane: "regionLabelPane",
+      interactive: false,
+      keyboard: false,
+      icon: L.divIcon({ className, html: `<span>${escapeHtml(region.name)}</span>`, iconSize: [width, height], iconAnchor: [width / 2, height / 2] }),
+    }).addTo(regionLabelLayer);
+  }
+}
+
+function regionPurchaseQuote(regionId: string) {
+  return getRegionPurchaseQuote({
+    cityId: metaState.current.cityId,
+    regionId,
+    ownedRegionIds: currentOwnedRegionIds(),
+    cash: financeState.economy.cash,
+    mode: metaState.current.mode,
+  });
+}
+
+function openRegionPurchaseSheet(regionId: string) {
+  if (regionPurchasesInFlight.size > 0) return;
+  const quote = regionPurchaseQuote(regionId);
+  if (!quote || !regionPurchaseDialog) return;
+  selectedRegionPurchaseId = regionId;
+  renderRegionPurchaseSheet(quote);
+  regionPurchaseDialog.hidden = false;
+}
+
+/** 지도 빈 곳을 누른 위치가 지금 바로 살 수 있는 시·군일 때만 구매 창을 연다. */
+function openRegionPurchaseAt(position: LatLng) {
+  const cityId = metaState.current.cityId;
+  const owned = currentOwnedRegionIds();
+  const region = findRegionAt(cityId, position.lat, position.lng, 0, owned);
+  if (!region || owned.includes(region.id)) return;
+  if (regionStatus(cityId, region.id, owned) !== "purchasable") {
+    showToast(`"${region.name}" 지역은 인접한 보유 지역을 먼저 구매해야 합니다.`);
+    return;
+  }
+  openRegionPurchaseSheet(region.id);
+}
+
+function closeRegionPurchaseSheet(force = false) {
+  // 저장 중에는 닫기·취소·바깥 누르기를 모두 막아 구매와 저장을 한 동작으로 만든다.
+  if (!force && regionPurchasesInFlight.size > 0) return;
+  selectedRegionPurchaseId = null;
+  if (regionPurchaseDialog) {
+    regionPurchaseDialog.hidden = true;
+    regionPurchaseDialog.classList.remove("is-busy");
+    regionPurchaseDialog.removeAttribute("aria-busy");
+  }
+}
+
+function renderRegionPurchaseSheet(quote: ReturnType<typeof regionPurchaseQuote>) {
+  if (!quote) {
+    closeRegionPurchaseSheet();
+    return;
+  }
+  const { region, price, allowed, reason, reasonCode, shortfall } = quote;
+  const saving = regionPurchasesInFlight.has(region.id);
+  if (regionPurchaseDialog) {
+    regionPurchaseDialog.classList.toggle("is-busy", saving);
+    if (saving) regionPurchaseDialog.setAttribute("aria-busy", "true");
+    else regionPurchaseDialog.removeAttribute("aria-busy");
+  }
+  if (closeRegionPurchaseButton) closeRegionPurchaseButton.disabled = saving;
+  if (cancelRegionPurchaseButton) cancelRegionPurchaseButton.disabled = saving;
+  setText(regionPurchaseTitle, region.name);
+  setText(regionPurchaseDescription, allowed
+    ? "보유한 지역과 맞닿은 시·군입니다. 구매하면 이 지역 안에서 노선·역·차량기지를 지을 수 있습니다."
+    : reasonCode === "not-adjacent"
+      ? "아직 보유한 지역과 맞닿아 있지 않습니다. 가까운 지역부터 차례로 구매하세요."
+      : reasonCode === "owned"
+        ? "이미 보유한 지역입니다."
+        : "구매에 필요한 자금이 부족합니다.");
+  setText(regionPurchasePopulation, `${region.population.toLocaleString("ko-KR")}명`);
+  setText(regionPurchasePrice, formatCost(price));
+  setText(regionPurchaseBalance, formatCost(financeState.economy.cash - price));
+  setText(regionPurchaseStatus, saving
+    ? "구매를 저장하는 중입니다. 완료될 때까지 이 창을 닫을 수 없습니다."
+    : allowed
+      ? `구매 후 잔액은 ${formatCost(financeState.economy.cash - price)}입니다. 저장이 끝난 뒤에만 구매가 확정됩니다.`
+      : reasonCode === "insufficient-cash"
+        ? `자금이 ${formatCost(shortfall ?? 0)} 부족합니다.`
+        : reason ?? "");
+  if (confirmRegionPurchaseButton) {
+    confirmRegionPurchaseButton.disabled = !allowed || saving;
+    confirmRegionPurchaseButton.textContent = saving
+      ? "저장 중…"
+      : !allowed
+        ? reasonCode === "owned" ? "보유 중" : reasonCode === "not-adjacent" ? "인접 지역 필요" : "자금 부족"
+        : "구매";
+  }
+}
+
+async function confirmRegionPurchase(): Promise<boolean> {
+  const regionId = selectedRegionPurchaseId;
+  if (!regionId || !hasActiveGameSession || regionPurchasesInFlight.size > 0) return false;
+  const quote = regionPurchaseQuote(regionId);
+  if (!quote) return false;
+  if (!quote.allowed) {
+    renderRegionPurchaseSheet(quote);
+    showToast(quote.reason ?? "이 지역을 구매할 수 없습니다.");
+    return false;
+  }
+  const slotId = metaState.current.slotId;
+  const cityId = metaState.current.cityId;
+  const before = cloneState();
+  regionPurchasesInFlight.add(regionId);
+  renderRegionPurchaseSheet(quote);
+  try {
+    metaState.patch({ ownedRegionIds: normalizeOwnedRegionIds(cityId, [...currentOwnedRegionIds(), regionId]) });
+    financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - quote.price };
+    updateEconomyHud();
+    renderRegionLayer();
+    requestUpdateDomains(["finance", "hud-finance", "hud-status"]);
+    await flushStateSave();
+    if (metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return false;
+    undoStack = [...undoStack, before].slice(-maxHistory);
+    redoStack = [];
+    updateHud(selectedRouteId ?? undefined);
+    closeRegionPurchaseSheet(true);
+    showToast(`${quote.region.name} 지역을 구매했습니다.`);
+    playFeedback("confirm");
+    return true;
+  } catch (error) {
+    if (metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return false;
+    metaState.patch({ ownedRegionIds: currentOwnedRegionIds().filter((id) => id !== regionId) });
+    financeState.economy = { ...financeState.economy, cash: financeState.economy.cash + quote.price };
+    updateEconomyHud();
+    renderRegionLayer();
+    requestUpdateDomains(["finance", "hud-finance", "hud-status"]);
+    let message = "지역 구매를 저장하지 못해 보유 지역과 자금을 복구했습니다.";
+    try { await flushStateSave(); }
+    catch { message += " 복구 상태 저장도 실패했습니다. 저장 장치를 확인해 주세요."; }
+    showError(message);
+    console.error("[regions] 구매 저장 실패", error);
+    renderRegionPurchaseSheet(regionPurchaseQuote(regionId));
+    return false;
+  } finally {
+    regionPurchasesInFlight.delete(regionId);
+    if (metaState.current.slotId === slotId && metaState.current.cityId === cityId && selectedRegionPurchaseId === regionId) {
+      renderRegionPurchaseSheet(regionPurchaseQuote(regionId));
+    }
+  }
+}
 
 // =============================================================================
 // DOM 참조
@@ -1060,6 +1309,16 @@ const closeSatisfactionButton = byId("closeSatisfactionButton");
 const satisfactionDialogContent = byId("satisfactionDialogContent");
 const demandReadout = byId("demandReadout");
 const cashPill = document.querySelector<HTMLButtonElement>("#financeStatusButton");
+const regionPurchaseDialog = byId("regionPurchaseDialog");
+const closeRegionPurchaseButton = document.querySelector<HTMLButtonElement>("#closeRegionPurchaseButton");
+const cancelRegionPurchaseButton = document.querySelector<HTMLButtonElement>("#cancelRegionPurchaseButton");
+const confirmRegionPurchaseButton = document.querySelector<HTMLButtonElement>("#confirmRegionPurchaseButton");
+const regionPurchaseTitle = byId("regionPurchaseTitle");
+const regionPurchaseDescription = byId("regionPurchaseDescription");
+const regionPurchasePopulation = byId("regionPurchasePopulation");
+const regionPurchasePrice = byId("regionPurchasePrice");
+const regionPurchaseBalance = byId("regionPurchaseBalance");
+const regionPurchaseStatus = byId("regionPurchaseStatus");
 const financeDialog = byId("financeDialog");
 const closeFinanceButton = byId("closeFinanceButton");
 const financeCashReadout = byId("financeCashReadout");
@@ -1565,6 +1824,7 @@ const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
           gameVersion,
           cityDataVersion,
         }),
+        ownedRegionIds: () => currentOwnedRegionIds(),
         onOpen: syncWorkspaceClocks,
         requestStateSave,
         saveSlot: (label) => {
@@ -1621,6 +1881,11 @@ const demandRuntimeCache = new DemandRuntimeCache();
 const loanState = new LoanStateOwner();
 const financeState = new FinanceState({ ...defaultEconomy }, { ...defaultStatisticsState, dailyRecords: [] });
 const metaState = new ApplicationMetaState<GameMeta>(createDefaultMeta());
+map.on("moveend zoomend", updateRegionLabels);
+window.addEventListener("resize", () => {
+  map.invalidateSize();
+  scheduleRegionLabelRefresh(80);
+});
 let slotSummaries: SaveSlotSummary[] = [];
 let hasActiveGameSession = false;
 let slotLoadRequestId = 0;
@@ -1683,6 +1948,8 @@ let planningMode = false;
 let activePlanId: string | null = null;
 const planConversionsInFlight = new Set<string>();
 const depotExpansionsInFlight = new Set<string>();
+const regionPurchasesInFlight = new Set<string>();
+let selectedRegionPurchaseId: string | null = null;
 let replacingPlannedRouteId: string | null = null;
 let selectedPlannedStationIds: string[] = [];
 let selectedManualTransferEndpoints: ManualTransferEndpoint[] = [];
@@ -2273,6 +2540,10 @@ operationRouteSelect?.addEventListener("change", () => {
 cashPill?.addEventListener("click", () => financeDialogController.open());
 closeFinanceButton?.addEventListener("click", () => financeDialogController.close());
 if (financeDialog) bindBackdropDismiss(financeDialog, () => financeDialogController.close());
+closeRegionPurchaseButton?.addEventListener("click", () => closeRegionPurchaseSheet());
+cancelRegionPurchaseButton?.addEventListener("click", () => closeRegionPurchaseSheet());
+confirmRegionPurchaseButton?.addEventListener("click", () => { void confirmRegionPurchase(); });
+if (regionPurchaseDialog) bindBackdropDismiss(regionPurchaseDialog, () => closeRegionPurchaseSheet());
 satisfactionPill?.addEventListener("click", openSatisfactionDialog);
 closeSatisfactionButton?.addEventListener("click", closeSatisfactionDialog);
 if (satisfactionDialog) bindBackdropDismiss(satisfactionDialog, closeSatisfactionDialog);
@@ -3077,13 +3348,18 @@ const mapSelectionApplicationController = new MapSelectionApplicationController<
   },
   openAlternatives: (candidates) => openMapTargetChoice(candidates),
   activateSelection: (selection) => {
-    if (selection.data) activateMapSelection(selection.data as MapSelectionData);
+    if (!selection.data) return;
+    closeRegionPurchaseSheet();
+    activateMapSelection(selection.data as MapSelectionData);
   },
 });
 
 function handleUnifiedMapSelection(point: L.Point, pointerType: string) {
   const result = resolveMapTarget(collectMapHitCandidates(point, pointerType), pointerType, 7, workspaceMode);
   mapSelectionApplicationController.apply(result);
+  if (!result.selected && activeTool === "pan" && workspaceMode === "management" && !planningMode && startScreen?.hidden !== false) {
+    openRegionPurchaseAt(map.containerPointToLatLng(point));
+  }
 }
 
 function resetRouteDrawingHudProximity() {
@@ -4153,6 +4429,8 @@ function stageDepotDraft(polygon: LatLng[], connectedRouteIds: string[], connect
   const warnings: ConstructionWarning[] = [];
   if (metaState.current.mode === "career" && totalCost > financeState.economy.cash)
     warnings.push({ code: "insufficient-funds", severity: "error", message: `자금이 ${formatCost(subsidizedCost(totalCost) - financeState.economy.cash)} 부족합니다.` });
+  const regionWarning = constructionRegionWarning(polygon);
+  if (regionWarning) warnings.push(regionWarning);
   const analysis: ConstructionAnalysis = {
     segments: [],
     lengthKm: 0,
@@ -6079,6 +6357,22 @@ async function applyAutomaticStationName(input: ApplyAutomaticStationNameInput) 
   }
 }
 
+/** 역·기지처럼 한 점에 짓는 시설이 보유 지역 안인지 확인한다. */
+function requireOwnedRegionAt(position: LatLng, action: string) {
+  const cityId = metaState.current.cityId;
+  const owned = currentOwnedRegionIds();
+  const region = findRegionAt(cityId, position.lat, position.lng, 300, owned);
+  if (!region) {
+    showToast(`관리 지역 밖에는 ${action}할 수 없습니다. 인근 시·군을 먼저 구매하세요.`);
+    return false;
+  }
+  if (!owned.includes(region.id)) {
+    showToast(`"${region.name}" 지역을 먼저 구매한 뒤 ${action}하세요.`);
+    return false;
+  }
+  return true;
+}
+
 function createStationAt(point: L.Point) {
   if (planningMode) {
     createPlannedStationAt(point);
@@ -6090,6 +6384,7 @@ function createStationAt(point: L.Point) {
     setText(facilityReadout, "노선 위를 터치하세요");
     return;
   }
+  if (!requireOwnedRegionAt(snap.latLng, "역을 설치")) return;
 
   pushHistory();
   const connectedRouteIds = [snap.route.id];
@@ -6429,6 +6724,7 @@ function openDiagramScreen(): Promise<void> {
     // 불러오지 못하면 화면 상태를 건드리지 않고 그대로 둔다(토스트는 로더가 알린다).
     const dialog = await ensureDiagramDialog();
     if (!dialog) return;
+    closeRegionPurchaseSheet();
     setTool("pan");
     if (startScreen) startScreen.hidden = true;
     if (!dialog.isOpen) dialog.open();
@@ -7453,6 +7749,7 @@ function createPlannedStationAt(point: L.Point) {
     setText(facilityReadout, "계획 또는 실제 노선 위에 역을 배치하세요.");
     return;
   }
+  if (!requireOwnedRegionAt(best.latLng, "계획 역을 배치")) return;
   pushHistory();
   const stationId = createId("planned-station");
   const stationName = createAutomaticStationName(best.latLng, `계획 역 ${plan.stations.length + 1}`, stationId);
@@ -7875,6 +8172,7 @@ function renderPlanConversionSummary() {
   const payable = subsidizedCost(cost);
   const subsidy = Math.max(0, cost - payable);
   const shortfall = Math.max(0, payable - financeState.economy.cash);
+  const regionWarning = selection.length > 0 ? planConversionRegionWarning(plan, selection) : null;
   const invalidFacilities = selection.filter((entry) => {
     if (entry.kind === "station") {
       const station = plan.stations.find((item) => item.id === entry.assetId);
@@ -7904,12 +8202,14 @@ function renderPlanConversionSummary() {
         state.cost + subsidizedCost(segment.constructionCost) <= financeState.economy.cash ? { count: state.count + 1, cost: state.cost + subsidizedCost(segment.constructionCost) } : state,
       { count: 0, cost: 0 },
     );
-  const state = selection.length === 0 ? "empty" : invalidFacilities > 0 ? "invalid" : metaState.current.mode === "career" && shortfall > 0 ? "shortfall" : "ready";
+  const state = selection.length === 0 ? "empty" : regionWarning ? "region" : invalidFacilities > 0 ? "invalid" : metaState.current.mode === "career" && shortfall > 0 ? "shortfall" : "ready";
   planConversionSummary.dataset.state = state;
   const notice =
     state === "empty"
       ? { tone: "", lead: "선택 필요", message: "실제 공사로 전환할 항목을 선택하세요." }
-      : state === "invalid"
+      : state === "region"
+        ? { tone: "dg-notice--danger", lead: "✕ 지역 확인", message: regionWarning!.message }
+        : state === "invalid"
         ? { tone: "dg-notice--danger", lead: "✕ 연결 확인", message: `${invalidFacilities}개 시설을 건설할 수 없습니다. 해당 시설과 연결되는 노선 구간을 함께 선택하세요.` }
         : state === "shortfall"
           ? { tone: "dg-notice--danger", lead: `✕ ${formatCost(shortfall)} 부족`, message: `현재 자금으로 저비용 구간 기준 최대 ${affordableSegments.count}개 구간을 건설할 수 있습니다.` }
@@ -7960,7 +8260,7 @@ function renderPlanConversionSummary() {
   });
   setText(planConversionDialog?.querySelector<HTMLElement>("#planConversionCost") ?? null, formatCost(payable));
   if (confirmPlanConversionButton)
-    confirmPlanConversionButton.disabled = selection.length === 0 || invalidFacilities > 0 || (metaState.current.mode === "career" && shortfall > 0);
+    confirmPlanConversionButton.disabled = selection.length === 0 || Boolean(regionWarning) || invalidFacilities > 0 || (metaState.current.mode === "career" && shortfall > 0);
   const confirmLabel = confirmPlanConversionButton?.querySelector("span");
   if (confirmLabel) confirmLabel.textContent = selection.length > 0 ? `${selection.length}개 항목 건설` : "항목 선택 필요";
   if (fundPlanWithLoanButton) fundPlanWithLoanButton.hidden = metaState.current.mode !== "career" || shortfall <= 0;
@@ -8011,6 +8311,12 @@ async function confirmPlanConversion() {
   });
   const cost = calculatePlanConversionCost(plan, selection);
   if (selection.length === 0 || (metaState.current.mode === "career" && subsidizedCost(cost) > financeState.economy.cash)) return;
+  const regionWarning = planConversionRegionWarning(plan, selection);
+  if (regionWarning) {
+    showError(regionWarning.message);
+    renderPlanConversionSummary();
+    return;
+  }
   const before = cloneState();
   planConversionsInFlight.add(plan.id);
   const createdRouteIds: string[] = [];
@@ -8508,6 +8814,7 @@ async function createNewGame(mode: GameMode, difficulty: Difficulty, cityId: Cit
     difficulty,
     cityId,
     unlockedCityIds: mode === "sandbox" ? (Object.keys(cityConfigs) as CityId[]) : ["seoul"],
+    ownedRegionIds: initialOwnedRegionIds(cityId),
     createdAt: now,
     updatedAt: now,
     bankrupt: false,
@@ -8536,6 +8843,7 @@ async function createNewGame(mode: GameMode, difficulty: Difficulty, cityId: Cit
 }
 
 function resetWorld() {
+  closeRegionPurchaseSheet(true);
   cancelActiveDrawing();
   constructionDraft = null;
   demolitionReview = null;
@@ -8588,6 +8896,7 @@ function resetWorld() {
 
 function closeSlotScopedSurfaces() {
   closeInGameMenu();
+  closeRegionPurchaseSheet(true);
   closePlanningDialog();
   closePlanConversionDialog();
   closeConstructionManager();
@@ -8622,7 +8931,7 @@ async function loadSlot(slotId: string) {
     replacedCurrentSession = true;
     applyState(state);
     hasActiveGameSession = true;
-    metaState.replace({ ...createDefaultMeta(), ...(state.meta ?? {}), slotId });
+    metaState.patch({ slotId });
     setWorkspaceMode("management");
     updateEconomyHud();
     applyCityMapConstraints(metaState.current.cityId);
@@ -8711,6 +9020,7 @@ function createDefaultMeta(): GameMeta {
     difficulty: "normal",
     cityId: "seoul",
     unlockedCityIds: ["seoul"],
+    ownedRegionIds: initialOwnedRegionIds("seoul"),
     createdAt: now,
     updatedAt: now,
     bankrupt: false,
@@ -14959,6 +15269,30 @@ function getRiverCrossingCost(mode: ConstructionMode) {
   );
 }
 
+/** 보유하지 않은 시·군을 지나면 그 지역 이름을 알려 준다. 예전 65km 반경 규칙을 대신한다. */
+function constructionRegionWarning(points: LatLng[]): ConstructionWarning | null {
+  const cityId = metaState.current.cityId;
+  if (!getCityRegionData(cityId) || points.length === 0) return null;
+  const owned = currentOwnedRegionIds();
+  const violation = regionAccessViolation(cityId, owned, {
+    polylines: [points.map((point) => [point.lat, point.lng] as [number, number])],
+  });
+  const message = describeRegionAccessViolation(cityId, owned, violation);
+  return message ? { code: "unsupported-area", severity: "error", message } : null;
+}
+
+/** 계획 전환에서 선택한 선로·역·기지·연결 공사가 모두 보유 지역 안인지 검사한다. */
+function planConversionRegionWarning(
+  plan: ConstructionPlan,
+  selection: Array<{ kind: string; assetId: string; routeId: string }>,
+): ConstructionWarning | null {
+  const cityId = metaState.current.cityId;
+  const owned = currentOwnedRegionIds();
+  const violation = planConversionRegionViolation(cityId, plan, selection, owned);
+  const message = describeRegionAccessViolation(cityId, owned, violation);
+  return message ? { code: "unsupported-area", severity: "error", message } : null;
+}
+
 function collectConstructionWarnings(input: {
   kind: ConstructionDraftKind;
   points: LatLng[];
@@ -14995,8 +15329,8 @@ function collectConstructionWarnings(input: {
     warnings.push({ code: "depot-unconnected", severity: "warning", message: "차량기지와 연결되지 않았습니다. 열차 투입 전 기지를 연결하세요." });
   if (hasAbnormalSelfIntersection(input.points))
     warnings.push({ code: "self-intersection", severity: "warning", message: "노선이 비정상적으로 자기 교차합니다. 경로를 확인하세요." });
-  if (input.points.some((point) => map.distance(point, L.latLng(cityConfigs[metaState.current.cityId].center)) > 65000))
-    warnings.push({ code: "unsupported-area", severity: "error", message: "현재 도시의 지원 지도 영역 밖으로 나간 구간이 있습니다." });
+  const regionWarning = constructionRegionWarning(input.points);
+  if (regionWarning) warnings.push(regionWarning);
   if (!input.trainType && hasShortStationSpacing(input.points, input.routeId))
     warnings.push({ code: "station-spacing", severity: "warning", message: "일부 역 간격이 250m 미만입니다. 운행 효율이 낮아질 수 있습니다." });
   if ((input.kind === "edit" || input.kind === "repair") && countOrphanedStations(input.points, input.routeId) > 0)
@@ -15367,7 +15701,13 @@ function migrateLegacyFleetsToOperatingServices() {
 
 function applyState(state: SaveState) {
   state = migrateGameSave(state);
-  metaState.replace({ ...createDefaultMeta(), ...(state.meta ?? metaState.current) });
+  const restoredMeta = { ...createDefaultMeta(), ...(state.meta ?? metaState.current) };
+  const cityId = cityConfigs[restoredMeta.cityId] ? restoredMeta.cityId : "seoul";
+  metaState.replace({
+    ...restoredMeta,
+    cityId,
+    ownedRegionIds: normalizeOwnedRegionIds(cityId, restoredMeta.ownedRegionIds),
+  });
   networkState.replace({
     routes: (state.routes ?? []).map((route) => rebuildRouteGraph(route)),
     stations: state.stations,
@@ -15407,6 +15747,7 @@ function applyState(state: SaveState) {
   congestionRuntimeState.reset();
   synchronizeGraphReferences();
   if (!state.statisticsState && financeState.economy.demand > 0) financeState.statistics = { ...financeState.statistics, totalPassengers: financeState.economy.demand };
+  renderRegionLayer();
 }
 
 function requestStateSave(kind: "normal" | "immediate" = "normal") {
@@ -15432,7 +15773,8 @@ if (import.meta.env.DEV) {
       resetWorld();
       applyState(state);
       hasActiveGameSession = true;
-      metaState.replace({ ...createDefaultMeta(), ...(state.meta ?? {}) });
+      const restored = { ...createDefaultMeta(), ...(state.meta ?? {}) };
+      metaState.replace({ ...restored, ownedRegionIds: normalizeOwnedRegionIds(restored.cityId, restored.ownedRegionIds) });
       setWorkspaceMode("management");
       setTool("pan");
       if (tutorialPanel) tutorialPanel.hidden = true;
@@ -16058,6 +16400,7 @@ function applyDocumentTheme() {
   // 토큰 색을 읽는 지도 벡터 레이어를 새 테마로 다시 칠한다.
   adminLayer.resetStyle();
   landuseLayer.resetStyle();
+  renderRegionLayer();
   syncThemeColorMeta(document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'), () => getComputedStyle(document.documentElement).getPropertyValue("--surface-0"));
 }
 

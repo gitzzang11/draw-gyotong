@@ -30,6 +30,8 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
     structuredClone, console, Date, Error, AbortController, DOMException, URLSearchParams,
     window: { setTimeout, clearTimeout },
     metaState: { current: { cityId: "seoul", slotId: "slot-a", mode: "sandbox" }, patch: noop },
+    // 지역 소유권은 tests/regions.test.ts에서 따로 검사한다. 이 시험은 계획 전환·역명 흐름만 본다.
+    planConversionRegionWarning: () => null,
     settings: { autoStationNaming: true },
     stationNameLookupCache: new Map(), pendingStationNameTargets: new Map(), planConversionsInFlight: new Set(), selectAutomaticStationName, rankStationNameMatches,
     photonNameTags: ["railway:station", "place:quarter"], photonToStationNameFeatures,

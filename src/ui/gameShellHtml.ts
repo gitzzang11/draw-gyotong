@@ -292,6 +292,32 @@ export function getGameShellHtml() {
 
 
 
+    <div id="regionPurchaseDialog" class="dg-hud dg-scrim game-region-purchase" hidden>
+      <section class="dg-panel dg-dialog" role="dialog" aria-modal="true" aria-labelledby="regionPurchaseTitle">
+        <header class="dg-panel__header">
+          <span id="regionPurchaseTag" class="dg-tag">시·군</span>
+          <h2 id="regionPurchaseTitle" class="dg-panel__title">지역 구매</h2>
+          <div class="dg-panel__header-end"><button id="closeRegionPurchaseButton" class="dg-icon-btn" type="button" aria-label="지역 구매 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15"/></svg></button></div>
+        </header>
+        <div class="dg-panel__body">
+          <section class="dg-panel__section">
+            <p id="regionPurchaseDescription" class="game-inspector__note">지도에서 구매할 시·군을 선택하세요.</p>
+            <div class="game-region-purchase__metrics">
+              <div><span>주민등록인구</span><strong id="regionPurchasePopulation">-</strong></div>
+              <div><span>매입가</span><strong id="regionPurchasePrice">-</strong></div>
+              <div><span>구매 후 잔액</span><strong id="regionPurchaseBalance">-</strong></div>
+            </div>
+            <p id="regionPurchaseStatus" class="game-region-purchase__status" role="status"></p>
+            <p class="game-inspector__note">인구는 행정안전부 주민등록인구통계 기준입니다. 구매한 지역 안에서만 노선·역·차량기지를 지을 수 있습니다.</p>
+          </section>
+        </div>
+        <div class="dg-panel__actions">
+          <button id="cancelRegionPurchaseButton" class="dg-btn dg-btn--secondary" type="button">닫기</button>
+          <button id="confirmRegionPurchaseButton" class="dg-btn dg-btn--primary dg-panel__actions-push" type="button">구매</button>
+        </div>
+      </section>
+    </div>
+
     <div id="settingsDialog" class="dg-hud dg-scrim game-settings" hidden>
       <section class="dg-panel dg-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
         <header class="dg-panel__header">

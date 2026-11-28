@@ -6,6 +6,8 @@ import type { ConstructionPlan, ConstructionProject, PlannedRoute } from "../src
 import { isDepotOperational } from "../src/domain/depotStatus";
 import type { Depot, RouteLine, RouteSegment, Station } from "../src/domain/networkTypes";
 import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId } from "../src/domain/planConversion";
+import { planConversionRegionViolation } from "../src/domain/planRegionAccess";
+import { describeRegionAccessViolation } from "../src/domain/regions";
 import { coordinatesEqual, findNearestConnectionStation, mergeRouteGeometry, normalizeConnectionPolyline, polylineLengthMeters } from "../src/geometry/constructionGeometry";
 import { stableEntityId } from "../src/storage/migrations";
 import { addStagedPlanSegments } from "../src/domain/stagedPlanRoute";
@@ -79,7 +81,12 @@ function siblingExtensionFixture(): ConstructionPlan {
   return plan;
 }
 
-function application(plan = fixture(), timeline = false, flushStateSave = async () => {}) {
+function application(
+  plan = fixture(),
+  timeline = false,
+  flushStateSave = async () => {},
+  options: { planConversionRegionWarning?: (plan: ConstructionPlan, selection: Array<{ kind: string; assetId: string; routeId: string }>) => unknown } = {},
+) {
   let sequence = 0;
   let selection: Array<{ kind: string; assetId: string; routeId: string }> = [];
   const errors: unknown[] = [];
@@ -101,6 +108,8 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     // 기지 운영 판정은 main.ts 밖(domain)의 실제 함수를 그대로 쓴다.
     isDepotOperational,
     metaState: { current: { mode: "sandbox", cityId: "seoul", difficulty: "normal" }, patch: noop },
+    // 대부분의 시험은 계획 전환 기하·공사 단계만 본다. 소유권 중단 시험은 실제 헬퍼를 넘겨 확인한다.
+    planConversionRegionWarning: options.planConversionRegionWarning ?? (() => null),
     analysisStateOwner: { current: { dayIndex: 0 } },
     baseConstructionDaysPerKm: 95, bridgeConstructionDays: 60, tunnelConstructionDays: 90,
     stationConstructionCost, transferConstructionCost,
@@ -133,7 +142,7 @@ function application(plan = fixture(), timeline = false, flushStateSave = async 
     }),
     synchronizeGraphReferences: noop, flushStateSave, applyTutorialPlanConversionBoost: noop,
     undoStack: [], redoStack: [], maxHistory: 30, activePlanId: plan.id,
-    closePlanConversionDialog: noop, renderPlanningDialog: noop, requestUpdate: noop, showToast: noop, playFeedback: noop,
+    closePlanConversionDialog: noop, renderPlanConversionSummary: noop, renderPlanningDialog: noop, requestUpdate: noop, showToast: noop, playFeedback: noop,
     renderConstructionManager: noop,
     routePlanningController: { session: null },
     showError: (message: string) => errors.push(message),
@@ -421,5 +430,24 @@ describe("staged plan construction through the application entry point", () => {
     expect(app.errors.some((error) => error instanceof Error && error.message === "Planned connection endpoint no longer matches the built line.")).toBe(true);
     expect(app.networkState.routes).toEqual([]);
     expect(app.constructionState.plans[0].connections![0].status).toBe("draft");
+  });
+
+  it("aborts the whole conversion when the selected branch enters an unowned region", async () => {
+    const plan = fixture(1);
+    const start: [number, number] = [37.5665, 126.978];
+    const bucheon: [number, number] = [37.464, 126.796];
+    plan.routes[0].coordinates = [start, bucheon];
+    plan.routes[0].segments[0].coordinates = [start, bucheon];
+    const realRegionWarning = (sourcePlan: ConstructionPlan, selection: Array<{ kind: string; assetId: string; routeId: string }>) => {
+      const violation = planConversionRegionViolation("seoul", sourcePlan, selection, ["seoul"]);
+      const message = describeRegionAccessViolation("seoul", ["seoul"], violation);
+      return message ? { code: "unsupported-area", severity: "error", message } : null;
+    };
+    const app = application(plan, false, async () => {}, { planConversionRegionWarning: realRegionWarning });
+    await app.convertEntries([{ kind: "segment", assetId: "segment-1", routeId: "blueprint" }]);
+    expect(app.errors.some((error) => typeof error === "string" && error.includes("부천시"))).toBe(true);
+    expect(app.networkState.routes).toEqual([]);
+    expect(app.constructionState.projects).toEqual([]);
+    expect(app.constructionState.plans[0].routes[0].completedSegmentIds).toEqual([]);
   });
 });

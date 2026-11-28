@@ -23,6 +23,7 @@ import { embedShareInPng } from "../sharePng.ts";
 import { buildSchematicLayout, type SchematicLayout, type SchematicLine, type SchematicPoint, type SchematicStation } from "./schematicLayout.ts";
 import { renderSchematic, renderSchematicTrains, type SchematicRenderResult, type SchematicServiceTrain } from "./schematicRender.ts";
 import { buildSchematicWaterway, type DiagramWaterway } from "./schematicWaterway.ts";
+import { buildSchematicRegions, type DiagramAdministrativeRegions } from "./schematicRegions.ts";
 
 export type DiagramNode = {
   id: string;
@@ -132,6 +133,8 @@ export type SchematicDialogCallbacks = {
   /** 운행 중/공사 중 표시(노선도 선 모양) */
   routeStatus: (routeId: string) => "operational" | "building";
   networkInfo: () => SchematicNetworkInfo;
+  /** 노선도 배경 행정구역의 보유/미보유 구분. 없으면 모두 미보유로 그린다. */
+  ownedRegionIds?: () => readonly string[];
   /** 화면을 연 직후(시계 동기화 등) */
   onOpen: () => void;
   /** 배치를 바꾼 뒤 상태 저장 예약 */
@@ -456,15 +459,24 @@ export class SchematicDialogController {
     // 도시 지도의 물(하천·호수·바다)을 배경에 놓는다. 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
     // 화면 비율이 노선도와 다르면 내용 범위 바깥도 보이므로, 내용 범위에서 그 크기만큼 넉넉히 보이는 물을 그린다.
     const reach = Math.max(this.contentBox.width, this.contentBox.height);
+    const clip = { x: this.contentBox.x - reach, y: this.contentBox.y - reach, width: this.contentBox.width + reach * 2, height: this.contentBox.height + reach * 2 };
     const waterway = buildSchematicWaterway({
       cityId: this.callbacks.networkInfo().cityId,
       layout,
       stations,
       unit: schematicDiagramUnit,
       background: state.background,
-      clip: { x: this.contentBox.x - reach, y: this.contentBox.y - reach, width: this.contentBox.width + reach * 2, height: this.contentBox.height + reach * 2 },
+      clip,
     });
-    this.renderBackground(waterway);
+    const regions = buildSchematicRegions({
+      cityId: this.callbacks.networkInfo().cityId,
+      layout,
+      stations,
+      unit: schematicDiagramUnit,
+      clip,
+      ownedRegionIds: this.callbacks.ownedRegionIds?.() ?? [],
+    });
+    this.renderBackground(waterway, regions);
     this.applyViewBox();
     const transferCount = stations.filter((station) => station.transfer).length;
     setText(this.elements.status, `${lines.length}개 노선 · ${stations.length}개 역 · 환승 ${transferCount}개 · 손으로 옮긴 역 ${Object.keys(state.manualPositions).length}개`);
@@ -796,6 +808,15 @@ export class SchematicDialogController {
       });
       backgrounds.push(this.waterSvg(waterway));
     }
+    const regions = buildSchematicRegions({
+      cityId: info.cityId,
+      layout,
+      stations: this.currentStations,
+      unit: schematicDiagramUnit,
+      clip: box,
+      ownedRegionIds: this.callbacks.ownedRegionIds?.() ?? [],
+    });
+    backgrounds.push(this.regionsSvg(regions));
     const titleBlock: string[] = [];
     if (include.title || include.date) {
       const title = this.exportTitle();
@@ -1290,7 +1311,7 @@ export class SchematicDialogController {
     svg.setAttribute("viewBox", `${roundSvg(view.x)} ${roundSvg(view.y)} ${roundSvg(view.width)} ${roundSvg(view.height)}`);
   }
 
-  private renderBackground(waterway: DiagramWaterway | null) {
+  private renderBackground(waterway: DiagramWaterway | null, regions: DiagramAdministrativeRegions | null) {
     const layer = this.elements.backgroundLayer;
     if (!layer) return;
     const theme = this.theme();
@@ -1302,7 +1323,7 @@ export class SchematicDialogController {
     const width = box.width + margin * 2;
     const height = box.height + margin * 2;
     const grid = this.callbacks.state.current.background === "blueprint" ? this.gridSvg(theme, box) : "";
-    layer.innerHTML = `<rect x="${roundSvg(x)}" y="${roundSvg(y)}" width="${roundSvg(width)}" height="${roundSvg(height)}" fill="${theme.background}"/>${grid}${this.waterSvg(waterway)}`;
+    layer.innerHTML = `<rect x="${roundSvg(x)}" y="${roundSvg(y)}" width="${roundSvg(width)}" height="${roundSvg(height)}" fill="${theme.background}"/>${grid}${this.waterSvg(waterway)}${this.regionsSvg(regions)}`;
   }
 
   /** 청사진 격자. 화면 배경과 내보내기가 같은 격자를 쓴다. */
@@ -1322,6 +1343,19 @@ export class SchematicDialogController {
       .map((area) => `<path data-water="${area.kind}" d="${area.path}" fill="${color}" fill-rule="evenodd" stroke="${color}" stroke-width="6" stroke-linejoin="round"/>`)
       .join("")}${waterway.bands
       .map((band) => `<path data-water="river"${band.name ? ` data-name="${escapeHtml(band.name)}"` : ""} d="${band.path}" fill="none" stroke="${color}" stroke-width="${band.width}" stroke-linecap="round" stroke-linejoin="round"/>`)
+      .join("")}</g>`;
+  }
+
+  /** 행정구역은 수계 위, 노선 아래에 둔다. 보유 지역만 옅게 채우고 나머지는 파선 경계로 남긴다. */
+  private regionsSvg(regions: DiagramAdministrativeRegions | null) {
+    if (!regions) return "";
+    const theme = this.theme();
+    const ink = escapeHtml(theme.text);
+    const muted = escapeHtml(theme.muted);
+    return `<g class="diagram-regions" pointer-events="none">${regions.boundaries
+      .map((boundary) => `<path data-region="${escapeHtml(boundary.id)}" data-region-owned="${boundary.owned}" d="${boundary.path}" fill="${boundary.owned ? ink : "none"}" fill-opacity="${boundary.owned ? "0.045" : "0"}" stroke="${boundary.owned ? ink : muted}" stroke-opacity="${boundary.owned ? "0.3" : "0.22"}" stroke-width="${boundary.owned ? "2" : "1.4"}"${boundary.owned ? "" : ' stroke-dasharray="7 5"'} stroke-linejoin="round"/>`)
+      .join("")}${regions.labels
+      .map((label) => `<text x="${roundSvg(label.x)}" y="${roundSvg(label.y + 4)}" text-anchor="middle" font-size="12" font-weight="700" fill="${label.owned ? ink : muted}" opacity="${label.owned ? "0.58" : "0.42"}">${escapeHtml(label.name)}</text>`)
       .join("")}</g>`;
   }
 
