@@ -86,6 +86,37 @@ describe("schematic layout", () => {
     expect(paths[1].match(/ Q /g)).toHaveLength(1);
   });
 
+  it("keeps lines straight or 45° without sharp turns when station spacing is uneven", () => {
+    // 동남동으로 비스듬히 가는 노선(역 간격이 들쭉날쭉)과 그 중간에서 북동으로 갈라지는 노선
+    const main = Array.from({ length: 18 }, (_, index) => {
+      const distance = Array.from({ length: index }, (_, k) => 0.006 + 0.005 * Math.abs(Math.sin(k * 1.7))).reduce((sum, value) => sum + value, 0);
+      return station(`m${index}`, 37.5 - distance * Math.sin(0.45) + 0.0015 * Math.sin(index * 0.9), 127 + distance * Math.cos(0.45));
+    });
+    const branch = Array.from({ length: 12 }, (_, index) => {
+      const north = Array.from({ length: index + 1 }, (_, k) => 0.0055 * (1 + 0.4 * Math.sin(k))).reduce((sum, value) => sum + value, 0);
+      return station(`b${index}`, main[6].geo[0] + north, main[6].geo[1] + (index + 1) * 0.0065);
+    });
+    const stations = [...main, ...branch];
+    const lines = [line("1", [main.map((item) => item.id)]), line("2", [[main[6].id, ...branch.map((item) => item.id)]])];
+    const layout = buildSchematicLayout(stations, lines);
+    const edges = new Map(layout.edges.map((edge) => [edge.id, edge]));
+    for (const path of [...layout.linePaths.values()].flat()) {
+      // 그려지는 중심선(8방향이 아닌 구간의 꺾임 포함)
+      const points = [layout.positions.get(path[0])!];
+      for (let index = 1; index < path.length; index += 1) {
+        const edge = edges.get(path[index - 1] < path[index] ? `${path[index - 1]}|${path[index]}` : `${path[index]}|${path[index - 1]}`)!;
+        const bends = octilinearBends(layout.positions.get(edge.a)!, layout.positions.get(edge.b)!, edge.direction);
+        points.push(...(edge.a === path[index - 1] ? bends : [...bends].reverse()), layout.positions.get(path[index])!);
+      }
+      for (let index = 1; index < points.length - 1; index += 1) {
+        const before = Math.atan2(points[index].y - points[index - 1].y, points[index].x - points[index - 1].x);
+        const after = Math.atan2(points[index + 1].y - points[index].y, points[index + 1].x - points[index].x);
+        const turn = Math.abs(((after - before + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+        expect(turn).toBeLessThan(Math.PI / 2 - 0.01);
+      }
+    }
+  });
+
   it("bends a non-octilinear edge once, preferring the edge's own direction first", () => {
     expect(octilinearBends({ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 1, y: 0 })).toEqual([]);
     expect(octilinearBends({ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 1, y: 1 })).toEqual([]);

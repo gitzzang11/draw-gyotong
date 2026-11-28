@@ -5,6 +5,7 @@
  * - 역 사이 구간은 8방향(가로·세로·45°)으로만 그린다.
  * - 역 간격은 고르게 펴되, 실제로 멀리 떨어진 구간은 조금 더 길게 둔다.
  * - 같은 노선은 실제 방향이 크게 바뀌지 않는 한 곧게 이어지게 같은 방향을 이어 쓴다.
+ * - 꺾을 때는 45°를 쓰고, 90°는 드물게, 135° 이상 급하게 꺾거나 되돌아가는 모양은 피한다(방향 고르기와 칸 맞춤 모두).
  * - 한 역에서 두 구간이 같은 방향으로 겹치지 않게 방향을 나눈다.
  * - 전체 모양은 실제 지리(위도·경도)에 약하게 묶어, 도시 지도와 대략 같은 배치를 유지한다.
  * - 역 사이 실제 선로가 크게 꺾이면 그 자리에 꺾임점을 넣어 노선도에서도 같은 쪽으로 꺾는다(실제 선형 반영).
@@ -73,6 +74,23 @@ const DIRECTIONS: SchematicPoint[] = [
 ];
 
 const GRID = 0.5;
+
+/** 두 방향(8방향 번호) 사이 칸 수: 0 같음, 1 = 45°, 2 = 90°, 3 = 135°, 4 = 반대 */
+function sectorSteps(left: number, right: number) {
+  const difference = Math.abs(left - right) % 8;
+  return Math.min(difference, 8 - difference);
+}
+
+/**
+ * 노선이 한 점에서 꺾이는 벌점(꺾임 칸 수별). 실제 노선도처럼 곧게 가거나 45°로 꺾는 것을 좋아하고,
+ * 90°는 드물게, 135° 이상 급하게 꺾는 것은 거의 쓰지 않는다. 꺾임점은 실제 선로가 크게 꺾이는 자리라
+ * 45°는 벌점이 없고 90°도 가볍게 본다.
+ */
+const TURN_PENALTY = [0, 0.6, 2.4, 6, 20];
+const BEND_TURN_PENALTY = [0, 0, 0.3, 3, 20];
+function turnPenalty(steps: number, atBend: boolean) {
+  return (atBend ? BEND_TURN_PENALTY : TURN_PENALTY)[steps];
+}
 
 export function edgeKey(a: string, b: string) {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
@@ -324,8 +342,7 @@ export function buildSchematicLayout(
             if (usedAt.get(from)?.has(candidate) || usedAt.get(to)?.has((candidate + 4) % 8)) continue;
             const vector = DIRECTIONS[candidate];
             const score = Math.hypot(drawnSum.x + vector.x * length - geoSum.x, drawnSum.y + vector.y * length - geoSum.y)
-              // 꺾임점에서는 실제로 선로가 꺾이므로 방향을 바꿔도 벌점이 없다.
-              + (previous !== null && candidate !== previous && !isBend(from) ? 0.6 : 0)
+              + (previous !== null ? turnPenalty(sectorSteps(previous, candidate), isBend(from)) : 0)
               + (candidate !== nearest ? 0.15 : 0)
               + (sectorAngleGap(angle, candidate) > Math.PI / 3 ? 1.5 : 0);
             if (score < bestScore) {
@@ -356,6 +373,40 @@ export function buildSchematicLayout(
     const sector = sectorByEdge.get(key)!;
     return edge.a === node ? sector : (sector + 4) % 8;
   };
+  // 같은 노선에서 한 점(node)을 사이에 두고 이어지는 구간들. 꺾임 벌점은 이 짝마다 매긴다.
+  const continuations = new Map<string, Array<{ node: string; other: string }>>();
+  for (const paths of linePaths.values()) {
+    for (const path of paths) {
+      for (let index = 1; index < path.length - 1; index += 1) {
+        const first = edgeKey(path[index - 1], path[index]);
+        const second = edgeKey(path[index], path[index + 1]);
+        if (first === second) continue;
+        continuations.set(first, [...(continuations.get(first) ?? []), { node: path[index], other: second }]);
+        continuations.set(second, [...(continuations.get(second) ?? []), { node: path[index], other: first }]);
+      }
+    }
+  }
+  /** 구간 key를 sector(a→b 기준)로 그릴 때, 같은 노선으로 이어지는 앞뒤 구간과의 꺾임 벌점 합 */
+  const continuationPenalty = (key: string, sector: number) => {
+    const edge = edgeMap.get(key)!;
+    let total = 0;
+    for (const { node, other } of continuations.get(key) ?? []) {
+      const own = edge.a === node ? sector : (sector + 4) % 8;
+      // 한 점에서 나가는 두 방향이 반대(4칸)면 곧게 지나는 것
+      total += turnPenalty(4 - sectorSteps(own, outgoingSector(node, other)), isBend(node));
+    }
+    return total;
+  };
+  // 노선을 따라 이어지는 세 점(앞, 가운데, 뒤). 점마다 자기가 들어간 것을 모아 둔다(칸 맞춤에서 꺾임을 볼 때).
+  const triplesAt = new Map<string, Array<[string, string, string]>>();
+  for (const paths of linePaths.values()) {
+    for (const path of paths) {
+      for (let index = 1; index < path.length - 1; index += 1) {
+        const triple: [string, string, string] = [path[index - 1], path[index], path[index + 1]];
+        for (const node of triple) triplesAt.set(node, [...(triplesAt.get(node) ?? []), triple]);
+      }
+    }
+  }
   for (let round = 0; round < 4; round += 1) {
     let changed = false;
     for (const node of nodeIds) {
@@ -377,13 +428,15 @@ export function buildSchematicLayout(
         };
         const moveKey = sectorAngleGap(angleFrom(key), sector) >= sectorAngleGap(angleFrom(other), sector) ? key : other;
         const angle = angleFrom(moveKey);
+        const edge = edgeOf(moveKey);
+        // 실제 방향에 가깝고, 같은 노선의 앞뒤 구간과 급하게 꺾이지 않는 방향
+        const cost = (index: number) => sectorAngleGap(angle, index) + 0.5 * continuationPenalty(moveKey, edge.a === node ? index : (index + 4) % 8);
         const candidates = DIRECTIONS.map((_, index) => index)
           .filter((index) => !used.has(index) || used.get(index) === moveKey)
           .filter((index) => index !== sector)
-          .sort((left, right) => sectorAngleGap(angle, left) - sectorAngleGap(angle, right));
+          .sort((left, right) => cost(left) - cost(right));
         const next = candidates[0];
         if (next === undefined) continue;
-        const edge = edgeOf(moveKey);
         sectorByEdge.set(moveKey, edge.a === node ? next : (next + 4) % 8);
         if (moveKey === other) used.set(sector, key);
         used.set(next, moveKey);
@@ -426,11 +479,13 @@ export function buildSchematicLayout(
     }).sort((left, right) => left.confidence - right.confidence || left.key.localeCompare(right.key));
     for (const item of items) {
       const geoDirection = geoAngle(item.edge.a, item.edge.b);
+      // 지금 모양보다 실제 방향을 두 배 무겁게 보고(실제 선형에서 크게 틀어지지 않게),
+      // 같은 노선의 앞뒤 구간과 급하게 꺾이는 방향은 피한다.
+      const cost = (sector: number) => sectorAngleGap(item.angle, sector) + 2 * sectorAngleGap(geoDirection, sector) + 0.6 * continuationPenalty(item.key, sector);
       const options = [0, 1, 7, 2, 6].map((offset) => (item.nearest + offset) % 8)
         .filter((sector) => sectorAngleGap(geoDirection, sector) <= Math.PI / 2 + 1e-6)
         .filter((sector) => !taken.get(item.edge.a)?.has(sector) && !taken.get(item.edge.b)?.has((sector + 4) % 8))
-        // 지금 모양보다 실제 방향을 두 배 무겁게 본다(실제 선형에서 크게 틀어지지 않게).
-        .sort((left, right) => (sectorAngleGap(item.angle, left) + 2 * sectorAngleGap(geoDirection, left)) - (sectorAngleGap(item.angle, right) + 2 * sectorAngleGap(geoDirection, right)));
+        .sort((left, right) => cost(left) - cost(right));
       const sector = options[0] ?? sectorByEdge.get(item.key)!;
       sectorByEdge.set(item.key, sector);
       take(item.edge.a, sector);
@@ -578,18 +633,83 @@ export function buildSchematicLayout(
       const along = ((raw.x - fromRaw.x) * direction.x + (raw.y - fromRaw.y) * direction.y) / (direction.x * direction.x + direction.y * direction.y);
       const edge = edgeMap.get(item.key)!;
       const steps = Math.max(minimumLength(edge), Math.round(along / GRID) * GRID);
-      return { x: from.x + direction.x * steps, y: from.y + direction.y * steps };
-    });
+      return [0, GRID, -GRID]
+        .map((change) => Math.max(minimumLength(edge), steps + change))
+        .map((length) => ({ x: from.x + direction.x * length, y: from.y + direction.y * length }));
+    }).flat();
+    // 이웃 두 곳에서 각자 정한 방향으로 뻗은 선이 만나는 칸: 두 구간이 모두 제 방향을 지킨다.
+    for (let i = 0; i < placed.length; i += 1) {
+      for (let j = i + 1; j < placed.length; j += 1) {
+        const p = snapped.get(placed[i].other)!;
+        const q = snapped.get(placed[j].other)!;
+        const u = { x: -placed[i].direction.x, y: -placed[i].direction.y };
+        const v = { x: -placed[j].direction.x, y: -placed[j].direction.y };
+        const denominator = u.x * v.y - u.y * v.x;
+        if (Math.abs(denominator) < 1e-9) continue;
+        const t = ((q.x - p.x) * v.y - (q.y - p.y) * v.x) / denominator;
+        const s = ((q.x - p.x) * u.y - (q.y - p.y) * u.x) / denominator;
+        if (t < GRID - 1e-6 || s < GRID - 1e-6) continue;
+        const meet = { x: p.x + u.x * t, y: p.y + u.y * t };
+        if (Number.isInteger(Math.round(meet.x / GRID * 1e6) / 1e6) && Number.isInteger(Math.round(meet.y / GRID * 1e6) / 1e6)) candidates.push(meet);
+      }
+    }
     candidates.push(absolute);
-    const octilinear = (a: SchematicPoint, b: SchematicPoint) => {
-      const dx = Math.abs(b.x - a.x);
-      const dy = Math.abs(b.y - a.y);
-      return dx < 1e-6 || dy < 1e-6 || Math.abs(dx - dy) < 1e-6;
-    };
-    const score = (candidate: SchematicPoint) =>
-      placed.filter((item) => !octilinear(snapped.get(item.other)!, candidate)).length * 0.6
-      + Math.hypot(candidate.x - raw.x, candidate.y - raw.y);
-    return candidates.sort((left, right) => score(left) - score(right));
+    return candidates.sort((left, right) => placementScore(id, left) - placementScore(id, right));
+  };
+  /**
+   * 칸 자리의 점수(작을수록 좋음): 계산된 위치와의 거리 + 이미 놓은 이웃과 이어지는 구간이 정한 방향에서
+   * 벗어난 정도. 8방향이 아니면 그릴 때 한 번 더 꺾이고, 다른 8방향이면 그만큼 노선이 꺾이므로
+   * 어긋난 칸 수만큼 무겁게 본다(급한 꺾임이 생기지 않게).
+   */
+  const directionPenalty = (id: string, candidate: SchematicPoint) => {
+    let penalty = 0;
+    for (const item of neighbours(id)) {
+      const from = snapped.get(item.other);
+      if (!from) continue;
+      const dx = candidate.x - from.x;
+      const dy = candidate.y - from.y;
+      const expected = sectorOf(-item.direction.x, -item.direction.y);
+      const steps = sectorSteps(sectorOf(dx, dy), expected);
+      const octilinear = Math.abs(dx) < 1e-6 || Math.abs(dy) < 1e-6 || Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-6;
+      penalty += octilinear ? steps * 0.9 : 0.6 + steps * 0.4;
+    }
+    return penalty;
+  };
+  /**
+   * 이 자리에 놓았을 때 이미 놓인 같은 노선의 앞뒤 점과 이루는 실제 꺾임 벌점. 구간마다 방향을 지켜도
+   * 칸 맞춤으로 밀린 자리에서는 노선이 90°·135°로 꺾일 수 있어, 그려질 모양을 직접 본다.
+   */
+  const shapePenalty = (id: string, candidate: SchematicPoint) => {
+    const at = (node: string) => (node === id ? candidate : snapped.get(node));
+    let penalty = 0;
+    for (const [first, middle, last] of triplesAt.get(id) ?? []) {
+      const p = at(first);
+      const m = at(middle);
+      const q = at(last);
+      if (!p || !m || !q) continue;
+      if (Math.hypot(m.x - p.x, m.y - p.y) < 1e-6 || Math.hypot(q.x - m.x, q.y - m.y) < 1e-6) continue;
+      penalty += 0.5 * turnPenalty(sectorSteps(sectorOf(m.x - p.x, m.y - p.y), sectorOf(q.x - m.x, q.y - m.y)), isBend(middle));
+    }
+    return penalty;
+  };
+  /**
+   * 계산된 위치에서는 역 간격이 한 칸보다 짧을 수 있는데 칸에 놓을 때는 한 칸 이상 띄우므로, 노선을 따라
+   * 갈수록 계산된 위치와의 차이가 쌓인다. 절대 위치에 강하게 묶으면 쌓인 차이를 한꺼번에 되돌리느라 노선이
+   * 지그재그로 흔들리거나 되돌아간다. 그래서 이미 놓은 이웃과의 상대 위치를 주로 보고 절대 위치는 약하게 본다.
+   */
+  const placementScore = (id: string, candidate: SchematicPoint) => {
+    const raw = position.get(id)!;
+    let local = 0;
+    let count = 0;
+    for (const item of neighbours(id)) {
+      const from = snapped.get(item.other);
+      if (!from) continue;
+      const fromRaw = position.get(item.other)!;
+      local += Math.hypot(candidate.x - from.x - (raw.x - fromRaw.x), candidate.y - from.y - (raw.y - fromRaw.y));
+      count += 1;
+    }
+    return directionPenalty(id, candidate) + shapePenalty(id, candidate)
+      + (count > 0 ? local / count : 0) + 0.25 * Math.hypot(candidate.x - raw.x, candidate.y - raw.y);
   };
   const queue: string[] = [];
   const placeOrder: string[] = [];
@@ -618,14 +738,17 @@ export function buildSchematicLayout(
     const options = isPinned(id) ? [{ ...pinned[id] }] : proposals(id);
     let point = options.find((option) => !occupied.has(cell(option)) && !tooClose(id, option)) ?? options[0];
     if (occupied.has(cell(point)) || tooClose(id, point)) {
-      // 가까운 빈 칸을 찾는다(나선형).
+      // 가까운 빈 칸을 찾는다(나선형). 처음 빈 칸이 나온 고리와 그 바깥 고리에서 방향을 가장 잘 지키는 칸.
       let found: SchematicPoint | null = null;
-      for (let ring = 1; ring < 12 && !found; ring += 1) {
-        for (let dx = -ring; dx <= ring && !found; dx += 1) {
-          for (let dy = -ring; dy <= ring && !found; dy += 1) {
+      let lastRing = 12;
+      for (let ring = 1; ring < 12 && ring <= lastRing; ring += 1) {
+        for (let dx = -ring; dx <= ring; dx += 1) {
+          for (let dy = -ring; dy <= ring; dy += 1) {
             if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
             const candidate = { x: point.x + dx * GRID, y: point.y + dy * GRID };
-            if (!occupied.has(cell(candidate)) && !tooClose(id, candidate)) found = candidate;
+            if (occupied.has(cell(candidate)) || tooClose(id, candidate)) continue;
+            if (!found) lastRing = ring + 1;
+            if (!found || placementScore(id, candidate) < placementScore(id, found)) found = candidate;
           }
         }
       }
@@ -633,6 +756,53 @@ export function buildSchematicLayout(
     }
     snapped.set(id, point);
     occupied.set(cell(point), id);
+  }
+
+  // ----- 급한 꺾임 고치기 -----
+  // 노선을 따라 놓다 보면 먼저 놓인 역 때문에 뒤에 놓인 역이 되돌아가는 자리(90° 이상 꺾임)에 놓일 수 있다.
+  // 그런 꺾임의 세 점을 가까운 빈 칸으로 옮겨 보고, 방향·꺾임·위치 어긋남의 합이 줄면 옮긴다.
+  const clearOf = (id: string, point: SchematicPoint) => {
+    const holder = occupied.get(cell(point));
+    if (holder !== undefined && holder !== id) return false;
+    return ![...snapped].some(([otherId, other]) => otherId !== id
+      && Math.hypot(other.x - point.x, other.y - point.y) < (isBend(id) || isBend(otherId) ? 0.45 : 0.9));
+  };
+  const sharpTurn = ([first, middle, last]: [string, string, string]) => {
+    const p = snapped.get(first)!;
+    const m = snapped.get(middle)!;
+    const q = snapped.get(last)!;
+    return !isBend(middle) && sectorSteps(sectorOf(m.x - p.x, m.y - p.y), sectorOf(q.x - m.x, q.y - m.y)) >= 2;
+  };
+  for (let round = 0; round < 4; round += 1) {
+    const targets = new Set<string>();
+    for (const triples of triplesAt.values()) {
+      for (const triple of triples) if (sharpTurn(triple)) triple.forEach((node) => targets.add(node));
+    }
+    let moved = false;
+    for (const id of snapOrder) {
+      if (!targets.has(id) || isPinned(id)) continue;
+      const current = snapped.get(id)!;
+      const cost = (point: SchematicPoint) => placementScore(id, point);
+      let best = current;
+      let bestCost = cost(current);
+      for (let dx = -3; dx <= 3; dx += 1) {
+        for (let dy = -3; dy <= 3; dy += 1) {
+          const candidate = { x: current.x + dx * GRID, y: current.y + dy * GRID };
+          if ((dx === 0 && dy === 0) || !clearOf(id, candidate)) continue;
+          const value = cost(candidate);
+          if (value < bestCost - 1e-6) {
+            bestCost = value;
+            best = candidate;
+          }
+        }
+      }
+      if (best === current) continue;
+      occupied.delete(cell(current));
+      snapped.set(id, best);
+      occupied.set(cell(best), id);
+      moved = true;
+    }
+    if (!moved) break;
   }
 
   const edges: SchematicEdge[] = edgeList.map(([key, edge]) => ({
