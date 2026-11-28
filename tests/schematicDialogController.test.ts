@@ -661,6 +661,20 @@ describe("SchematicDialogController", () => {
     expect(layers.stationLayer.innerHTML).not.toContain("diagram-pinned");
   });
 
+  it("offers layout editing only in the print view", () => {
+    const { controller, viewModeButtons, editButton, sheetEditButton } = setup();
+    controller.open();
+    expect(editButton.hidden).toBe(false);
+    expect(sheetEditButton.hidden).toBe(false);
+
+    viewModeButtons[1].click();
+    expect(editButton.hidden).toBe(true);
+    expect(sheetEditButton.hidden).toBe(true);
+
+    viewModeButtons[0].click();
+    expect(sheetEditButton.hidden).toBe(false);
+  });
+
   it("keeps stations clear of the zoom buttons in the full view", () => {
     const { controller, svg } = setup();
     const parse = () => svg.getAttribute("viewBox")!.split(" ").map(Number);
@@ -670,7 +684,7 @@ describe("SchematicDialogController", () => {
     const [cx, cy, cw, ch] = parse();
     controller.close();
 
-    // 휴대폰 세로 화면 크기: 확대 버튼은 오른쪽 72px나 아래 150px를 비워야 한다.
+    // 휴대폰 세로 화면 크기: 확대 막대는 오른쪽 56px나 아래 110px를 비워야 한다.
     const width = 400;
     const height = 760;
     (svg as unknown as { getBoundingClientRect: () => { width: number; height: number } }).getBoundingClientRect = () => ({ width, height });
@@ -681,7 +695,7 @@ describe("SchematicDialogController", () => {
     const visibleTop = vy + vh / 2 - height / scale / 2;
     const toScreenX = (x: number) => (x - visibleLeft) * scale;
     const toScreenY = (y: number) => (y - visibleTop) * scale;
-    const clearOfZoom = width - toScreenX(cx + cw) >= 72 - 0.5 || height - toScreenY(cy + ch) >= 150 - 0.5;
+    const clearOfZoom = width - toScreenX(cx + cw) >= 56 - 0.5 || height - toScreenY(cy + ch) >= 110 - 0.5;
     expect(clearOfZoom).toBe(true);
   });
 

@@ -337,10 +337,16 @@ export class SchematicDialogController {
     const count = Object.keys(this.callbacks.state.current.manualPositions).length;
     setText(this.elements.title ?? null, this.editing ? "배치 편집 중" : "노선도");
     setText(this.elements.companyName ?? null, this.editing ? `손으로 옮긴 역 ${count}개` : this.callbacks.networkInfo().title);
-    this.elements.editButton?.setAttribute("aria-pressed", String(this.editing));
+    // 배치 편집은 인쇄 보기에서만 연다(혼잡·수요·운행은 보기 전용이라 역을 옮기는 도구가 어울리지 않는다).
+    const editAvailable = this.viewMode === "print";
+    if (this.elements.editButton) {
+      this.elements.editButton.setAttribute("aria-pressed", String(this.editing));
+      this.elements.editButton.hidden = !editAvailable;
+    }
     if (this.elements.sheetEditButton) {
       this.elements.sheetEditButton.setAttribute("aria-pressed", String(this.editing));
       setText(this.elements.sheetEditButton, this.editing ? "편집 완료" : "배치 편집");
+      this.elements.sheetEditButton.hidden = !editAvailable;
     }
     if (this.elements.screen) {
       if (this.editing) this.elements.screen.classList.add("game-diagram--editing");
@@ -1256,8 +1262,9 @@ export class SchematicDialogController {
   private padForCanvasTools(box: DiagramView): DiagramView {
     const rect = this.elements.svg?.getBoundingClientRect?.();
     if (!rect || rect.width <= 0 || rect.height <= 0) return box;
-    const zoomRight = { top: 0, right: 72, bottom: 0, left: 0 };
-    const zoomBottom = { top: 0, right: 0, bottom: 150, left: 0 };
+    // 확대 막대: 오른쪽 8 + 폭 약 40, 아래 8 + 높이 약 92(버튼 30 × 3)에 여유를 더한다.
+    const zoomRight = { top: 0, right: 56, bottom: 0, left: 0 };
+    const zoomBottom = { top: 0, right: 0, bottom: 110, left: 0 };
     let best: { scale: number; inset: typeof zoomRight } | null = null;
     for (const inset of [zoomRight, zoomBottom]) {
       const usableWidth = rect.width - inset.left - inset.right;

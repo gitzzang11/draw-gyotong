@@ -889,9 +889,9 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-diagram__search-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .game-diagram__scale-note { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 78px); padding: 4px 8px; border: var(--line-hair) solid var(--rule); background: var(--surface-0); color: var(--text-2); font: var(--type-label); }
 .game-diagram__scale-note:empty { display: none; }
-.game-diagram__zoom { position: absolute; right: 10px; bottom: 10px; display: grid; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); }
-/* 시스템 글꼴 크기를 키운 휴대폰에서도 「전체」가 두 줄로 꺾이지 않게 폭은 글자에 맞춰 늘어난다. */
-.game-diagram__zoom button { min-width: 44px; height: 40px; padding: 0 6px; white-space: nowrap; border: 0; border-bottom: var(--line-hair) solid var(--rule); background: transparent; color: var(--text-1); font-weight: 800; cursor: pointer; }
+.game-diagram__zoom { position: absolute; right: 8px; bottom: 8px; display: grid; border: var(--line-hair) solid var(--text-1); background: var(--surface-0); }
+/* 작은 막대로 둔다. 시스템 글꼴 크기를 키운 휴대폰에서도 「전체」가 두 줄로 꺾이지 않게 폭은 글자에 맞춰 늘어난다. */
+.game-diagram__zoom button { min-width: 32px; height: 30px; padding: 0 4px; font-size: 14px; line-height: 1; white-space: nowrap; border: 0; border-bottom: var(--line-hair) solid var(--rule); background: transparent; color: var(--text-1); font-weight: 800; cursor: pointer; }
 .game-diagram__zoom button:last-child { border-bottom: 0; font-size: 11px; }
 
 /* 노선 칩 · 혼잡 순위 · 역 카드 */

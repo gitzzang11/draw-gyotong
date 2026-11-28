@@ -84,7 +84,8 @@ const LABEL_SIDE_INDEX: Record<SchematicLabelSide, number> = { e: 0, w: 1, n: 2,
 const CONGESTION_DANGER = "#C8242C";
 
 type Box = { x: number; y: number; width: number; height: number };
-type Segment = { a: SchematicPoint; b: SchematicPoint };
+/** width: 실제로 그린 선 굵기(테두리 포함). 혼잡 보기에서는 구간마다 굵기가 달라 역 이름이 그만큼 비켜 가야 한다. */
+type Segment = { a: SchematicPoint; b: SchematicPoint; width?: number };
 
 const LINE_WIDTH = 9;
 const LINE_GAP = 11;
@@ -189,7 +190,7 @@ function boxesOverlap(a: Box, b: Box) {
 
 function segmentHitsBox(segment: Segment, box: Box) {
   // 선분 양끝 또는 선분과 상자 네 변의 교차로 판정(선 굵기만큼 상자를 넓힌다)
-  const pad = LINE_WIDTH / 2 + 2;
+  const pad = (segment.width ?? LINE_WIDTH) / 2 + 2;
   const expanded = { x: box.x - pad, y: box.y - pad, width: box.width + pad * 2, height: box.height + pad * 2 };
   const inside = (point: SchematicPoint) => point.x >= expanded.x && point.x <= expanded.x + expanded.width && point.y >= expanded.y && point.y <= expanded.y + expanded.height;
   if (inside(segment.a) || inside(segment.b)) return true;
@@ -380,7 +381,8 @@ export function renderSchematic(
         }
         rememberStationPoint(from, line.id, shifted[0], shifted[1]);
         rememberStationPoint(to, line.id, shifted[shifted.length - 1], shifted[shifted.length - 2]);
-        for (let k = 1; k < shifted.length; k += 1) segmentsForLabels.push({ a: shifted[k - 1], b: shifted[k] });
+        const drawnWidth = options.congestion ? congestionWidth(line, edge) + CASING * 2 : LINE_WIDTH;
+        for (let k = 1; k < shifted.length; k += 1) segmentsForLabels.push({ a: shifted[k - 1], b: shifted[k], width: drawnWidth });
         if (options.congestion) {
           // 같은 역-역 구간의 꺾임 조각은 하나의 path로 이어 그린다(꺾임마다 butt 캡이 생겨 선이 끊겨 보이지 않게).
           const key = edgeStationPair.get(edge.id) ?? edge.id;
@@ -570,6 +572,12 @@ export function renderSchematic(
       const width = textWidth(station.name, size) + 2;
       const height = size + 2;
       const shape = transferShapes.get(stationId);
+      // 역에 닿는 선 중 가장 굵은 선의 반폭. 혼잡 보기처럼 선이 역 기호보다 굵으면 이름을 그만큼 바깥에 둔다.
+      let lineReach = 0;
+      for (const segment of segmentsForLabels) {
+        const touches = Math.hypot(segment.a.x - point.x, segment.a.y - point.y) < LINE_GAP || Math.hypot(segment.b.x - point.x, segment.b.y - point.y) < LINE_GAP;
+        if (touches) lineReach = Math.max(lineReach, (segment.width ?? LINE_WIDTH) / 2);
+      }
       // 8방향 후보: 오른쪽·왼쪽·위·아래·대각선. 앵커에 맞춰 상자 위치를 계산한다.
       const candidates = [
         { dx: 1, dy: 0 },
@@ -581,7 +589,7 @@ export function renderSchematic(
         { dx: 1, dy: 1 },
         { dx: -1, dy: 1 },
       ].map((direction, index) => {
-        const gap = (shape ? transferStationShapeReachFrom(shape, point, { x: direction.dx, y: direction.dy }) : radius) + 5;
+        const gap = Math.max((shape ? transferStationShapeReachFrom(shape, point, { x: direction.dx, y: direction.dy }) : radius) + 5, lineReach + 4);
         const diagonal = direction.dx !== 0 && direction.dy !== 0;
         const labelDistance = diagonal ? gap * 0.75 : gap;
         const ax = point.x + direction.dx * labelDistance;
@@ -602,7 +610,10 @@ export function renderSchematic(
           const padded = { x: candidate.box.x - 6, y: candidate.box.y - 4, width: candidate.box.width + 12, height: candidate.box.height + 8 };
           for (const other of placed) score += boxesOverlap(padded, other) * 8;
           for (const other of obstacles) score += boxesOverlap(candidate.box, other) * 4;
-          for (const segment of segmentsForLabels) if (segmentHitsBox(segment, candidate.box)) score += 900;
+          // 굵은 선(혼잡 보기)은 이름을 더 많이 가리므로 굵기 비율의 제곱만큼 무겁게 피한다.
+          for (const segment of segmentsForLabels) {
+            if (segmentHitsBox(segment, candidate.box)) score += 900 * Math.max(1, ((segment.width ?? LINE_WIDTH) / LINE_WIDTH) ** 2);
+          }
           // 종착 노선 기호 쪽은 피한다.
           if (markDirection && candidate.direction.dx * markDirection.x + candidate.direction.dy * markDirection.y > 0.5) score += 1500;
           if (score < bestScore) {

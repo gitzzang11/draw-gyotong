@@ -55,6 +55,17 @@ describe("schematic congestion and train placement", () => {
     expect(result.routes.indexOf('stroke="#FBFAF6"')).toBeLessThan(result.routes.indexOf('stroke="#3277ff"'));
   });
 
+  it("keeps station names outside a thick congested line and leaves print labels where they were", () => {
+    const vertical = layout([["s1", "s2", "s4"]], [["s1", 0, 0], ["s2", 0, 1], ["s4", 0, 2]]);
+    const labelStarts = (congestion?: { edgeCrowding: Map<string, number> }) => {
+      const result = renderSchematic(vertical, stations, [line], theme, { unit: 64, showNames: true, congestion });
+      return [...result.labels.matchAll(/class="diagram-label" x="(-?[\d.]+)"[^>]*text-anchor="start"/g)].map((match) => Number(match[1]));
+    };
+    expect(labelStarts()).toEqual([12, 12, 12]);
+    // 혼잡 180%: 선 굵기 4 + 1.8 × 9 = 20.2, 테두리 포함 반폭 14.1 → 이름은 그 바깥에서 시작한다.
+    for (const x of labelStarts({ edgeCrowding: new Map([["s1|s2", 1.8], ["s2|s4", 1.8]]) })) expect(x).toBeGreaterThan(14.1);
+  });
+
   it("places a train at a station's real progress, including on a branch", () => {
     const schematic = layout(
       [["s1", "bend:0", "s2"], ["s2", "s4"]],
