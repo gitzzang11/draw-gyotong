@@ -1150,7 +1150,7 @@ export class SchematicDialogController {
     const manualPositions = { ...state.manualPositions };
     delete manualPositions[stationId];
     // 이 역만 남은 고정 위치를 기준으로 다시 놓고, 나머지 역은 지금 보이는 자리를 그대로 기준에 남긴다.
-    const automatic = buildSchematicLayout(cache.stations, cache.lines, manualPositions).positions.get(stationId);
+    const automatic = buildSchematicLayout(cache.stations, cache.lines, manualPositions, new Set(Object.keys(manualPositions))).positions.get(stationId);
     if (!automatic) {
       this.unpinStation(stationId);
       return;
@@ -1518,7 +1518,8 @@ export class SchematicDialogController {
     const pinned = { ...base, ...state.manualPositions };
     const key = JSON.stringify([signature, pinned]);
     if (this.layoutCache?.key !== key) {
-      this.layoutCache = { key, signature, stations, lines, layout: buildSchematicLayout(stations, lines, pinned) };
+      // 손으로 옮긴 역은 놓은 자리 그대로 둔다. 이전 배치에서 이어 온 자동 위치는 겹치면 비켜 간다.
+      this.layoutCache = { key, signature, stations, lines, layout: buildSchematicLayout(stations, lines, pinned, new Set(Object.keys(state.manualPositions))) };
     }
     return this.layoutCache;
   }

@@ -579,7 +579,9 @@ export function renderSchematic(
         if (touches) lineReach = Math.max(lineReach, (segment.width ?? LINE_WIDTH) / 2);
       }
       // 8방향 후보: 오른쪽·왼쪽·위·아래·대각선. 앵커에 맞춰 상자 위치를 계산한다.
-      const candidates = [
+      // 앞의 8개는 역 옆(이름 방향 지정이 이 순서를 쓴다), 뒤의 8개는 한 단계 먼 자리다.
+      // 노선이 교차하는 역처럼 가까운 자리가 모두 선에 걸리면 먼 자리로 비켜 간다.
+      const directions = [
         { dx: 1, dy: 0 },
         { dx: -1, dy: 0 },
         { dx: 0, dy: -1 },
@@ -588,15 +590,17 @@ export function renderSchematic(
         { dx: -1, dy: -1 },
         { dx: 1, dy: 1 },
         { dx: -1, dy: 1 },
-      ].map((direction, index) => {
-        const gap = Math.max((shape ? transferStationShapeReachFrom(shape, point, { x: direction.dx, y: direction.dy }) : radius) + 5, lineReach + 4);
+      ];
+      const candidates = [...directions.map((direction) => ({ direction, far: false })), ...directions.map((direction) => ({ direction, far: true }))].map(({ direction, far }, index) => {
+        const near = Math.max((shape ? transferStationShapeReachFrom(shape, point, { x: direction.dx, y: direction.dy }) : radius) + 5, lineReach + 4);
+        const gap = far ? near + Math.max(14, lineReach) : near;
         const diagonal = direction.dx !== 0 && direction.dy !== 0;
         const labelDistance = diagonal ? gap * 0.75 : gap;
         const ax = point.x + direction.dx * labelDistance;
         const ay = point.y + direction.dy * labelDistance;
         const x = direction.dx > 0 ? ax : direction.dx < 0 ? ax - width : ax - width / 2;
         const y = direction.dy > 0 ? ay : direction.dy < 0 ? ay - height : ay - height / 2;
-        return { index, direction, box: { x, y, width, height } };
+        return { index, direction, far, box: { x, y, width, height } };
       });
       const markDirection = terminalMarkDirection.get(stationId);
       const chosenSide = options.edit?.labelSides?.[stationId];
@@ -605,7 +609,8 @@ export function renderSchematic(
       if (!chosen) {
         let bestScore = Number.POSITIVE_INFINITY;
         for (const candidate of candidates) {
-          let score = candidate.index * 2;
+          // 먼 자리는 역과 이름이 떨어져 보이므로, 가까운 자리가 선·다른 이름에 걸릴 때만 고르게 벌점을 둔다.
+          let score = candidate.index * 2 + (candidate.far ? 600 : 0);
           // 다른 역명과 바짝 붙으면 한 이름처럼 읽히므로 여백을 두고 잰다.
           const padded = { x: candidate.box.x - 6, y: candidate.box.y - 4, width: candidate.box.width + 12, height: candidate.box.height + 8 };
           for (const other of placed) score += boxesOverlap(padded, other) * 8;

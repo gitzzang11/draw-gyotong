@@ -233,6 +233,11 @@ export function buildSchematicLayout(
   stations: SchematicStation[],
   lines: SchematicLine[],
   pinned: Record<string, SchematicPoint> = {},
+  /**
+   * 고정 위치 중 플레이어가 손으로 옮긴 역. 이 역은 다른 역과 가까워도 놓은 자리 그대로 두고,
+   * 겹치는 다른 역(이전 배치에서 이어 온 자동 위치 등)이 비켜 간다.
+   */
+  manual: ReadonlySet<string> = new Set(),
 ): SchematicLayout {
   const stationById = new Map(stations.map((station) => [station.id, station]));
   const linePaths = cleanPaths(lines, new Set(stationById.keys()));
@@ -745,15 +750,21 @@ export function buildSchematicLayout(
       }
     }
   }
-  // 고정한 역을 먼저, 그다음 노선을 따라 퍼지는 순서
-  const snapOrder = [...placeOrder.filter(isPinned), ...placeOrder.filter((id) => !isPinned(id))];
+  // 손으로 옮긴 역, 그 밖의 고정한 역, 그다음 노선을 따라 퍼지는 순서
+  const isManual = (id: string) => isPinned(id) && manual.has(id);
+  const snapOrder = [
+    ...placeOrder.filter(isManual),
+    ...placeOrder.filter((id) => isPinned(id) && !isManual(id)),
+    ...placeOrder.filter((id) => !isPinned(id)),
+  ];
   // 역끼리는 0.9칸, 꺾임점이 끼면 반 칸까지 붙어도 된다.
   const tooClose = (id: string, point: SchematicPoint) => [...snapped].some(([otherId, other]) =>
     Math.hypot(other.x - point.x, other.y - point.y) < (isBend(id) || isBend(otherId) ? 0.45 : 0.9));
   for (const id of snapOrder) {
     const options = isPinned(id) ? [{ ...pinned[id] }] : proposals(id);
     let point = options.find((option) => !occupied.has(cell(option)) && !tooClose(id, option)) ?? options[0];
-    if (occupied.has(cell(point)) || tooClose(id, point)) {
+    // 손으로 옮긴 역은 밀어내지 않는다(밀면 놓은 역이 제자리로 돌아가거나 이웃이 엉뚱하게 움직여 보인다).
+    if (!isManual(id) && (occupied.has(cell(point)) || tooClose(id, point))) {
       // 가까운 빈 칸을 찾는다(나선형). 처음 빈 칸이 나온 고리와 그 바깥 고리에서 방향을 가장 잘 지키는 칸.
       let found: SchematicPoint | null = null;
       let lastRing = 12;

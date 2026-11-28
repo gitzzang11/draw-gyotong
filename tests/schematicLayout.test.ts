@@ -125,6 +125,22 @@ describe("schematic layout", () => {
   });
 });
 
+describe("manual station placement", () => {
+  // 역을 끌어 놓으면 화면의 모든 자동 위치가 고정 위치로 남는다. 놓은 역이 이웃과 가까워도
+  // 놓은 역이 아니라 이웃(자동 위치)이 비켜 가야 한다.
+  it.each(["b", "d"])("keeps the dragged station %s where it was dropped and moves the automatic neighbour", (dragged) => {
+    const stations = ["a", "b", "c", "d", "e"].map((id, index) => station(id, 37.5, 127 + index * 0.01));
+    const lines = [line("1", [["a", "b", "c", "d", "e"]])];
+    const automatic = { a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, c: { x: 2, y: 0 }, d: { x: 3, y: 0 }, e: { x: 4, y: 0 } };
+    const drop = dragged === "b" ? { x: 1.5, y: 0 } : { x: 2.5, y: 0 };
+    const layout = buildSchematicLayout(stations, lines, { ...automatic, [dragged]: drop }, new Set([dragged]));
+
+    expect(layout.positions.get(dragged)).toEqual(drop);
+    const neighbour = layout.positions.get("c")!;
+    expect(Math.hypot(neighbour.x - drop.x, neighbour.y - drop.y)).toBeGreaterThanOrEqual(0.9);
+  });
+});
+
 describe("schematic render", () => {
   it("keeps short fillets clear of adjacent corners", () => {
     const stations = [station("a", 37.5, 127), station("b", 37.5, 127.01), station("c", 37.49, 127.01)];
