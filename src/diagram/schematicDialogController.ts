@@ -267,7 +267,7 @@ export class SchematicDialogController {
     }
     this.contentBox = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
     // 도시 지도의 물(하천·호수·바다)을 배경에 놓는다. 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
-    // 가장 멀리 축소한 화면(내용 폭의 2.5배)까지 보이는 물만 그린다.
+    // 축소는 전체 보기까지지만 끌어서 옮길 수 있으므로, 내용 범위에서 그 크기만큼 넉넉히 보이는 물을 그린다.
     const reach = Math.max(this.contentBox.width, this.contentBox.height);
     const waterway = buildSchematicWaterway({
       cityId: this.callbacks.networkInfo().cityId,
@@ -461,8 +461,12 @@ export class SchematicDialogController {
 
   private zoomAt(center: SchematicPoint, factor: number, from = this.view ?? this.contentBox) {
     const minWidth = Math.min(this.contentBox.width, schematicDiagramUnit * 6);
-    const maxWidth = this.contentBox.width * 2.5;
-    const width = Math.min(maxWidth, Math.max(minWidth, from.width * factor));
+    // 축소는 전체 보기까지만. 끝까지 줄이면 전체 보기로 돌아가 노선도가 화면 가운데에 꽉 찬다.
+    const width = Math.min(this.contentBox.width, Math.max(minWidth, from.width * factor));
+    if (width >= this.contentBox.width - 1e-6) {
+      this.fitView();
+      return;
+    }
     const ratio = width / from.width;
     this.view = {
       x: center.x - (center.x - from.x) * ratio,

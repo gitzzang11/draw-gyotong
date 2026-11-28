@@ -265,6 +265,21 @@ describe("SchematicDialogController", () => {
     expect(points[points.length - 1]).toEqual(points[0]);
   });
 
+  it("does not zoom out past the full view", () => {
+    const { controller, svg } = setup();
+    controller.open();
+    const fitted = svg.getAttribute("viewBox");
+    const wheel = (deltaY: number) => svg.emit("wheel", { deltaY, clientX: 0, clientY: 0, preventDefault() {} });
+
+    wheel(2000);
+    expect(svg.getAttribute("viewBox")).toBe(fitted);
+
+    wheel(-300);
+    expect(svg.getAttribute("viewBox")).not.toBe(fitted);
+    wheel(2000);
+    expect(svg.getAttribute("viewBox")).toBe(fitted);
+  });
+
   it("shows the empty state instead of an empty diagram when no route is drawn", () => {
     const { controller, svg, emptyState, status, layers } = setup({
       graph: () => ({ nodes: new Map(), paths: [], adjacency: new Map() }) as unknown as DiagramGraph,
