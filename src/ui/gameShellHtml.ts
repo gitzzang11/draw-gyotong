@@ -492,7 +492,7 @@ export function getGameShellHtml() {
             <g id="diagramCompanyLayer"></g>
           </svg>
           <p id="diagramEmptyState" class="game-diagram__empty" hidden><strong>표시할 노선이 없습니다</strong><span>실제 노선과 역을 건설하면 노선도가 자동으로 만들어집니다.</span></p>
-          <label class="game-diagram__search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13 L17 17"/></svg><input id="diagramSearchInput" class="game-diagram__search-input" type="search" placeholder="역 이름 검색" autocomplete="off" /></label>
+          <label class="game-diagram__search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13 L17 17"/></svg><input id="diagramSearchInput" class="dg-input game-diagram__search-input" type="search" placeholder="역 이름 검색" autocomplete="off" /></label>
           <span id="diagramScaleNote" class="game-diagram__scale-note"></span>
           <div class="game-diagram__zoom" role="group" aria-label="확대·축소">
             <button id="diagramZoomInButton" type="button" aria-label="확대">+</button>

@@ -669,6 +669,31 @@ describe("SchematicDialogController", () => {
     expect(layers.stationLayer.innerHTML).not.toContain("diagram-pinned");
   });
 
+  it("keeps stations clear of the search box and zoom buttons in the full view", () => {
+    const { controller, svg } = setup();
+    const parse = () => svg.getAttribute("viewBox")!.split(" ").map(Number);
+    // 캔버스 크기를 알 수 없으면 여백 없이 내용 범위 그대로가 전체 보기다.
+    (svg as unknown as { getBoundingClientRect: () => { width: number; height: number } }).getBoundingClientRect = () => ({ width: 0, height: 0 });
+    controller.open();
+    const [cx, cy, cw, ch] = parse();
+    controller.close();
+
+    // 휴대폰 세로 화면 크기: 검색칸은 위 64px, 확대 버튼은 오른쪽 72px나 아래 150px를 비워야 한다.
+    const width = 400;
+    const height = 760;
+    (svg as unknown as { getBoundingClientRect: () => { width: number; height: number } }).getBoundingClientRect = () => ({ width, height });
+    controller.open();
+    const [vx, vy, vw, vh] = parse();
+    const scale = Math.min(width / vw, height / vh);
+    const visibleLeft = vx + vw / 2 - width / scale / 2;
+    const visibleTop = vy + vh / 2 - height / scale / 2;
+    const toScreenX = (x: number) => (x - visibleLeft) * scale;
+    const toScreenY = (y: number) => (y - visibleTop) * scale;
+    expect(toScreenY(cy)).toBeGreaterThanOrEqual(64 - 0.5);
+    const clearOfZoom = width - toScreenX(cx + cw) >= 72 - 0.5 || height - toScreenY(cy + ch) >= 150 - 0.5;
+    expect(clearOfZoom).toBe(true);
+  });
+
   it("renders congestion weight, ranked segments and dims a tapped line", () => {
     const { controller, screen, svg, viewModeButtons, congestionRank, routeLegend, layers, state } = setup({
       segmentCongestion: () => [{
@@ -699,8 +724,11 @@ describe("SchematicDialogController", () => {
     expect(routeLegend.innerHTML).toContain("최고 132%");
 
     screen.emit("click", { target: clickTarget("data-congestion-segment", { routeId: "r1", from: "s1", to: "s2" }) });
-    // 두 역짜리 작은 노선도에서는 구간 초점이 전체 보기보다 넓어지므로 축소하지 않고 전체 보기로 돌아간다.
-    expect(svg.getAttribute("viewBox")).toBe(fitted);
+    // 두 역짜리 작은 노선도에서도 구간 초점이 전체 보기보다 넓어지지(더 축소되지) 않는다.
+    const [, , fittedWidth, fittedHeight] = fitted!.split(" ").map(Number);
+    const [, , focusedWidth, focusedHeight] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    expect(focusedWidth).toBeLessThanOrEqual(fittedWidth);
+    expect(focusedHeight).toBeLessThanOrEqual(fittedHeight);
 
     screen.emit("click", { target: clickTarget("data-route-chip", { routeId: "r1" }) });
     expect(layers.routeLayer.innerHTML).toContain('opacity="0.18"');

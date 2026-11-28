@@ -93,6 +93,17 @@ describe("schematic congestion and train placement", () => {
     expect(result.svg).not.toContain("translate(32 32)");
   });
 
+  it("keeps a running train on the drawn elbow between stations that are not octilinear", () => {
+    // 두 역이 8방향으로 맞지 않으면 노선은 모서리에서 꺾여 그려진다. 열차도 그 꺾은선 위에 있어야 한다.
+    const elbow = layout([["s1", "s2"]], [["s1", 0, 0], ["s2", 1, 2]]);
+    const result = renderSchematicTrains(elbow, [line], 64, [
+      { routeId: "r1", fromNodeId: "s1", toNodeId: "s2", fraction: 0.5, forward: true },
+    ], theme);
+    const [, x, y] = result.svg.match(/translate\((-?[\d.]+) (-?[\d.]+)\)/)!.map(Number);
+    const octilinear = (dx: number, dy: number) => Math.min(Math.abs(dx), Math.abs(dy), Math.abs(Math.abs(dx) - Math.abs(dy))) < 0.5;
+    expect(octilinear(x, y) || octilinear(x - 64, y - 128)).toBe(true);
+  });
+
   it("turns a stopped train along the track tangent", () => {
     const vertical = layout([["s1", "s2"]], [["s1", 0, 0], ["s2", 0, 1]]);
     const result = renderSchematicTrains(vertical, [line], 64, [

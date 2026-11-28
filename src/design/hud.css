@@ -848,6 +848,8 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-diagram__canvas svg { display: block; width: 100%; height: 100%; touch-action: none; }
 .game-diagram__empty { position: absolute; inset: 0; display: grid; place-content: center; gap: var(--space-1); margin: 0; padding: var(--space-4); text-align: center; background: var(--surface-0); }
 .game-diagram__side { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; overflow-x: hidden; overflow-y: auto; padding: var(--space-3) var(--edge-inset-right) var(--edge-inset-bottom) var(--space-3); border-left: var(--line-strong) solid var(--text-1); background: var(--surface-0); }
+/* 설정 열은 세로로 스크롤되는 칸이라, 가로 스크롤 줄(노선 칩 등)이 높이 0까지 눌리지 않게 줄어들지 않게 한다. */
+.game-diagram__side > * { flex-shrink: 0; }
 .game-diagram__side .dg-panel__section-label { margin: var(--space-2) 0 0; }
 .game-diagram__actions { display: grid; gap: var(--space-1); }
 .game-diagram__legend { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
@@ -875,12 +877,17 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 /* 캔버스 위 도구 */
 .game-diagram__search { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; width: min(220px, calc(100% - 20px)); min-height: 38px; padding: 0 10px; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); color: var(--text-3); }
 .game-diagram__search svg { width: 16px; height: 16px; flex: none; color: var(--text-1); }
-.game-diagram__search-input { min-width: 0; flex: 1; border: 0; background: transparent; color: var(--text-1); font: var(--type-label); }
+/* dg-input을 달아 옛 전역 입력칸 규칙(styles.css의 !important 바탕)에서 빠지고, 그 밑줄·바탕은 이중 선택자로 지운다. */
+.game-diagram__search .game-diagram__search-input { min-width: 0; min-height: 0; flex: 1; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-1); font: var(--type-label); -webkit-appearance: none; appearance: none; }
+/* 안드로이드 웹뷰가 검색 입력칸에 그리는 기본 상자·지우기 단추를 없앤다. */
+.game-diagram__search .game-diagram__search-input::-webkit-search-decoration,
+.game-diagram__search .game-diagram__search-input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .game-diagram__search-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .game-diagram__scale-note { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 78px); padding: 4px 8px; border: var(--line-hair) solid var(--rule); background: var(--surface-0); color: var(--text-2); font: var(--type-label); }
 .game-diagram__scale-note:empty { display: none; }
 .game-diagram__zoom { position: absolute; right: 10px; bottom: 10px; display: grid; border: var(--line-strong) solid var(--text-1); background: var(--surface-0); }
-.game-diagram__zoom button { width: 44px; height: 40px; border: 0; border-bottom: var(--line-hair) solid var(--rule); background: transparent; color: var(--text-1); font-weight: 800; cursor: pointer; }
+/* 시스템 글꼴 크기를 키운 휴대폰에서도 「전체」가 두 줄로 꺾이지 않게 폭은 글자에 맞춰 늘어난다. */
+.game-diagram__zoom button { min-width: 44px; height: 40px; padding: 0 6px; white-space: nowrap; border: 0; border-bottom: var(--line-hair) solid var(--rule); background: transparent; color: var(--text-1); font-weight: 800; cursor: pointer; }
 .game-diagram__zoom button:last-child { border-bottom: 0; font-size: 11px; }
 
 /* 노선 칩 · 혼잡 순위 · 역 카드 */
@@ -920,8 +927,9 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 /* 배치 편집 */
 .game-diagram__edit-panel { display: grid; gap: var(--space-1); }
 .game-diagram__edit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.game-diagram__dirpick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; max-width: 150px; }
-.game-diagram__dirpick button { min-height: 36px; border: var(--line-hair) solid var(--rule); background: var(--surface-0); color: var(--text-1); font-weight: 800; cursor: pointer; }
+.game-diagram__dirpick { display: grid; grid-template-columns: repeat(3, minmax(48px, max-content)); gap: 2px; }
+/* 시스템 글꼴 크기를 키워도 가운데 「자동」이 두 줄로 꺾이지 않게 칸이 글자에 맞춰 넓어진다. */
+.game-diagram__dirpick button { min-height: 36px; padding: 0 8px; white-space: nowrap; border: var(--line-hair) solid var(--rule); background: var(--surface-0); color: var(--text-1); font-weight: 800; cursor: pointer; }
 .game-diagram__dirpick button[aria-pressed="true"] { background: var(--invert-bg); color: var(--invert-fg); }
 .game-diagram__pinlist { margin: 0; padding: 0; list-style: none; }
 .game-diagram__pinlist li { display: flex; align-items: center; justify-content: space-between; min-height: 34px; border-top: var(--line-hair) solid var(--rule); font: var(--type-label); }

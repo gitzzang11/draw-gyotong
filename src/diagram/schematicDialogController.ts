@@ -274,7 +274,7 @@ export class SchematicDialogController {
     if (now - this.lastTrainRefresh < 900) return;
     this.lastTrainRefresh = now;
     const trains = this.buildServiceTrains(this.callbacks.trainPositions?.() ?? []);
-    const result = renderSchematicTrains(this.currentLayout, this.currentLines, schematicDiagramUnit, trains, this.schematicTheme());
+    const result = renderSchematicTrains(this.currentLayout, this.currentLines, schematicDiagramUnit, trains, this.schematicTheme(), this.currentResult?.edgeBends);
     if (this.elements.trainLayer) this.elements.trainLayer.innerHTML = result.svg;
     else {
       // trainLayer가 없는 옛 마크업과의 호환: 역 층에서 열차 표식만 다시 그린다.
@@ -357,7 +357,7 @@ export class SchematicDialogController {
       : this.viewMode === "congestion"
         ? "첨두 시간대 기준 · 선 굵기 = 혼잡도"
         : this.viewMode === "demand"
-          ? "원 크기 = 하루 이용 수요 · ▲▼ = 지난 집계 대비"
+          ? "원 크기 = 하루 수요 · 테두리 색 = 증감"
           : this.viewMode === "service"
             ? "열차 위치 · 노선별 배차"
             : "");
@@ -449,7 +449,7 @@ export class SchematicDialogController {
       maxY = cursorY + 24;
       maxX = Math.max(maxX, minX + 560);
     }
-    this.contentBox = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
+    this.contentBox = this.padForCanvasTools({ x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 });
     // 도시 지도의 물(하천·호수·바다)을 배경에 놓는다. 배경 층에만 들어가 내용 범위·맞춤·저장에는 관여하지 않는다.
     // 화면 비율이 노선도와 다르면 내용 범위 바깥도 보이므로, 내용 범위에서 그 크기만큼 넉넉히 보이는 물을 그린다.
     const reach = Math.max(this.contentBox.width, this.contentBox.height);
@@ -666,18 +666,21 @@ export class SchematicDialogController {
     if (this.viewMode === "congestion") {
       legend.hidden = false;
       legend.innerHTML = `<ul class="game-diagram__mode-legend">`
-        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 11 H26" stroke="#454A50" stroke-width="5"/></svg>여유 (60% 미만)</li>`
-        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 11 H26" stroke="#454A50" stroke-width="11"/></svg>혼잡 (100% 근접)</li>`
-        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 11 H26" stroke="#C8242C" stroke-width="16" stroke-dasharray="3 2"/><path d="M2 11 H26" stroke="#454A50" stroke-width="10"/></svg>정원 초과</li>`
+        // 범례는 설정 열(어두운 바탕일 수 있음) 위에 그려지므로 선 색은 글자색을 따른다.
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 11 H26" stroke="currentColor" stroke-width="5"/></svg>여유 (60% 미만)</li>`
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 11 H26" stroke="currentColor" stroke-width="11"/></svg>혼잡 (100% 근접)</li>`
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><path d="M2 11 H26" stroke="#E5484D" stroke-width="16" stroke-dasharray="3 2"/><path d="M2 11 H26" stroke="currentColor" stroke-width="10"/></svg>정원 초과</li>`
         + `</ul>`;
       return;
     }
     if (this.viewMode === "demand") {
       legend.hidden = false;
       legend.innerHTML = `<ul class="game-diagram__mode-legend">`
-        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><circle cx="14" cy="11" r="5" fill="rgba(21,23,26,.12)" stroke="#15171A" stroke-width="1.5"/></svg>1만 명</li>`
-        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><circle cx="14" cy="11" r="10" fill="rgba(21,23,26,.12)" stroke="#15171A" stroke-width="1.5"/></svg>5만 명</li>`
-        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><text x="14" y="16" text-anchor="middle" font-size="13" font-weight="800" fill="#1D7F47">▲</text></svg>늘어나는 역</li>`
+        // 원 반지름 비율은 노선도와 같다(4 + √수요 / 18: 1만 명 9.6, 5만 명 16.4).
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><circle cx="14" cy="11" r="5.8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>1만 명</li>`
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><circle cx="14" cy="11" r="10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>5만 명</li>`
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><circle cx="14" cy="11" r="8" fill="none" stroke="#2FA866" stroke-width="3"/></svg>늘어나는 역</li>`
+        + `<li><svg viewBox="0 0 28 22" aria-hidden="true"><circle cx="14" cy="11" r="8" fill="none" stroke="#E5484D" stroke-width="3"/></svg>줄어드는 역</li>`
         + `</ul>`;
       return;
     }
@@ -694,8 +697,10 @@ export class SchematicDialogController {
     const info = this.callbacks.networkInfo();
     if (elements.titleInput) {
       elements.titleInput.value = info.title;
-      if (typeof elements.titleInput.focus === "function") elements.titleInput.focus();
     }
+    // 제목 칸에 초점을 주면 휴대폰 키보드가 바로 올라와 시트를 가린다. 고른 형식 버튼으로 초점만 옮긴다.
+    const pressed = elements.formatButtons.find((button) => button.dataset?.exportFormat === format) ?? elements.formatButtons[0];
+    if (typeof pressed?.focus === "function") pressed.focus();
     // 처음 연 시트의 포함 항목은 지금 화면의 철도망 정보 표시를 따른다.
     const showInfo = this.callbacks.state.current.showCompanyInfo;
     for (const input of elements.includeInputs) {
@@ -801,7 +806,8 @@ export class SchematicDialogController {
       const title = this.exportTitle();
       const date = include.date ? formatDate(Date.now()) : "";
       const subtitle = [include.title ? `${info.cityName} 노선도` : "", date, `${this.currentLines.length}개 노선 · ${this.currentStations.length}개 역`].filter(Boolean).join(" · ");
-      if (include.title) titleBlock.push(`<rect x="${roundSvg(minX)}" y="${roundSvg(titleBaseY - 30)}" width="56" height="4" fill="${escapeXmlText(theme.text)}"/>`);
+      // 굵은 30px 한글은 기준선 위로 약 27까지 올라오므로 장식 막대는 그 위에 둔다.
+      if (include.title) titleBlock.push(`<rect x="${roundSvg(minX)}" y="${roundSvg(titleBaseY - 40)}" width="56" height="4" fill="${escapeXmlText(theme.text)}"/>`);
       if (include.title) titleBlock.push(`<text x="${roundSvg(minX)}" y="${roundSvg(titleBaseY)}" font-size="30" font-weight="800" fill="${escapeXmlText(theme.text)}">${escapeXmlText(title)}</text>`);
       titleBlock.push(`<text x="${roundSvg(minX)}" y="${roundSvg(titleBaseY + 26)}" font-size="14" font-weight="700" fill="${escapeXmlText(theme.muted)}">${escapeXmlText(subtitle)}</text>`);
     }
@@ -1077,6 +1083,13 @@ export class SchematicDialogController {
     this.viewMode = mode;
     if (mode === "service") this.lastTrainRefresh = Date.now();
     this.render();
+    this.scrollSideToTop();
+  }
+
+  /** 모드·편집이 바뀌면 설정 열(세로 화면에서는 하단 시트)의 내용이 바뀌므로 처음부터 보이게 한다. */
+  private scrollSideToTop() {
+    const side = this.elements.modeLegend?.closest?.(".game-diagram__side");
+    if (side) side.scrollTop = 0;
   }
 
   private setEditing(editing: boolean) {
@@ -1096,6 +1109,7 @@ export class SchematicDialogController {
     }
     this.elements.body.classList.remove("diagram-dragging");
     this.render();
+    this.scrollSideToTop();
   }
 
   private captureEditSnapshot(): DiagramEditSnapshot {
@@ -1260,6 +1274,41 @@ export class SchematicDialogController {
     this.render();
     this.callbacks.saveSlot("노선도 자동 배치");
     this.callbacks.notify("손으로 옮긴 역을 지우고 노선도를 다시 배치했습니다.");
+  }
+
+  /**
+   * 캔버스 위 도구(왼쪽 위 검색칸, 오른쪽 아래 확대 버튼)가 전체 보기에서 역을 가리지 않게 내용 범위에 그만큼 여백을 더한다.
+   * 도구마다 비켜 갈 방향이 두 가지(검색칸: 위·왼쪽, 확대 버튼: 오른쪽·아래)라 노선도가 가장 크게 보이는 조합을 고른다.
+   * 축소 한계·이동 제한이 모두 내용 범위를 기준으로 하므로, 확대했을 때도 끝까지 옮기면 도구 밖으로 역을 꺼낼 수 있다.
+   */
+  private padForCanvasTools(box: DiagramView): DiagramView {
+    const rect = this.elements.svg?.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return box;
+    // 검색칸: 위 10 + 높이 48(터치 화면 입력칸) + 간격, 세로 화면에서는 폭 전체를 차지한다.
+    const searchTop = { top: 64, right: 0, bottom: 0, left: 0 };
+    const searchLeft = { top: 0, right: 0, bottom: 0, left: 240 };
+    const zoomRight = { top: 0, right: 72, bottom: 0, left: 0 };
+    const zoomBottom = { top: 0, right: 0, bottom: 150, left: 0 };
+    const searchOptions = rect.height > rect.width ? [searchTop] : [searchTop, searchLeft];
+    let best: { scale: number; inset: typeof searchTop } | null = null;
+    for (const search of searchOptions) {
+      for (const zoom of [zoomRight, zoomBottom]) {
+        const inset = { top: search.top + zoom.top, right: search.right + zoom.right, bottom: search.bottom + zoom.bottom, left: search.left + zoom.left };
+        const usableWidth = rect.width - inset.left - inset.right;
+        const usableHeight = rect.height - inset.top - inset.bottom;
+        if (usableWidth <= 0 || usableHeight <= 0) continue;
+        const scale = Math.min(usableWidth / box.width, usableHeight / box.height);
+        if (!best || scale > best.scale) best = { scale, inset };
+      }
+    }
+    if (!best) return box;
+    const { scale, inset } = best;
+    return {
+      x: box.x - inset.left / scale,
+      y: box.y - inset.top / scale,
+      width: box.width + (inset.left + inset.right) / scale,
+      height: box.height + (inset.top + inset.bottom) / scale,
+    };
   }
 
   private applyViewBox() {
