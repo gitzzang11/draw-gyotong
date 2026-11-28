@@ -17,6 +17,7 @@ import { stationPairAtProgress, type StationPairPosition, type StationProgressEn
 import { LazyInstance } from "./ui/lazyInstance.ts";
 import { SingleFlight } from "./ui/singleFlight.ts";
 import { isPng, readShareFromPng } from "./sharePng.ts";
+import { attachBottomSheetResize } from "./ui/bottomSheetResize.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
@@ -1491,6 +1492,10 @@ const diagramStateOwner = new MetroDiagramStateOwner();
 const diagramDialogLoader = new LazyInstance<SchematicDialogController>(
   async () => {
     const { SchematicDialogController: Controller } = await import("./diagram/schematicDialogController.ts");
+    // 세로 화면의 설정 시트: 손잡이를 끌어 높이를 바꾼다(최소는 손잡이+보기 모드 줄, 위로 노선도 160px는 남긴다).
+    const diagramSheet = document.querySelector<HTMLElement>("#diagramScreen .game-diagram__side");
+    const diagramSheetHandle = document.querySelector<HTMLElement>("#diagramSheetHandle");
+    if (diagramSheet && diagramSheetHandle) attachBottomSheetResize(diagramSheet, diagramSheetHandle, { minHeight: 96, keepAbove: 160 });
     return new Controller(
       {
         screen: diagramScreen,

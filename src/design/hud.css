@@ -968,11 +968,14 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 @media (orientation: portrait) {
   /* 세로: 설정 열을 화면 아래 낮은 시트로 내려 노선도가 화면 대부분을 쓴다. */
   .game-diagram__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .game-diagram__side { max-height: min(250px, 32dvh); gap: var(--space-1); overflow-y: auto; padding: var(--space-2) var(--edge-inset-right) max(var(--space-2), env(safe-area-inset-bottom)) var(--edge-inset-left); border-left: 0; border-top: 3px solid var(--text-1); }
+  .game-diagram__side { height: var(--diagram-sheet-height, min(250px, 32dvh)); max-height: none; gap: var(--space-1); overflow-y: auto; padding: var(--space-2) var(--edge-inset-right) max(var(--space-2), env(safe-area-inset-bottom)) var(--edge-inset-left); border-left: 0; border-top: 3px solid var(--text-1); }
   .game-diagram__viewmode { display: none; }
   .game-diagram__viewmode--sheet { display: flex; width: 100%; margin: 0 auto; }
   .game-diagram__viewmode--sheet .dg-seg__item { flex: 1; min-height: 40px; }
-  .game-diagram__sheet-handle { display: block; width: 44px; height: 4px; margin: 0 auto 2px; background: var(--rule); }
+  /* 손잡이: 끌어서 시트 높이를 바꾼다. 시트를 스크롤해도 맨 위에 붙어 있고, 엄지로 잡기 쉽게 높이 28px 띠로 둔다. */
+  .game-diagram__sheet-handle { position: sticky; top: calc(-1 * var(--space-2)); z-index: 1; display: grid; place-items: center; height: 28px; margin: calc(-1 * var(--space-2)) calc(-1 * var(--edge-inset-right)) 0 calc(-1 * var(--edge-inset-left)); background: var(--surface-0); cursor: ns-resize; touch-action: none; }
+  .game-diagram__sheet-handle::before { width: 48px; height: 5px; border-radius: 3px; background: var(--text-3); content: ""; }
+  .game-diagram__sheet-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .game-diagram__header-edit { display: none; }
   .game-diagram--editing .game-workspace__clock { display: none; }
   .game-diagram__chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
@@ -1303,7 +1306,8 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
 }
 /* 노선도 세로 시트는 위의 공통 세로 규칙(42dvh)보다 낮게 둔다(시안 E). */
 @media (orientation: portrait) {
-  .game-diagram__side { max-height: min(250px, 32dvh); border-top: 3px solid var(--text-1); }
+  /* 높이는 손잡이로 바꾼 값(--diagram-sheet-height)을 쓴다(src/ui/bottomSheetResize.ts). */
+  .game-diagram__side { height: var(--diagram-sheet-height, min(250px, 32dvh)); max-height: none; border-top: 3px solid var(--text-1); }
 }
 
 @keyframes game-rail-modes-open-up { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }

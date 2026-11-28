@@ -501,7 +501,7 @@ export function getGameShellHtml() {
           </div>
         </div>
         <aside class="game-diagram__side" aria-label="노선도 설정">
-          <div class="game-diagram__sheet-handle" aria-hidden="true"></div>
+          <div id="diagramSheetHandle" class="game-diagram__sheet-handle" role="separator" aria-orientation="horizontal" aria-label="설정 시트 높이 조절(끌거나 ↑·↓)" tabindex="0"></div>
           <div class="dg-seg game-diagram__viewmode game-diagram__viewmode--sheet" role="group" aria-label="보기 모드">
             <button type="button" class="dg-seg__item" data-diagram-mode="print" aria-pressed="true">인쇄</button>
             <button type="button" class="dg-seg__item" data-diagram-mode="congestion" aria-pressed="false">혼잡</button>
