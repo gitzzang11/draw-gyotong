@@ -47,6 +47,8 @@ export type FinanceDialogDependencies = {
   renderOperatingForecastComparison: (forecast: FinanceForecast) => string;
   formatCost: (cost: number) => string;
   formatSignedCost: (cost: number) => string;
+  /** 보유 자금 표시. 자금 제한이 없는 모드에서는 금액 대신 무한 기호를 쓴다. */
+  formatCash: (cash: number) => string;
   updateEconomyHud: () => void;
   requestStateSave: () => void;
   openDecisionDialog: (
@@ -155,7 +157,7 @@ export class FinanceDialogController {
     const economy = this.deps.getEconomy();
     const latestRecord = this.deps.getStatistics().dailyRecords.at(-1);
     const dailyNet = latestRecord ? latestRecord.revenue - latestRecord.expenses : economy.revenue - economy.maintenance;
-    setText(cashReadout, this.deps.formatSignedCost(economy.cash));
+    setText(cashReadout, this.deps.formatCash(economy.cash));
     setText(dailyNetReadout, this.deps.formatSignedCost(dailyNet));
     dailyNetReadout?.classList.toggle("negative", dailyNet < 0);
     dailyNetReadout?.classList.toggle("positive", dailyNet >= 0);

@@ -150,6 +150,7 @@ function mount(options: {
     renderOperatingForecastComparison: vi.fn(() => "<section>forecast</section>"),
     formatCost,
     formatSignedCost,
+    formatCash: formatSignedCost,
     updateEconomyHud: vi.fn(),
     requestStateSave: vi.fn(),
     openDecisionDialog: vi.fn((message, warning, confirmLabel, action, intent, title) => {

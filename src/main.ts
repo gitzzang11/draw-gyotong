@@ -8091,7 +8091,7 @@ function openPlanConversionDialog() {
   ].filter(Boolean);
   planConversionItems.innerHTML = sections.join("") || `<p class="game-inspector__note">건설할 미완료 항목이 없습니다.</p>`;
   setText(planConversionPlanName, `${plan.name} · 남은 계획비 ${formatCost(plan.remainingCost)}`);
-  setText(planConversionCurrentCash, formatCost(financeState.economy.cash));
+  setText(planConversionCurrentCash, formatCash(financeState.economy.cash));
   if (selectAllPlanConversionButton) selectAllPlanConversionButton.disabled = sections.length === 0;
   if (clearPlanConversionButton) clearPlanConversionButton.disabled = sections.length === 0;
   planConversionDialog.hidden = false;
@@ -8342,7 +8342,7 @@ function fundPlanWithLoan() {
   if (metaState.current.mode !== "career") return;
   financeDialogController.openLoanDecision(() => {
     updateEconomyHud();
-    setText(planConversionCurrentCash, formatCost(financeState.economy.cash));
+    setText(planConversionCurrentCash, formatCash(financeState.economy.cash));
     renderPlanConversionSummary();
   });
 }
@@ -11440,7 +11440,7 @@ function renderOverviewStatistics() {
   const profitChange = latest && previous && Math.abs(previous.revenue - previous.expenses) > 0 ? ((latest.revenue - latest.expenses) / Math.abs(previous.revenue - previous.expenses) - 1) * 100 : null;
   const dailyNet = finances.dailyRevenue - finances.dailyExpenses;
   const rows = [
-    ["현재 자금", formatSignedCost(financeState.economy.cash), null],
+    ["현재 자금", formatCash(financeState.economy.cash), null],
     ["총자산", formatCost(finances.assets), null],
     ["총부채", formatCost(finances.liabilities), null],
     ["대출 상환액", `${formatCost(financeState.statistics.totalLoanRepaid)} 누적`, null],
@@ -12591,6 +12591,7 @@ const financeDialogController = new FinanceDialogController(
     renderOperatingForecastComparison: (forecast) => renderOperatingForecastTable(forecast, financeState.statistics.dailyRecords.at(-1)),
     formatCost,
     formatSignedCost,
+    formatCash,
     updateEconomyHud,
     requestStateSave,
     openDecisionDialog,
@@ -12716,6 +12717,11 @@ function renderSatisfactionDialog() {
   `;
 }
 
+/** 보유 자금 표시. 샌드박스는 자금 제한이 없으므로 금액 대신 무한 기호를 쓴다. */
+function formatCash(cash: number) {
+  return metaState.current.mode === "sandbox" ? "∞" : formatSignedCost(cash);
+}
+
 function updateEconomyHud() {
   if (fareInput && document.activeElement !== fareInput) fareInput.value = String(financeState.economy.fare);
   const satisfactionLabel = financeState.economy.satisfaction >= 85 ? "매우 좋음" : financeState.economy.satisfaction >= 70 ? "안정" : financeState.economy.satisfaction >= 50 ? "주의" : "불만";
@@ -12731,7 +12737,7 @@ function updateEconomyHud() {
   hudRenderer.update("demand", financeState.economy.demand.toLocaleString("ko-KR"));
   const latestRecord = financeState.statistics.dailyRecords.at(-1);
   const dailyNet = latestRecord ? latestRecord.revenue - latestRecord.expenses : financeState.economy.revenue - financeState.economy.maintenance;
-  hudRenderer.updateFinance(formatSignedCost(financeState.economy.cash), formatSignedCost(dailyNet), dailyNet < 0);
+  hudRenderer.updateFinance(formatCash(financeState.economy.cash), formatSignedCost(dailyNet), dailyNet < 0);
 
   // 재정 대화상자 현황·입력은 컨트롤러가 그린다.
   financeDialogController.renderReadouts();
