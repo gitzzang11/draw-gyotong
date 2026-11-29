@@ -905,16 +905,33 @@ const map = L.map("map", {
  */
 function cityMapBounds(cityId: CityId) {
   const configured = cityConfigs[cityId].mapBounds;
-  const bounds = configured instanceof L.LatLngBounds ? configured : L.latLngBounds(configured as L.LatLngExpression[]);
+  const bounds = L.latLngBounds(configured instanceof L.LatLngBounds ? [configured.getSouthWest(), configured.getNorthEast()] : configured as L.LatLngExpression[]);
+  // 사들인 지역까지 둘러볼 수 있게 보유 지역 경계를 더하고, 둘레에 여유를 조금 둔다.
+  const owned = new Set(currentOwnedRegionIds());
+  const ownedBounds = L.latLngBounds([]);
+  for (const region of getBundledRegions(cityId)) {
+    if (region.id === getCoreRegionId(cityId) || !owned.has(region.id)) continue;
+    for (const ring of region.rings) {
+      for (let index = 0; index + 1 < ring.length; index += 2) ownedBounds.extend([ring[index], ring[index + 1]]);
+    }
+  }
+  if (ownedBounds.isValid()) bounds.extend(ownedBounds.pad(0.08));
   if (!isPortraitLayout()) return bounds;
   const extra = (bounds.getNorth() - bounds.getSouth()) * 0.25;
   return L.latLngBounds([bounds.getSouth() - extra, bounds.getWest()], bounds.getNorthEast());
 }
 
+/** 이동 범위와 최대 축소를 보유 지역에 맞춘다. 지역을 사면 범위가 넓어지고, 넓어진 범위 전체를 볼 만큼 더 축소할 수 있다. */
+function updateCityMapBounds(cityId: CityId) {
+  const bounds = cityMapBounds(cityId);
+  const fitZoom = map.getSize().x > 0 ? map.getBoundsZoom(bounds, false) : cityConfigs[cityId].minZoom;
+  map.setMinZoom(Math.min(cityConfigs[cityId].minZoom, Math.floor(fitZoom)));
+  map.setMaxBounds(bounds);
+}
+
 function applyCityMapConstraints(cityId: CityId) {
   const city = cityConfigs[cityId];
-  map.setMinZoom(city.minZoom);
-  map.setMaxBounds(cityMapBounds(cityId));
+  updateCityMapBounds(cityId);
   map.setView(city.center, Math.max(12, city.minZoom));
   updateDynamicLayers();
   renderRegionLayer();
@@ -1080,6 +1097,7 @@ function renderRegionLayer() {
   regionLayer.clearLayers();
   const cityId = metaState.current.cityId;
   if (!getCityRegionData(cityId)) return;
+  updateCityMapBounds(cityId);
   const owned = currentOwnedRegionIds();
   const styleByStatus = new Map<RegionStatus, L.PathOptions>();
   for (const region of getBundledRegions(cityId)) {
@@ -16560,7 +16578,7 @@ function syncTopHud() {
   const portrait = isPortraitLayout();
   if (document.body.dataset.layout !== (portrait ? "portrait" : "landscape")) {
     document.body.dataset.layout = portrait ? "portrait" : "landscape";
-    map.setMaxBounds(cityMapBounds(metaState.current.cityId));
+    updateCityMapBounds(metaState.current.cityId);
   }
   const financePlate = byId("financePlate");
   const timePlate = byId("timePlate");
