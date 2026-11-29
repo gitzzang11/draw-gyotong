@@ -859,7 +859,7 @@ const difficultyConfigs: Record<Difficulty, { label: string; startCash: number; 
 };
 
 const overlayState: Record<OverlayKey, boolean> = {
-  administrative: false,
+  administrative: true,
   landuse: false,
   rail: true,
   population: false,
@@ -1033,8 +1033,10 @@ regionPane.style.pointerEvents = "none";
 const regionLabelPane = map.createPane("regionLabelPane");
 regionLabelPane.style.zIndex = "440";
 regionLabelPane.style.pointerEvents = "none";
-const regionLayer = L.layerGroup().addTo(map);
-const regionLabelLayer = L.layerGroup().addTo(map);
+const regionLayer = L.layerGroup();
+const regionLabelLayer = L.layerGroup();
+// 「지도 레이어 · 행정구역」 단추가 경계와 이름표를 함께 켜고 끈다.
+const regionOverlay = L.layerGroup([regionLayer, regionLabelLayer]).addTo(map);
 
 const mapLayers = new LayerManager(map);
 const previewLayer = mapLayers.get("construction-preview");
@@ -1059,7 +1061,7 @@ const constructionRenderer = new ConstructionRenderer(
   mapLayers.get("draft-renderer"),
 );
 const layers: Record<OverlayKey, L.Layer> = {
-  administrative: adminLayer,
+  administrative: regionOverlay,
   landuse: landuseLayer,
   rail: railLayer,
   population: populationDensityLayer,

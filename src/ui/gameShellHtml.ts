@@ -167,6 +167,7 @@ export function getGameShellHtml() {
         <div class="dg-panel game-layer-panel">
           <p class="dg-panel__section-label">지도 레이어</p>
           <button class="dg-tool game-layer-toggle" data-layer="rail" type="button" aria-pressed="true"><span class="game-layer-sample game-layer-sample--rail" aria-hidden="true"></span><span>기존 철도</span></button>
+          <button class="dg-tool game-layer-toggle" data-layer="administrative" type="button" aria-pressed="true"><span class="game-layer-sample game-layer-sample--region" aria-hidden="true"></span><span>행정구역</span></button>
           <button class="dg-tool game-layer-toggle" data-layer="population" type="button" aria-pressed="false"><span class="game-layer-sample game-layer-sample--population" aria-hidden="true"></span><span>인구 밀도</span></button>
           <div class="game-density-legend" aria-label="인구 밀도 범례: 낮음에서 높음"><span>낮음</span><i aria-hidden="true"></i><span>높음</span></div>
         </div>

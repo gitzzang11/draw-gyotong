@@ -157,6 +157,7 @@ body.game-rail-compact { --hud-left-clear: calc(var(--edge-inset-left) + var(--r
 .game-layer-panel .dg-panel__section-label { padding: var(--space-2) var(--space-3) var(--space-1); margin: 0; }
 .game-layer-panel .dg-tool { border-top: var(--line-hair) solid var(--rule); border-bottom: 0; }
 .game-layer-sample { width: 20px; height: 0; flex: none; border-top: 4px solid var(--text-2); }
+.game-layer-sample--region { border-top: 2px dashed var(--signal-ok, #1D7F47); }
 .game-layer-sample--population { height: 12px; border: var(--line-hair) solid var(--text-2); background: linear-gradient(90deg, var(--density-low), var(--density-mid), var(--density-high)); }
 .game-layer-toggle::after {
   content: "끔";
