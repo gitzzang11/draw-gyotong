@@ -1117,14 +1117,48 @@ function updateRegionLabels() {
     .filter(({ region }) => bounds.contains(L.latLng(region.center[0], region.center[1])))
     .sort((left, right) => regionLabelPriority[left.status] - regionLabelPriority[right.status] || right.region.population - left.region.population);
   const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
-  for (const { region, status, point } of candidates) {
+  // 역·노선 위에 이름표가 얹히면 역을 가리므로, 화면 위 역과 선로(4px 간격) 점을 피해 놓는다.
+  const viewBounds = map.getBounds().pad(0.1);
+  const obstacles: L.Point[] = [];
+  const addTrack = (coordinates: Array<[number, number]>) => {
+    for (let index = 0; index < coordinates.length; index += 1) {
+      const end = map.latLngToContainerPoint(L.latLng(coordinates[index][0], coordinates[index][1]));
+      if (index === 0) {
+        obstacles.push(end);
+        continue;
+      }
+      const start = map.latLngToContainerPoint(L.latLng(coordinates[index - 1][0], coordinates[index - 1][1]));
+      if (!viewBounds.contains(L.latLng(coordinates[index][0], coordinates[index][1])) && !viewBounds.contains(L.latLng(coordinates[index - 1][0], coordinates[index - 1][1]))) continue;
+      const steps = Math.min(400, Math.ceil(start.distanceTo(end) / 4));
+      for (let step = 1; step <= steps; step += 1) obstacles.push(start.add(end.subtract(start).multiplyBy(step / steps)));
+    }
+  };
+  for (const route of networkState.routes) {
+    addTrack(route.coordinates);
+    for (const segment of route.segments ?? []) addTrack(segment.coordinates);
+  }
+  for (const station of networkState.stations) obstacles.push(map.latLngToContainerPoint(L.latLng(station.position[0], station.position[1])));
+  const coversNetwork = (box: { left: number; top: number; right: number; bottom: number }) => obstacles.some((point) =>
+    point.x > box.left - 6 && point.x < box.right + 6 && point.y > box.top - 6 && point.y < box.bottom + 6);
+  for (const { region, status, point: center } of candidates) {
     const width = Math.max(42, region.name.length * 11 + 12);
     const height = 18;
-    const box = { left: point.x - width / 2, top: point.y - height / 2, right: point.x + width / 2, bottom: point.y + height / 2 };
-    if (placed.some((other) => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom)) continue;
-    placed.push(box);
+    const boxAt = (point: L.Point) => ({ left: point.x - width / 2, top: point.y - height / 2, right: point.x + width / 2, bottom: point.y + height / 2 });
+    const free = (box: ReturnType<typeof boxAt>) => !coversNetwork(box)
+      && !placed.some((other) => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom);
+    // 지역 중심에서 가까운 자리부터 고리 모양으로 넓혀 가며 빈 곳을 찾는다. 120px 안에 없으면 이름을 숨긴다.
+    let point: L.Point | null = free(boxAt(center)) ? center : null;
+    for (let ring = 1; !point && ring <= 6; ring += 1) {
+      for (let index = 0; index < ring * 8 && !point; index += 1) {
+        const angle = (index / (ring * 8)) * Math.PI * 2;
+        const candidate = center.add(L.point(Math.cos(angle) * ring * 20, Math.sin(angle) * ring * 20));
+        if (free(boxAt(candidate))) point = candidate;
+      }
+    }
+    if (!point) continue;
+    placed.push(boxAt(point));
     const className = `game-region-label game-region-label--${status}`;
-    L.marker(L.latLng(region.center[0], region.center[1]), {
+    L.marker(map.containerPointToLatLng(point), {
       pane: "regionLabelPane",
       interactive: false,
       keyboard: false,
