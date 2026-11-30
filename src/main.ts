@@ -70,12 +70,21 @@ import {
   getDestinationPeriodMultiplier,
   getDemandPeriod,
   previewStationDemand,
+  resolveDemandSourceScopes,
   type DemandAttractiveness,
   type DemandEvent,
+  type DemandSourceScope,
   type DemandZone,
   type StationDemandState,
 } from "./demandModel.ts";
-import { applyRealPopulationDensity, getRealPopulationCells } from "./populationDensity.ts";
+import {
+  applyRealPopulationDensity,
+  createNationalDemandZonesForStations,
+  demandSourceAt,
+  getRealPopulationCells,
+  isNationalPopulationReady,
+  loadNationalPopulationGrid,
+} from "./populationDensity.ts";
 import { OsmQueryCache } from "./data/osmQueryCache.ts";
 import { DirtyUpdateScheduler, domainsForUpdate, type UpdateDomain, type UpdateReason } from "./updateScheduler.ts";
 import type { Branch, ConstructionMode, Depot, RouteLine, RouteNode, RouteNodeKind, RouteSegment, ServicePattern, Station, TransferGroup } from "./domain/networkTypes.ts";
@@ -94,14 +103,22 @@ import { calculateDepotCapacity, calculateDepotMaintenance } from "./domain/depo
 import { planConversionRegionViolation } from "./domain/planRegionAccess.ts";
 import {
   describeRegionAccessViolation,
+  ensureRegionGeometry,
   findRegionAt,
-  getBundledRegions,
-  getCityRegionData,
   getCoreRegionId,
+  getLoadedRegions,
   getRegionPurchaseQuote,
+  getRegionSummary,
   initialOwnedRegionIds,
   normalizeOwnedRegionIds,
+  purchasableRegionIds,
   regionAccessViolation,
+  regionIdsNearBounds,
+  regionIdsNearGeometry,
+  REGION_DETAIL_MIN_ZOOM,
+  regionMinZoom,
+  regionsNeededForViewport,
+  regionsNeedingGeometry,
   regionStatus,
   type RegionStatus,
 } from "./domain/regions.ts";
@@ -907,25 +924,22 @@ function cityMapBounds(cityId: CityId) {
   const configured = cityConfigs[cityId].mapBounds;
   const bounds = L.latLngBounds(configured instanceof L.LatLngBounds ? [configured.getSouthWest(), configured.getNorthEast()] : configured as L.LatLngExpression[]);
   // 사들인 지역까지 둘러볼 수 있게 보유 지역 경계를 더하고, 둘레에 여유를 조금 둔다.
-  const owned = new Set(currentOwnedRegionIds());
-  const ownedBounds = L.latLngBounds([]);
-  for (const region of getBundledRegions(cityId)) {
-    if (region.id === getCoreRegionId(cityId) || !owned.has(region.id)) continue;
-    for (const ring of region.rings) {
-      for (let index = 0; index + 1 < ring.length; index += 2) ownedBounds.extend([ring[index], ring[index + 1]]);
-    }
-  }
+  // 경계 조각을 불러오지 않아도 되는 색인 상자로 계산하므로, 전국을 다 사도 비용이 늘지 않는다.
+  const ownedBounds = ownedRegionBounds(cityId);
   if (ownedBounds.isValid()) bounds.extend(ownedBounds.pad(0.08));
   if (!isPortraitLayout()) return bounds;
   const extra = (bounds.getNorth() - bounds.getSouth()) * 0.25;
   return L.latLngBounds([bounds.getSouth() - extra, bounds.getWest()], bounds.getNorthEast());
 }
 
-/** 이동 범위와 최대 축소를 보유 지역에 맞춘다. 지역을 사면 범위가 넓어지고, 넓어진 범위 전체를 볼 만큼 더 축소할 수 있다. */
+/**
+ * 이동 범위와 최대 축소를 보유 지역에 맞춘다. 지역을 사면 범위가 넓어지고, 넓어진 범위 전체를 볼 만큼 더 축소할 수 있다.
+ * 시작 도시만 가졌을 때는 도시 설정값 그대로이고, 사들일수록 NATIONAL_MIN_ZOOM까지 넓어진다.
+ */
 function updateCityMapBounds(cityId: CityId) {
   const bounds = cityMapBounds(cityId);
   const fitZoom = map.getSize().x > 0 ? map.getBoundsZoom(bounds, false) : cityConfigs[cityId].minZoom;
-  map.setMinZoom(Math.min(cityConfigs[cityId].minZoom, Math.floor(fitZoom)));
+  map.setMinZoom(regionMinZoom(cityConfigs[cityId].minZoom, Math.floor(fitZoom)));
   map.setMaxBounds(bounds);
 }
 
@@ -935,6 +949,11 @@ function applyCityMapConstraints(cityId: CityId) {
   map.setView(city.center, Math.max(12, city.minZoom));
   updateDynamicLayers();
   renderRegionLayer();
+  // 첫 화면은 시작 도시와 그 이웃만, 나머지는 지도를 옮길 때 필요한 만큼만 받는다.
+  void ensureOwnedRegionGeometry().then(() => {
+    renderRegionLayer(true);
+    void loadViewportRegionGeometry();
+  });
 }
 
 const baseLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -1095,18 +1114,88 @@ function scheduleRegionLabelRefresh(delay = 120) {
   }, delay);
 }
 
-function renderRegionLayer() {
+/**
+ * 보유 지역과 그 이웃(지금 살 수 있는 지역)의 경계만 미리 불러온다. 전국 데이터를 한꺼번에 들지 않는다.
+ * 화면 표시용이라 실패해도 게임을 막지 않는다. 조각이 없는 지역은 건설 검사가 막는 쪽으로 다룬다.
+ */
+async function ensureOwnedRegionGeometry(): Promise<boolean> {
+  try {
+    await ensureRegionGeometry(regionsNeedingGeometry(metaState.current.cityId, currentOwnedRegionIds()));
+    return true;
+  } catch (error) {
+    console.warn("지역 경계 조각을 불러오지 못했습니다.", error);
+    return false;
+  }
+}
+
+/**
+ * 세이브를 적용하기 전에 그 세이브의 보유 지역 경계를 받아 둔다. 적용 자체는 이 뒤에 동기로 한다.
+ * 이웃(구매 후보) 경계는 적용 뒤 ensureOwnedRegionGeometry가 받으므로, 그 조각이 실패해도 세이브는 열린다.
+ */
+async function ensureSaveRegionGeometry(state: SaveState): Promise<void> {
+  const meta = state.meta ?? createDefaultMeta();
+  await ensureRegionGeometry(normalizeOwnedRegionIds(meta.cityId, meta.ownedRegionIds ?? []));
+}
+
+/** 화면에 그릴 지역 경계 조각을 불러온다(규칙은 regionsNeededForViewport). */
+let regionGeometryRequest = 0;
+async function loadViewportRegionGeometry(): Promise<void> {
+  const requestId = ++regionGeometryRequest;
+  const cityId = metaState.current.cityId;
+  const owned = currentOwnedRegionIds();
+  const bounds = map.getBounds().pad(0.15);
+  const needed = regionsNeededForViewport({
+    ownedRegionIds: owned,
+    purchasableRegionIds: purchasableRegionIds(cityId, owned),
+    zoom: map.getZoom(),
+    viewport: { south: bounds.getSouth(), west: bounds.getWest(), north: bounds.getNorth(), east: bounds.getEast() },
+  });
+  try {
+    await ensureRegionGeometry(needed);
+  } catch (error) {
+    // 지도를 옮길 때마다 부르므로, 실패를 오류 창으로 띄우지 않고 이미 있는 경계로 계속 그린다.
+    console.warn("화면 범위의 지역 경계 조각을 불러오지 못했습니다.", error);
+    return;
+  }
+  if (requestId !== regionGeometryRequest) return;
+  renderRegionLayer(true);
+}
+
+/** 보유 지역 경계 상자. 경계 조각을 불러오지 않아도 되는 색인 값으로 계산한다. */
+function ownedRegionBounds(cityId: CityId) {
+  const bounds = L.latLngBounds([]);
+  const owned = new Set(currentOwnedRegionIds());
+  const coreId = getCoreRegionId(cityId);
+  for (const regionId of owned) {
+    if (regionId === coreId) continue;
+    const summary = getRegionSummary(regionId);
+    if (!summary) continue;
+    const [south, west, north, east] = summary.bounds;
+    bounds.extend([south, west]);
+    bounds.extend([north, east]);
+  }
+  return bounds;
+}
+
+function renderRegionLayer(geometryReady = false) {
   regionLayer.clearLayers();
   const cityId = metaState.current.cityId;
-  if (!getCityRegionData(cityId)) return;
+  if (!getCoreRegionId(cityId)) return;
   updateCityMapBounds(cityId);
   const owned = currentOwnedRegionIds();
   const styleByStatus = new Map<RegionStatus, L.PathOptions>();
-  for (const region of getBundledRegions(cityId)) {
+  const viewport = map.getBounds().pad(0.2);
+  const coreId = getCoreRegionId(cityId);
+  const detailed = map.getZoom() >= REGION_DETAIL_MIN_ZOOM;
+  for (const region of getLoadedRegions()) {
+    const [south, west, north, east] = region.bounds;
+    if (south > viewport.getNorth() || north < viewport.getSouth() || west > viewport.getEast() || east < viewport.getWest()) continue;
     const status = regionStatus(cityId, region.id, owned);
+    // 보유·구매 가능 지역은 언제나 그리고, 나머지는 충분히 확대했을 때만 그린다(regionsNeededForViewport와 같은 규칙).
+    if (status === "locked" && !detailed) continue;
     let style = styleByStatus.get(status);
     if (!style) {
-      style = regionStyle(status, region.id === getCoreRegionId(cityId));
+      style = regionStyle(status, region.id === coreId);
       styleByStatus.set(status, style);
     }
     for (const ring of region.rings) {
@@ -1118,6 +1207,8 @@ function renderRegionLayer() {
   }
   updateRegionLabels();
   scheduleRegionLabelRefresh();
+  // 화면에 아직 안 불러온 지역이 있으면 그 시·도 조각만 이어서 받아 다시 그린다.
+  if (!geometryReady) void loadViewportRegionGeometry();
 }
 
 const regionLabelPriority: Record<RegionStatus, number> = { core: 0, owned: 1, purchasable: 2, locked: 3 };
@@ -1126,10 +1217,10 @@ const regionLabelPriority: Record<RegionStatus, number> = { core: 0, owned: 1, p
 function updateRegionLabels() {
   regionLabelLayer.clearLayers();
   const cityId = metaState.current.cityId;
-  if (!getCityRegionData(cityId) || map.getZoom() < 9) return;
+  if (!getCoreRegionId(cityId) || map.getZoom() < 9) return;
   const owned = currentOwnedRegionIds();
   const bounds = map.getBounds().pad(0.02);
-  const candidates = getBundledRegions(cityId)
+  const candidates = getLoadedRegions()
     .map((region) => {
       const status = regionStatus(cityId, region.id, owned);
       return { region, status, point: map.latLngToContainerPoint(L.latLng(region.center[0], region.center[1])) };
@@ -1206,10 +1297,35 @@ function openRegionPurchaseSheet(regionId: string) {
   regionPurchaseDialog.hidden = false;
 }
 
-/** 지도 빈 곳을 누른 위치가 지금 바로 살 수 있는 시·군일 때만 구매 창을 연다. */
+/**
+ * 지도 빈 곳을 누른 위치가 지금 바로 살 수 있는 시·군일 때만 구매 창을 연다.
+ * 누른 자리의 경계 조각을 아직 불러오지 않았으면 그 시·도만 받아 다시 찾는다.
+ */
 function openRegionPurchaseAt(position: LatLng) {
   const cityId = metaState.current.cityId;
   const owned = currentOwnedRegionIds();
+  const region = findRegionAt(cityId, position.lat, position.lng, 0, owned);
+  if (!region) {
+    void openRegionPurchaseAtAsync(position);
+    return;
+  }
+  if (owned.includes(region.id)) return;
+  if (regionStatus(cityId, region.id, owned) !== "purchasable") {
+    showToast(`"${region.name}" 지역은 인접한 보유 지역을 먼저 구매해야 합니다.`);
+    return;
+  }
+  openRegionPurchaseSheet(region.id);
+}
+
+/** 누른 자리를 덮을 수 있는 지역(경계 상자 기준 후보)을 모두 불러온 뒤 그 자리를 다시 찾는다. */
+async function openRegionPurchaseAtAsync(position: LatLng) {
+  const cityId = metaState.current.cityId;
+  const owned = currentOwnedRegionIds();
+  const candidates = regionIdsNearBounds({ south: position.lat, north: position.lat, west: position.lng, east: position.lng });
+  if (candidates.length === 0) return;
+  await ensureRegionGeometry(candidates);
+  // 받는 동안 지도를 옮겼거나 다른 곳을 눌렀으면 이 결과를 쓰지 않는다.
+  if (metaState.current.cityId !== cityId) return;
   const region = findRegionAt(cityId, position.lat, position.lng, 0, owned);
   if (!region || owned.includes(region.id)) return;
   if (regionStatus(cityId, region.id, owned) !== "purchasable") {
@@ -1292,6 +1408,8 @@ async function confirmRegionPurchase(): Promise<boolean> {
     financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - quote.price };
     updateEconomyHud();
     renderRegionLayer();
+    // 새로 산 지역과 그 이웃의 경계를 받아 두어야 바로 지을 수 있다.
+    void ensureOwnedRegionGeometry().then(() => renderRegionLayer(true));
     requestUpdateDomains(["finance", "hud-finance", "hud-status"]);
     await flushStateSave();
     if (metaState.current.slotId !== slotId || metaState.current.cityId !== cityId) return false;
@@ -1936,6 +2054,11 @@ const loanState = new LoanStateOwner();
 const financeState = new FinanceState({ ...defaultEconomy }, { ...defaultStatisticsState, dailyRecords: [] });
 const metaState = new ApplicationMetaState<GameMeta>(createDefaultMeta());
 map.on("moveend zoomend", updateRegionLabels);
+// 지도를 옮겨 새 시·도가 화면에 들어오면 그 조각만 받아 경계를 그린다(전국 데이터를 한꺼번에 들지 않는다).
+map.on("moveend", () => {
+  if (!hasActiveGameSession || !overlayState.administrative) return;
+  void loadViewportRegionGeometry();
+});
 window.addEventListener("resize", () => {
   map.invalidateSize();
   scheduleRegionLabelRefresh(80);
@@ -2823,6 +2946,8 @@ layerButtons.forEach((button) => {
     button.setAttribute("aria-pressed", String(overlayState[key]));
     applyLayerVisibility(key);
     updateDynamicLayers();
+    // 행정구역을 켜면 화면 범위의 시·도 조각을 받아 경계를 그린다.
+    if (key === "administrative" && overlayState.administrative && hasActiveGameSession) void loadViewportRegionGeometry();
   });
 });
 
@@ -6411,12 +6536,13 @@ async function applyAutomaticStationName(input: ApplyAutomaticStationNameInput) 
   }
 }
 
-/** 역·기지처럼 한 점에 짓는 시설이 보유 지역 안인지 확인한다. */
+/** 역·기지처럼 한 점에 짓는 시설이 보유 지역 안인지 확인한다. 그 자리의 경계 조각은 미리 불러 둔다. */
 function requireOwnedRegionAt(position: LatLng, action: string) {
   const cityId = metaState.current.cityId;
   const owned = currentOwnedRegionIds();
   const region = findRegionAt(cityId, position.lat, position.lng, 300, owned);
   if (!region) {
+    // 보유 지역 경계는 항상 불러와 있으므로 여기서 찾지 못하면 관리 지역 밖이다.
     showToast(`관리 지역 밖에는 ${action}할 수 없습니다. 인근 시·군을 먼저 구매하세요.`);
     return false;
   }
@@ -6782,6 +6908,11 @@ function openDiagramScreen(): Promise<void> {
     setTool("pan");
     if (startScreen) startScreen.hidden = true;
     if (!dialog.isOpen) dialog.open();
+    // 노선도 배경 행정구역은 지금 불러온 조각으로 그리고, 나머지는 조각을 받은 뒤 새로고침한다.
+    void ensureOwnedRegionGeometry().then(() => {
+      void loadViewportRegionGeometry();
+      dialog.refreshIfOpen();
+    });
   });
 }
 
@@ -8978,6 +9109,8 @@ async function loadSlot(slotId: string) {
     if (requestId !== slotLoadRequestId) return;
     const state = await readSaveSlot(slotId);
     if (requestId !== slotLoadRequestId || !state) return;
+    await ensureSaveRegionGeometry(state);
+    if (requestId !== slotLoadRequestId) return;
 
     saveFacade.cancel();
     closeSlotScopedSurfaces();
@@ -9102,7 +9235,6 @@ function getSaveSlotService() {
   }, {
     storage: localStorage,
     key: fallbackSaveKey,
-    migrate: migrateGameSave,
     maxEntries: 2,
   });
   return saveSlotServiceInstance;
@@ -11892,12 +12024,25 @@ function getPassengerRouter() {
 }
 
 function getDemandStationInputs() {
-  return networkState.stations.map((station) => ({
+  const inputs = networkState.stations.map((station) => ({
     id: station.id,
     position: station.position,
     operational: isStationOperational(station.id),
     legacyDemand: station.realizedDemand ?? station.demand,
   }));
+  return withStationProvinceDemandScope(inputs);
+}
+
+/**
+ * 역마다 위치로 자료를 정한다. 도시 수요 그리드가 덮는 역은 도시 그리드, 그 밖은 전국 격자다.
+ * 전국 격자를 아직 받는 중인 역은 받을 구역이 없어 수요가 0이고, 받은 뒤 다시 계산한다.
+ * 다른 자료의 구역까지 받으면 한 역이 두 자료에서 수요를 받기 때문이다.
+ */
+function withStationProvinceDemandScope<T extends { position: [number, number] }>(
+  inputs: T[],
+): Array<T & { demandSourceScope: DemandSourceScope }> {
+  const cityId = metaState.current.cityId;
+  return inputs.map((input) => ({ ...input, demandSourceScope: demandSourceAt(cityId, input.position) }));
 }
 
 function getDemandEvents(): DemandEvent[] {
@@ -11959,6 +12104,50 @@ function synchronizeStationDemandMirrors() {
   });
 }
 
+/**
+ * 전국 격자가 맡는 역(도시 수요 그리드 밖)이 생기면 그 주변의 전국 인구 수요를 더한다.
+ * 전국 격자는 그런 역이 처음 생길 때만 불러오고(확장 시점), 이미 넣은 구역은 다시 넣지 않는다.
+ * 예전 세이브의 추정 구역이 닿는 역은 그 구역으로 수요를 받으므로(resolveDemandSourceScopes) 전국 격자를 더하지 않는다.
+ */
+function withStationProvinceDemandZones(
+  inputs: ReturnType<typeof getDemandStationInputs>,
+  zones: readonly DemandZone[],
+): readonly DemandZone[] {
+  const cityId = metaState.current.cityId;
+  const nationalStations = resolveDemandSourceScopes(zones, inputs)
+    .filter((station) => station.demandSourceScope === "national-grid")
+    .map((station) => station.position);
+  if (nationalStations.length === 0) {
+    nationalDemandPending = false;
+    return zones;
+  }
+  if (!isNationalPopulationReady()) {
+    // 격자를 받는 동안 전국 역은 받을 구역이 없어 수요가 0이다. 받은 뒤 한 번 다시 계산한다.
+    if (!nationalDemandPending) {
+      nationalDemandPending = true;
+      void loadNationalPopulationGrid().then(() => {
+        nationalDemandPending = false;
+        refreshDemandCatchments();
+        requestUpdate("network-structure");
+      }).catch((error) => {
+        nationalDemandPending = false;
+        console.warn("[regions] 전국 인구 격자를 불러오지 못했습니다", error);
+      });
+    }
+    return zones;
+  }
+  const existing = new Set(zones.map((zone) => zone.id));
+  const additions: DemandZone[] = [];
+  for (const zone of createNationalDemandZonesForStations(cityId, nationalStations, cityConfigs[cityId].demandMultiplier)) {
+    if (existing.has(zone.id)) continue;
+    existing.add(zone.id);
+    additions.push(zone);
+  }
+  return additions.length > 0 ? [...zones, ...additions] : zones;
+}
+
+let nationalDemandPending = false;
+
 function refreshDemandCatchments() {
   const inputs = getDemandStationInputs();
   if (demandState.demandZones.length === 0) {
@@ -11973,6 +12162,7 @@ function refreshDemandCatchments() {
     demandState.demandZones = createLegacyDemandZones(inputs, [...demandState.demandZones]);
   }
   demandState.demandZones = applyRealPopulationDensity(metaState.current.cityId, demandState.demandZones);
+  demandState.demandZones = withStationProvinceDemandZones(inputs, demandState.demandZones);
   const allocation = allocateCatchmentDemand(
     [...demandState.demandZones],
     inputs,
@@ -15329,16 +15519,23 @@ function getRiverCrossingCost(mode: ConstructionMode) {
   );
 }
 
-/** 보유하지 않은 시·군을 지나면 그 지역 이름을 알려 준다. 예전 65km 반경 규칙을 대신한다. */
+/**
+ * 보유하지 않은 시·군을 지나면 그 지역 이름을 알려 준다. 예전 65km 반경 규칙을 대신한다.
+ * 건설 검토는 매번 그리며 도는 경로라 동기로 판정하고, 판정에 필요한 조각은 미리 불러 두었다고 본다
+ * (보유 지역과 그 이웃은 applyState·구매 때 ensureOwnedRegionGeometry로 받아 둔다).
+ */
 function constructionRegionWarning(points: LatLng[]): ConstructionWarning | null {
   const cityId = metaState.current.cityId;
-  if (!getCityRegionData(cityId) || points.length === 0) return null;
+  if (!getCoreRegionId(cityId) || points.length === 0) return null;
   const owned = currentOwnedRegionIds();
   const violation = regionAccessViolation(cityId, owned, {
     polylines: [points.map((point) => [point.lat, point.lng] as [number, number])],
   });
   const message = describeRegionAccessViolation(cityId, owned, violation);
-  return message ? { code: "unsupported-area", severity: "error", message } : null;
+  if (!message) return null;
+  // 먼 지역까지 그리려 할 때는 그 시·도 조각을 받아 두고, 다음 표본부터 정확히 판정한다.
+  void ensureRegionGeometry(regionIdsNearGeometry({ polylines: [points.map((point) => [point.lat, point.lng] as [number, number])] }));
+  return { code: "unsupported-area", severity: "error", message };
 }
 
 /** 계획 전환에서 선택한 선로·역·기지·연결 공사가 모두 보유 지역 안인지 검사한다. */
@@ -15807,7 +16004,8 @@ function applyState(state: SaveState) {
   congestionRuntimeState.reset();
   synchronizeGraphReferences();
   if (!state.statisticsState && financeState.economy.demand > 0) financeState.statistics = { ...financeState.statistics, totalPassengers: financeState.economy.demand };
-  renderRegionLayer();
+  // 지역 경계는 보유 지역+이웃만 불러오고 나머지는 지도 화면에 들어올 때 받는다.
+  void ensureOwnedRegionGeometry().then(() => renderRegionLayer(true));
 }
 
 function requestStateSave(kind: "normal" | "immediate" = "normal") {
@@ -15818,7 +16016,7 @@ function requestStateSave(kind: "normal" | "immediate" = "normal") {
 
 const stateRecoveryCoordinator = new StateRecoveryCoordinator<SaveState>({
   capture: cloneState,
-  restore: applyState,
+  restore: (state) => { applyState(state); },
   requestUpdates: (domains) => requestUpdateDomains(domains),
   fullReconcile: () => renderAll(),
   rebuildRouter: () => {
@@ -15829,9 +16027,11 @@ const stateRecoveryCoordinator = new StateRecoveryCoordinator<SaveState>({
 
 if (import.meta.env.DEV) {
   installManualVerificationStateHook({
-    apply: (state: ManualVerificationState) => {
+    apply: async (state: ManualVerificationState) => {
+      const migrated = migrateGameSave(state);
+      await ensureSaveRegionGeometry(migrated);
       resetWorld();
-      applyState(state);
+      applyState(migrated);
       hasActiveGameSession = true;
       const restored = { ...createDefaultMeta(), ...(state.meta ?? {}) };
       metaState.replace({ ...restored, ownedRegionIds: normalizeOwnedRegionIds(restored.cityId, restored.ownedRegionIds) });
@@ -15876,16 +16076,19 @@ async function flushStateSave() {
 /**
  * 빠른 복구용 localStorage 상태를 읽는다.
  * 정식 슬롯 저장소는 IndexedDB지만, 읽기 실패나 이전 버전 호환을 위해 이 경로를 남긴다.
+ * 보유 지역 경계를 먼저 받은 뒤 동기로 적용하므로, 호출자는 끝날 때까지 기다린다.
  */
-function loadSavedState() {
+async function loadSavedState(): Promise<void> {
   try {
     const savedState = localRecoveryStore.read();
     if (savedState) {
+      await ensureSaveRegionGeometry(savedState);
       applyState(savedState);
       return;
     }
     networkState.routes = localRecoveryStore.readLegacyRoutes<RouteLine>().map((route) => rebuildRouteGraph(route));
-  } catch {
+  } catch (error) {
+    console.error("[save] 빠른 복구 세이브를 불러오지 못했습니다.", error);
     networkState.reset();
     demandState.reset();
     demandRuntimeCache.invalidate();

@@ -3,7 +3,7 @@ export type GameShellInitializerDependencies<TSlot, TCityId extends string = str
   renderCityOptions: () => void;
   listSaveSlots: () => Promise<TSlot[]>;
   setSlotSummaries: (slots: TSlot[]) => void;
-  loadSavedState: () => void;
+  loadSavedState: () => void | Promise<void>;
   getCityId: () => TCityId;
   applyCityMapConstraints: (cityId: TCityId) => void;
   updateEconomyHud: () => void;
@@ -28,7 +28,7 @@ export async function initializeGameShell<TSlot, TCityId extends string = string
     slots = [];
   }
   dependencies.setSlotSummaries(slots);
-  if (slots.length === 0) dependencies.loadSavedState();
+  if (slots.length === 0) await dependencies.loadSavedState();
   dependencies.applyCityMapConstraints(dependencies.getCityId());
   dependencies.updateEconomyHud();
   dependencies.renderStartScreen();

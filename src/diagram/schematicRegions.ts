@@ -1,11 +1,13 @@
 /**
  * 노선도 배경의 행정구역 경계.
  *
- * 시·군 경계(src/data/regions.ts)를 수계와 같은 방법으로 투영한다: 역의 실제 위치와
+ * 시·군 경계(src/data/regions)를 수계와 같은 방법으로 투영한다: 역의 실제 위치와
  * 노선도 칸 좌표 사이의 최소자승 유사변환(`fitLayoutTransform`)을 구해 겹쳐 놓는다.
  * 보유 지역은 실선과 옅은 면, 미보유 지역은 파선으로만 그려 노선을 방해하지 않게 한다.
+ *
+ * 경계는 시·도 조각에서 필요할 때만 불러오므로, 보유 지역과 이웃의 조각이 준비된 뒤에 부른다.
  */
-import { BUNDLED_CITY_REGIONS, type BundledCityRegions } from "../data/regions.ts";
+import { getCoreRegionId, getLoadedRegions } from "../domain/regions.ts";
 import type { SchematicLayout, SchematicPoint, SchematicStation } from "./schematicLayout.ts";
 import { fitLayoutTransform, project } from "./schematicWaterway.ts";
 
@@ -41,18 +43,19 @@ export function buildSchematicRegions(options: {
   /** 이 범위와 겹치는 지역만 그린다. */
   clip?: Box;
   ownedRegionIds?: readonly string[];
-  /** 시험용 데이터(기본은 도시 데이터) */
-  data?: BundledCityRegions;
+  /** 시험용 데이터(기본은 지금 불러온 지역 경계) */
+  data?: { regions: ReadonlyArray<{ id: string; name: string; center: [number, number]; rings: number[][] }> };
 }): DiagramAdministrativeRegions | null {
-  const data = options.data ?? BUNDLED_CITY_REGIONS[options.cityId as keyof typeof BUNDLED_CITY_REGIONS];
-  if (!data || options.stations.length === 0) return null;
+  const coreId = getCoreRegionId(options.cityId);
+  const regions = options.data?.regions ?? getLoadedRegions();
+  if (!coreId || options.stations.length === 0 || regions.length === 0) return null;
   const latitude0 = options.stations.reduce((sum, station) => sum + station.geo[0], 0) / options.stations.length;
   const transform = fitLayoutTransform(options.layout, options.stations, latitude0);
   if (!transform) return null;
   const cosLatitude = Math.cos((latitude0 * Math.PI) / 180);
   const unit = options.unit;
   const owned = new Set(options.ownedRegionIds ?? []);
-  owned.add(data.coreId);
+  owned.add(coreId);
   const boundaries: DiagramRegionBoundary[] = [];
   const labels: DiagramRegionLabel[] = [];
   const labelBoxes: Box[] = [];
@@ -66,7 +69,8 @@ export function buildSchematicRegions(options: {
     return points;
   };
 
-  const candidates = data.regions.map((region) => {
+  // 노선도는 시작 도시 주변만 그리므로 인접 시·도 조각이 준비되지 않은 지역은 건너뛴다.
+  const candidates = regions.map((region) => {
     const rings = region.rings
       .map(toScreen)
       .map((ring) => simplify(ring, Math.max(1.2, unit * 0.055), true))

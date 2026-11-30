@@ -20,6 +20,8 @@ export default defineConfig({
         manualChunks(id) {
           const moduleId = normalizeModuleId(id);
           if (moduleId.includes("/src/data/worldPopKorea2020.ts")) return "worldpop-data";
+          // 시·도 지역 경계 조각은 게임이 필요할 때만 동적으로 불러오므로 묶지 않는다.
+          if (moduleId.includes("/src/data/regions/chunk-")) return undefined;
           if (moduleId.includes("/node_modules/leaflet/")) return "leaflet-vendor";
           // 노선도 화면은 처음 열 때 불러온다(main.ts ensureDiagramDialog). 배치·SVG 그리기 코드가
           // 첫 청크에 섞이지 않도록 세 모듈을 한 이름으로 묶어 둔다.

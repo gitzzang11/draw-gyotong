@@ -8,10 +8,11 @@ export interface SaveSlotRecord {
 }
 
 export interface SaveFallbackStore<T extends SaveSlotRecord> {
-  readAll: () => T[];
+  /** 저장된 원본 값을 그대로 돌려준다. 마이그레이션은 repository가 항목마다 맡는다. */
+  readAll: () => unknown[];
   write: (value: T) => void;
   remove: (slotId: string) => void;
-  replaceAll: (values: T[]) => void;
+  replaceAll: (values: unknown[]) => void;
 }
 
 export interface SaveSlotRepository<T extends SaveSlotRecord> {
@@ -31,9 +32,8 @@ export interface IndexedDbRepositoryOptions<T extends SaveSlotRecord> {
   indexedDb?: IDBFactory;
 }
 
-export interface LocalStorageFallbackOptions<T extends SaveSlotRecord> {
+export interface LocalStorageFallbackOptions {
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   key: string;
-  migrate: (value: unknown) => T;
   maxEntries?: number;
 }

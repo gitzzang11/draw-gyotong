@@ -5,7 +5,7 @@ import type {
   SaveSlotRecord,
   SaveSlotRepository,
 } from "./storageTypes";
-import { IndexedDbRepository } from "./indexedDbRepository";
+import { IndexedDbRepository, slotIdOf } from "./indexedDbRepository";
 import { deserializeState, serializeFiniteState, toSaveData } from "./serialization";
 
 export class SaveSlotService<T extends SaveSlotRecord> {
@@ -60,7 +60,7 @@ export class SaveSlotService<T extends SaveSlotRecord> {
 
 export function createSaveSlotService<T extends SaveSlotRecord>(
   repositoryOptions: Omit<IndexedDbRepositoryOptions<T>, "fallback">,
-  fallbackOptions: LocalStorageFallbackOptions<T>,
+  fallbackOptions: LocalStorageFallbackOptions,
 ) {
   return new SaveSlotService(new IndexedDbRepository({
     ...repositoryOptions,
@@ -69,22 +69,21 @@ export function createSaveSlotService<T extends SaveSlotRecord>(
 }
 
 export function createLocalStorageFallback<T extends SaveSlotRecord>(
-  options: LocalStorageFallbackOptions<T>,
+  options: LocalStorageFallbackOptions,
 ): SaveFallbackStore<T> {
   const maxEntries = Math.max(1, options.maxEntries ?? 2);
-  const readAll = () => {
+  // 저장된 원본만 읽는다. 마이그레이션은 repository가 항목마다 맡으며, 쓰기는 다른 슬롯의 원본을 그대로 둔다.
+  const readAll = (): unknown[] => {
     try {
       const raw = options.storage.getItem(options.key);
       if (!raw) return [];
       const values = deserializeState<unknown>(raw);
-      return Array.isArray(values)
-        ? values.filter((value) => value && typeof value === "object").map(options.migrate)
-        : [];
+      return Array.isArray(values) ? values.filter((value) => value && typeof value === "object") : [];
     } catch {
       return [];
     }
   };
-  const replaceAll = (values: T[]) => {
+  const replaceAll = (values: unknown[]) => {
     if (values.length === 0) options.storage.removeItem(options.key);
     else options.storage.setItem(options.key, serializeFiniteState(values.slice(0, maxEntries)));
   };
@@ -93,10 +92,10 @@ export function createLocalStorageFallback<T extends SaveSlotRecord>(
     replaceAll,
     write(value) {
       const slotId = requireSlotId(value);
-      replaceAll([value, ...readAll().filter((item) => item.meta?.slotId !== slotId)]);
+      replaceAll([value, ...readAll().filter((item) => slotIdOf(item) !== slotId)]);
     },
     remove(slotId) {
-      replaceAll(readAll().filter((item) => item.meta?.slotId !== slotId));
+      replaceAll(readAll().filter((item) => slotIdOf(item) !== slotId));
     },
   };
 }

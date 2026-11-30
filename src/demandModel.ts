@@ -6,6 +6,9 @@ export type AreaProfile =
   | "tourism"
   | "mixed";
 
+/** 수요를 대는 자료. 한 역은 한 자료의 구역만 받는다. 예전 세이브의 추정 구역도 한 자료다. */
+export type DemandSourceScope = "city-grid" | "national-grid" | "legacy-estimate";
+
 export type DemandPeriod = "morning-peak" | "daytime" | "evening-peak" | "night";
 export type DemandTrend = "rising" | "stable" | "falling";
 
@@ -55,7 +58,7 @@ export interface DemandZone {
   basePotentialDemand: number;
   /** Real-population adjustment applied to the game's base demand. */
   populationDensityFactor?: number;
-  populationDensitySource?: "worldpop-100m-2020";
+  populationDensitySource?: "worldpop-100m-2020" | "worldpop-1km-2020";
   areaProfile: AreaProfile;
   permanentPotentialDelta: number;
   appliedPermanentEventIds: string[];
@@ -82,6 +85,8 @@ export interface DemandStationInput {
   position: [number, number];
   operational: boolean;
   legacyDemand?: number;
+  /** 위치로 정한 자료. 예전 추정 구역이 닿는 역은 집수 할당에서 그 자료로 바뀐다(resolveDemandSourceScopes). 없으면 모든 구역을 받는다. */
+  demandSourceScope?: DemandSourceScope;
 }
 
 export interface DemandAttractiveness {
@@ -211,7 +216,7 @@ export function createLegacyDemandZones(
     if (zones.some((zone) => distanceMeters(zone.position, station.position) <= balance.catchmentDecayM * 0.72)) continue;
     const legacy = finiteNonNegative(station.legacyDemand ?? 0);
     zones.push({
-      id: `demand-zone:${station.id}`,
+      id: legacyDemandZoneId(station.id),
       position: station.position,
       basePotentialDemand: Math.max(1_200, Math.round(legacy / balance.initialCaptureRate)),
       areaProfile: inferAreaProfile(station.id, station.position),
@@ -220,6 +225,14 @@ export function createLegacyDemandZones(
     });
   }
   return zones;
+}
+
+/**
+ * 도시 수요 그리드의 중심성. 중심(r=0)에서 1.28이고 그리드 가장자리(r=1)에서 0.70까지 줄며 0.42가 바닥이다.
+ * r은 중심에서 그리드 반경(10칸)으로 잰 거리다. 전국 칸도 같은 식을 같은 거리에서 써야 경계에서 이어진다.
+ */
+export function regionalCentrality(radial: number): number {
+  return Math.max(0.42, 1.28 - radial * 0.58);
 }
 
 /**
@@ -250,7 +263,7 @@ export function createRegionalDemandGrid(
         hash = Math.imul(hash, 16777619);
       }
       const localVariation = 0.72 + ((hash >>> 0) % 570) / 1_000;
-      const centrality = Math.max(0.42, 1.28 - radial * 0.58);
+      const centrality = regionalCentrality(radial);
       zones.push({
         id,
         position,
@@ -271,7 +284,7 @@ export function normalizeDemandZone(zone: DemandZone): DemandZone {
     populationDensityFactor: zone.populationDensityFactor === undefined
       ? undefined
       : finiteNonNegative(zone.populationDensityFactor),
-    populationDensitySource: zone.populationDensitySource === "worldpop-100m-2020"
+    populationDensitySource: zone.populationDensitySource === "worldpop-100m-2020" || zone.populationDensitySource === "worldpop-1km-2020"
       ? zone.populationDensitySource
       : undefined,
     permanentPotentialDelta: finiteNonNegative(zone.permanentPotentialDelta),
@@ -326,6 +339,57 @@ export function effectiveZonePotential(
   return Math.round(finiteNonNegative(value));
 }
 
+/** 도시 수요 그리드 칸의 id(`demand-zone:<도시>:<행>:<열>`). 예전 추정 구역의 id(`demand-zone:<역 id>`)와 모양이 다르다. */
+const cityGridZoneId = /^demand-zone:[^:]+:-?\d+:-?\d+$/;
+
+/**
+ * 이 구역이 어느 자료에서 왔는지. 전국 1km 격자 구역은 표시로, 도시 수요 그리드 칸은 id로 가린다.
+ * 예전 추정 구역도 도시 100m 보정 표시를 달고 있어, 표시만으로는 도시 그리드와 구별되지 않는다.
+ */
+export function zoneDemandSourceScope(zone: DemandZone): DemandSourceScope {
+  if (zone.populationDensitySource === "worldpop-1km-2020") return "national-grid";
+  if (cityGridZoneId.test(zone.id)) return "city-grid";
+  return "legacy-estimate";
+}
+
+/**
+ * 역 하나만을 위해 만든 추정 구역의 id. 도시 수요 그리드(`demand-zone:<city>:<row>:<col>`)와
+ * 전국 격자(`demand-zone:national:<lat>:<lng>`) 구역과 겹치지 않는다.
+ * 예전 세이브는 이 구역으로 역의 수요를 잡아 왔다.
+ */
+export function legacyDemandZoneId(stationId: string): string {
+  return `demand-zone:${stationId}`;
+}
+
+/** 거리에 따른 집수 가중치. 반경 밖이거나 최소 가중치보다 작으면 0이다. */
+function catchmentWeight(distance: number, balance: DemandBalance) {
+  if (distance > balance.catchmentRadiusM) return 0;
+  const weight = Math.exp(-distance / Math.max(1, balance.catchmentDecayM));
+  return weight < balance.minimumCatchmentWeight ? 0 : weight;
+}
+
+/**
+ * 역이 실제로 수요를 받을 자료. 예전 추정 구역이 닿는 역은 그 구역의 자료(legacy-estimate)만 받는다.
+ * 예전 세이브의 역은 createLegacyDemandZones가 모두 추정 구역을 주므로 전국 격자를 받지 않는다.
+ * 그래야 같은 수요를 추정 구역과 전국 구역에서 두 번 세지 않고, 예전 세이브의 집수 분할도 그대로 남는다.
+ */
+export function resolveDemandSourceScopes(
+  zones: readonly DemandZone[],
+  stations: readonly DemandStationInput[],
+  balance: DemandBalance = demandBalance,
+): DemandStationInput[] {
+  const estimates = zones.filter((zone) => zoneDemandSourceScope(zone) === "legacy-estimate");
+  return stations.map((station): DemandStationInput => {
+    const reached = estimates.some((zone) => catchmentWeight(distanceMeters(zone.position, station.position), balance) > 0);
+    return reached ? { ...station, demandSourceScope: "legacy-estimate" } : station;
+  });
+}
+
+/** 자료를 정하지 않은 역(예전 세이브 마이그레이션)은 모든 구역을 받는다. */
+function acceptsZoneSource(stationScope: DemandSourceScope | undefined, zoneScope: DemandSourceScope) {
+  return stationScope === undefined || stationScope === zoneScope;
+}
+
 export function allocateCatchmentDemand(
   zones: DemandZone[],
   stations: DemandStationInput[],
@@ -339,17 +403,16 @@ export function allocateCatchmentDemand(
   const profileWeights = new Map<string, Map<AreaProfile, number>>();
   const zoneShares = new Map<string, Map<string, number>>();
   let allocatedPotential = 0;
+  const sourced = resolveDemandSourceScopes(zones, stations, balance);
   for (const zoneSource of zones) {
     const zone = normalizeDemandZone(zoneSource);
-    const candidates = stations
-      .filter((station) => station.operational)
-      .map((station) => {
-        const distance = distanceMeters(zone.position, station.position);
-        const weight = distance > balance.catchmentRadiusM
-          ? 0
-          : Math.exp(-distance / Math.max(1, balance.catchmentDecayM));
-        return { station, weight: weight < balance.minimumCatchmentWeight ? 0 : weight };
-      })
+    const zoneScope = zoneDemandSourceScope(zone);
+    const candidates = sourced
+      .filter((station) => station.operational && acceptsZoneSource(station.demandSourceScope, zoneScope))
+      .map((station) => ({
+        station,
+        weight: catchmentWeight(distanceMeters(zone.position, station.position), balance),
+      }))
       .filter((candidate) => candidate.weight > 0);
     const totalWeight = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
     if (totalWeight <= 0) continue;

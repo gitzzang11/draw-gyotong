@@ -30,6 +30,11 @@ export function ensureStableId(value: unknown, prefix: string, seed: string) {
   return typeof value === "string" && value.trim() ? value : stableEntityId(prefix, seed);
 }
 
+/**
+ * 세이브를 지금 스키마로 올린다.
+ *
+ * schema 7 지역 보유는 옛 세이브 지역(legacy.ts)의 실제 경계로 판정하므로 동기로 끝난다.
+ */
 export function migrateSaveStateRecord<T>(input: unknown, options: SaveMigrationOptions = {}): T {
   const source = upgradeVersionedSource(asRecord(input));
   const sourceMeta = asRecord(source.meta);
@@ -234,6 +239,15 @@ function upgradeVersionedSource(input: AnyRecord): AnyRecord {
   return version < 7 ? migrateVersion6To7(version6) : version6;
 }
 
+function legacyUsageOf(source: AnyRecord) {
+  return {
+    stations: arrayValue(source.stations),
+    routes: arrayValue(source.routes),
+    depots: arrayValue(source.depots),
+    projects: arrayValue(source.constructionProjects),
+  };
+}
+
 /**
  * 행정구역 구매 도입(schema 7): 이미 역·선로·차량기지가 있는 시·군은 무료로 보유 처리한다.
  * 예전 65km 규칙 안에서 지은 시설이 갑자기 공사 불가 지역이 되지 않게 한다.
@@ -242,12 +256,7 @@ function migrateVersion6To7(source: AnyRecord): AnyRecord {
   const meta = asRecord(source.meta);
   const rawCityId = String(meta.cityId ?? "seoul");
   const cityId = ["seoul", "busan", "daejeon", "gwangju"].includes(rawCityId) ? rawCityId : "seoul";
-  const ownedRegionIds = grantLegacyOwnedRegions(cityId, {
-    stations: arrayValue(source.stations),
-    routes: arrayValue(source.routes),
-    depots: arrayValue(source.depots),
-    projects: arrayValue(source.constructionProjects),
-  });
+  const ownedRegionIds = grantLegacyOwnedRegions(cityId, legacyUsageOf(source));
   return {
     ...source,
     schemaVersion: 7,

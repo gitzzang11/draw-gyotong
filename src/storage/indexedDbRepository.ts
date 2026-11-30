@@ -24,32 +24,48 @@ export class IndexedDbRepository<T extends SaveSlotRecord> {
     }
   }
 
+  /**
+   * 이 슬롯의 사본(IndexedDB·로컬 백업)을 마이그레이션해 가장 최근 것을 고른다.
+   * 사본 하나가 깨졌으면 로그만 남기고 나머지로 연다. 모든 사본이 깨졌으면 그 오류를 올린다(조용히 없는 척하지 않는다).
+   */
   async get(slotId: string): Promise<T | null> {
-    let indexedValue: T | null = null;
+    let indexedRecord: unknown = null;
     try {
-      const value = await this.withStore("readonly", (store) => requestResult(store.get(slotId)));
-      if (value) indexedValue = this.options.migrate(value);
+      indexedRecord = await this.withStore("readonly", (store) => requestResult(store.get(slotId)));
     } catch {
-      // Fall through to the local backup.
+      // IndexedDB를 열 수 없으면 아래 로컬 백업만 본다.
     }
-    const fallbackValue = this.readFallback().find((item) => item.meta?.slotId === slotId) ?? null;
-    if (!indexedValue) return fallbackValue;
-    if (!fallbackValue) return indexedValue;
-    return (fallbackValue.meta?.updatedAt ?? 0) >= (indexedValue.meta?.updatedAt ?? 0)
-      ? fallbackValue
-      : indexedValue;
+    const records = [indexedRecord, ...this.options.fallback.readAll().filter((item) => slotIdOf(item) === slotId)];
+    const copies: T[] = [];
+    const failures: unknown[] = [];
+    for (const record of records) {
+      if (record == null) continue;
+      try {
+        copies.push(this.options.migrate(record));
+      } catch (error) {
+        console.error("[save] 세이브 사본을 읽지 못했습니다.", error);
+        failures.push(error);
+      }
+    }
+    if (copies.length === 0) {
+      if (failures.length > 0) throw failures[0];
+      return null;
+    }
+    return copies.reduce((newest, copy) => ((copy.meta?.updatedAt ?? 0) >= (newest.meta?.updatedAt ?? 0) ? copy : newest));
   }
 
+  /** 읽을 수 없는 세이브 하나가 다른 세이브를 목록에서 숨기지 않게, 항목마다 따로 마이그레이션한다. */
   async getAll(): Promise<T[]> {
-    let indexedValues: T[] = [];
+    let indexedRecords: unknown[] = [];
     try {
-      const values = await this.withStore("readonly", (store) => requestResult(store.getAll()));
-      indexedValues = (values as unknown[]).map(this.options.migrate);
+      indexedRecords = (await this.withStore("readonly", (store) => requestResult(store.getAll()))) as unknown[];
     } catch {
-      indexedValues = [];
+      indexedRecords = [];
     }
     const valuesById = new Map<string, T>();
-    for (const value of [...indexedValues, ...this.readFallback()]) {
+    for (const record of [...indexedRecords, ...this.options.fallback.readAll()]) {
+      const value = this.migrateOrSkip(record);
+      if (!value) continue;
       const slotId = value.meta?.slotId;
       if (!slotId) continue;
       const current = valuesById.get(slotId);
@@ -125,11 +141,12 @@ export class IndexedDbRepository<T extends SaveSlotRecord> {
     });
   }
 
-  private readFallback() {
+  private migrateOrSkip(record: unknown): T | null {
     try {
-      return this.options.fallback.readAll().map(this.options.migrate);
-    } catch {
-      return [];
+      return this.options.migrate(record);
+    } catch (error) {
+      console.error("[save] 읽을 수 없는 세이브를 목록에서 뺐습니다.", error);
+      return null;
     }
   }
 
@@ -141,7 +158,7 @@ export class IndexedDbRepository<T extends SaveSlotRecord> {
     }
   }
 
-  private restoreFallback(snapshot: T[] | null) {
+  private restoreFallback(snapshot: unknown[] | null) {
     if (!snapshot) return;
     try {
       this.options.fallback.replaceAll(snapshot);
@@ -149,6 +166,12 @@ export class IndexedDbRepository<T extends SaveSlotRecord> {
       // Preserve the original storage error; recovery is best-effort.
     }
   }
+}
+
+/** 마이그레이션 전 원본에서 슬롯 id만 꺼낸다(사본 고르기·보조 저장소 정리용). */
+export function slotIdOf(value: unknown): string | undefined {
+  const meta = (value as SaveSlotRecord | null)?.meta;
+  return typeof meta?.slotId === "string" ? meta.slotId : undefined;
 }
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
