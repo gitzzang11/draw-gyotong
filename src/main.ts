@@ -29,6 +29,10 @@ import { SubmissionGuard } from "./domain/submissionGuard.ts";
 import { maxShareFileBytes, validateSharedGameBundle, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
 import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
+import { buildSubsidyRate, evaluatePlanReview, plannedStationRiders, planAssetKey, preliminaryReviewSubsidyBonus, reconcilePlanProcedure, requiresPreliminaryReview, stripPlanProcedure } from "./domain/planFeasibility.ts";
+import { directBuildCost, landPriceIndex, planLandIndexOn, segmentCostWithLand } from "./domain/landCost.ts";
+import { lineMaintenancePerKmDay, peakDirectionalDemandShare, stationMaintenancePerDay } from "./domain/operatingCost.ts";
+import { advancePlanStationAreas, stationAreaCaptureBonusFor } from "./domain/stationAreaDevelopment.ts";
 import { type SiteEventCandidate } from "./events/siteEvents.ts";
 import { extensionAttachesToLine, extensionRootId, freeExtensionEndpoints, labelExtensionPieces, normalizeExtensionChains, type ExtensionChainMember, type ExtensionPieceLabel } from "./domain/extensionChain.ts";
 import type { StationNameMatch } from "./stationNaming.ts";
@@ -1743,6 +1747,7 @@ const planPrioritySelect = document.querySelector<HTMLSelectElement>("#planPrior
 const planNotesInput = document.querySelector<HTMLTextAreaElement>("#planNotesInput");
 const planSummary = byId("planSummary");
 const planAssetList = byId("planAssetList");
+const planProcedure = byId("planProcedure");
 const savePlanButton = document.querySelector<HTMLButtonElement>("#savePlanButton");
 const convertPlanButton = document.querySelector<HTMLButtonElement>("#convertPlanButton");
 const planComparisonList = byId("planComparisonList");
@@ -2619,6 +2624,12 @@ newPlanGroupButton?.addEventListener("click", openNewPlanGroupEditor);
 duplicatePlanButton?.addEventListener("click", duplicateActivePlan);
 deletePlanButton?.addEventListener("click", deleteActivePlan);
 savePlanButton?.addEventListener("click", saveActivePlanMetadata);
+planProcedure?.addEventListener("click", (event) => {
+  const action = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-plan-procedure]")?.dataset.planProcedure;
+  if (action === "review") submitActivePlanReview();
+  else if (action === "announce") announceActivePlan();
+  else if (action === "withdraw") withdrawActivePlanAnnouncement();
+});
 convertPlanButton?.addEventListener("click", openPlanConversionDialog);
 closePlanConversionButton?.addEventListener("click", closePlanConversionDialog);
 cancelPlanConversionButton?.addEventListener("click", closePlanConversionDialog);
@@ -4743,15 +4754,15 @@ function stageLiveEditDraft(handle: RouteHandleMove, coordinates: Array<[number,
   if (!route) return;
   const points = coordinates.map(([lat, lng]) => L.latLng(lat, lng));
   const newLength = calculateLengthKmPrecise(points);
-  const deltaCost = calculateEditCostDelta(newLength - route.lengthKm);
+  const physicalDeltaCost = calculateEditCostDelta(newLength - route.lengthKm);
   const existingChoices = constructionDraft?.kind === "edit" ? constructionDraft.analysis.riverCrossings : [];
   const analysis = analyzeConstruction("edit", points, route.id, existingChoices);
-  analysis.baseCost = deltaCost;
-  analysis.totalCost = deltaCost + analysis.mountainCost + analysis.riverCost;
+  analysis.baseCost = physicalDeltaCost;
+  analysis.totalCost = directBuildTotal(physicalDeltaCost + analysis.mountainCost + analysis.riverCost);
   analysis.balanceAfter = financeState.economy.cash - subsidizedCost(analysis.totalCost);
   analysis.durationDays = Math.max(7, Math.round(Math.abs(newLength - route.lengthKm) * baseConstructionDaysPerKm));
-  if (metaState.current.mode === "career" && subsidizedCost(deltaCost) > financeState.economy.cash)
-    analysis.warnings.push({ code: "insufficient-funds", severity: "error", message: `자금이 ${formatCost(subsidizedCost(deltaCost) - financeState.economy.cash)} 부족합니다.` });
+  if (metaState.current.mode === "career" && subsidizedCost(analysis.totalCost) > financeState.economy.cash)
+    analysis.warnings.push({ code: "insufficient-funds", severity: "error", message: `자금이 ${formatCost(subsidizedCost(analysis.totalCost) - financeState.economy.cash)} 부족합니다.` });
   constructionDraft = {
     id: constructionDraft?.kind === "edit" ? constructionDraft.id : createId("draft"),
     kind: "edit",
@@ -5225,6 +5236,7 @@ function createStagedPlanConstructionProject(
   actualRoute: RouteLine,
   group: RouteSegment[],
   isAddition: boolean,
+  landIndex: number,
 ): ConstructionProject {
   const difficultyFactor = metaState.current.difficulty === "easy" ? 0.85 : metaState.current.difficulty === "hard" ? 1.2 : 1;
   const durationDays = Math.max(7, Math.round(group.reduce((sum, segment) => sum +
@@ -5236,7 +5248,7 @@ function createStagedPlanConstructionProject(
     coordinates: group.flatMap((segment, index) => index === 0 ? segment.coordinates : segment.coordinates.slice(1)),
     startedDay: analysisStateOwner.current.dayIndex, durationDays, elapsedDays: 0,
     expectedCompletionDay: analysisStateOwner.current.dayIndex + durationDays,
-    baseCost: group.reduce((sum, segment) => sum + segment.constructionCost, 0), additionalCost: 0, delayDays: 0, events: [],
+    baseCost: group.reduce((sum, segment) => sum + segmentCostWithLand(segment.constructionCost, landIndex), 0), additionalCost: 0, delayDays: 0, events: [],
     sourcePlanId: plan.id,
     pendingPlanAddition: isAddition ? { route: structuredClone(plannedRoute), segmentIds: group.map((segment) => segment.id) } : undefined,
   };
@@ -5520,7 +5532,7 @@ function constructionProjectProgress(project: ConstructionProject) {
 
 function constructionProjectRefund(project: ConstructionProject) {
   // 사업비 중 회사가 낸 몫(국비 보조 제외)의 남은 공정만큼 돌려받는다.
-  return Math.round(subsidizedCost(Math.max(0, project.baseCost) * (1 - constructionProjectProgress(project))));
+  return Math.round(projectPayableCost(project, Math.max(0, project.baseCost) * (1 - constructionProjectProgress(project))));
 }
 
 function isConnectionConstructionProject(project: ConstructionProject) {
@@ -7145,7 +7157,7 @@ function buildRouteDesignShareData(): RouteDesignShareData {
     requiredExtensions: [],
     cityId: metaState.current.cityId,
     generatedAt: Date.now(),
-    plans: JSON.parse(JSON.stringify(constructionState.plans.filter((plan) => plan.cityId === metaState.current.cityId))) as ConstructionPlan[],
+    plans: JSON.parse(JSON.stringify(constructionState.plans.filter((plan) => plan.cityId === metaState.current.cityId).map(stripPlanProcedure))) as ConstructionPlan[],
   };
 }
 
@@ -7354,6 +7366,26 @@ function updatePlan(planId: string, updater: (plan: ConstructionPlan) => Constru
   constructionState.replacePlans(updateConstructionPlan(constructionState.plans, planId, updater, recalculatePlan));
 }
 
+/** 계획의 땅값 지수: 고시했으면 고시 시점 값에 고정하고, 아니면 오늘 값을 쓴다. */
+function planLandIndex(plan: ConstructionPlan) {
+  return planLandIndexOn(plan, analysisStateOwner.current.dayIndex);
+}
+
+/** 계획의 건설 보조율: 난이도 보조율에, 예타를 통과했으면 보너스를 더한다. */
+function planSubsidyRate(plan: ConstructionPlan) {
+  return buildSubsidyRate(constructionSubsidyRate(), Boolean(plan.review?.passed));
+}
+
+/** 계획 비용에서 국고 보조를 뺀 실부담. */
+function planPayableCost(plan: ConstructionPlan, cost: number) {
+  return payableConstructionCost(cost, planSubsidyRate(plan));
+}
+
+/** 착공 때 정한 보조율이 있으면 그것을, 없으면(예전 공사) 기존 커리어 난이도 보조율을 쓴다. */
+function projectPayableCost(project: ConstructionProject, cost: number) {
+  return payableConstructionCost(cost, project.subsidyRate ?? constructionSubsidyRate());
+}
+
 function getRouteServiceOperations(routeId: string, fleetSource = operationsState.fleets) {
   const route = networkState.routes.find((item) => item.id === routeId);
   const routeStations = networkState.stations.filter((station) => station.connectedRouteIds.includes(routeId) && isStationOperational(station.id));
@@ -7398,16 +7430,18 @@ function getFleetsServingRoute(routeId: string, fleetSource = operationsState.fl
  * 요약 수치가 실제 목록과 어긋나지 않게 한다.
  */
 function recalculatePlan(plan: ConstructionPlan): ConstructionPlan {
+  plan = reconcilePlanProcedure(plan);
   if (plan.autoName) {
     const lineName = planLineName(plan);
     if (lineName && lineName !== plan.name) plan = { ...plan, name: lineName };
   }
   if (plan.connections) plan = { ...plan, connections: filterValidPlanConnections(plan.routes, plan.connections) };
+  const landIndex = planLandIndex(plan);
   const remainingRouteCost = plan.routes.reduce(
-    (sum, route) => sum + route.segments.filter((segment) => !route.completedSegmentIds.includes(segment.id)).reduce((segmentSum, segment) => segmentSum + segment.constructionCost, 0),
+    (sum, route) => sum + route.segments.filter((segment) => !route.completedSegmentIds.includes(segment.id)).reduce((segmentSum, segment) => segmentSum + segmentCostWithLand(segment.constructionCost, landIndex), 0),
     0,
   );
-  const totalRouteCost = plan.routes.reduce((sum, route) => sum + route.segments.reduce((segmentSum, segment) => segmentSum + segment.constructionCost, 0), 0);
+  const totalRouteCost = plan.routes.reduce((sum, route) => sum + route.segments.reduce((segmentSum, segment) => segmentSum + segmentCostWithLand(segment.constructionCost, landIndex), 0), 0);
   const pendingStations = plan.stations.filter((station) => !station.completed);
   const pendingDepots = plan.depots.filter((depot) => !depot.completed);
   const pendingTransfers = plan.transfers.filter((transfer) => !transfer.completed);
@@ -7455,7 +7489,7 @@ function recalculatePlan(plan: ConstructionPlan): ConstructionPlan {
   let status = plan.status;
   if (totalAssets > 0 && completedAssets === totalAssets) status = "completed";
   else if (completedAssets > 0) status = "partial";
-  else if (status !== "on-hold" && status !== "review") status = subsidizedCost(remainingCost) > financeState.economy.cash && metaState.current.mode === "career" ? "insufficient" : totalAssets > 0 ? "ready" : "draft";
+  else if (status !== "on-hold" && status !== "review") status = planPayableCost(plan, remainingCost) > financeState.economy.cash && metaState.current.mode === "career" ? "insufficient" : totalAssets > 0 ? "ready" : "draft";
   return { ...plan, expectedTotalCost, remainingCost, expectedConstructionDays, expectedDemand, expectedRevenue, terrainDifficulty, transferEffect, status };
 }
 
@@ -7778,6 +7812,109 @@ function deleteActivePlan() {
   );
 }
 
+/** 아직 짓지 않은 계획역. 완공된 계획역은 이미 운영 역으로 수요 구역에 들어 있다. */
+function pendingPlanStations(plan: ConstructionPlan) {
+  return plan.stations.filter((station) => !station.completed);
+}
+
+/** 대기 중인 계획역이 전국 격자 구역에 있는데 격자를 아직 받지 않았는가. */
+function planNeedsNationalGrid(plan: ConstructionPlan | undefined) {
+  if (!plan || isNationalPopulationReady()) return false;
+  const cityId = metaState.current.cityId;
+  return pendingPlanStations(plan).some((station) => demandSourceAt(cityId, station.position) === "national-grid");
+}
+
+/** 계획역 주변의 전국 수요 구역을 더한 수요 구역. 격자를 받은 뒤에 불러야 구역이 생긴다. */
+function planDemandZones(plan: ConstructionPlan): DemandZone[] {
+  const cityId = metaState.current.cityId;
+  const nationalPositions = pendingPlanStations(plan).map((station) => station.position).filter((position) => demandSourceAt(cityId, position) === "national-grid");
+  const zones = [...demandState.demandZones];
+  if (nationalPositions.length === 0) return zones;
+  const existing = new Set(zones.map((zone) => zone.id));
+  for (const zone of createNationalDemandZonesForStations(cityId, nationalPositions, cityConfigs[cityId].demandMultiplier)) {
+    if (existing.has(zone.id)) continue;
+    existing.add(zone.id);
+    zones.push(zone);
+  }
+  return zones;
+}
+
+/** 계획역의 하루 승객: 주어진 수요 구역을 운영 역과 나눠 가진 몫이다. 계획역이 없으면 0명이다. */
+function estimatePlanStationRiders(plan: ConstructionPlan, zones: DemandZone[]) {
+  return plannedStationRiders({
+    plan,
+    plannedInputs: withStationProvinceDemandScope(pendingPlanStations(plan).map((station) => ({ id: station.id, position: station.position, operational: true }))),
+    existingInputs: getDemandStationInputs(),
+    zones,
+    day: analysisStateOwner.current.dayIndex,
+    period: getDemandPeriod(simulationRuntimeState.clockMinutes),
+  });
+}
+
+/** 예타 제출: 계획역 승객이 낼 연 수익과 연 운영비(노선·역·열차)로 순수익을 구하고 B/C를 계산해 결과를 기록한다. 고시 중에는 다시 낼 수 없다. */
+async function submitActivePlanReview() {
+  const initial = getActivePlan(false);
+  if (!initial || initial.announcement) return;
+  try {
+    while (planNeedsNationalGrid(constructionState.plans.find((item) => item.id === initial.id))) await loadNationalPopulationGrid();
+  } catch (error) {
+    console.warn("[예타] 전국 인구 격자를 불러오지 못했습니다", error);
+    showError("전국 인구 자료를 불러오지 못해 예타를 제출하지 않았습니다. 다시 시도하세요.");
+    return;
+  }
+  // 격자를 기다리는 동안 계획이 바뀔 수 있으므로 기다린 뒤 다시 읽고, 그 계획의 수요 구역으로 계산한다.
+  const plan = constructionState.plans.find((item) => item.id === initial.id);
+  if (!plan || plan.announcement) return;
+  if (plan.expectedTotalCost <= 0) {
+    showError("예비타당성을 검토할 노선 구간이 없습니다.");
+    return;
+  }
+  const result = evaluatePlanReview(plan, estimatePlanStationRiders(plan, planDemandZones(plan)), estimateAnnualRevenue);
+  pushHistory();
+  updatePlan(plan.id, (item) => ({
+    ...item,
+    review: { day: analysisStateOwner.current.dayIndex, assetKey: planAssetKey(item), ...result },
+  }));
+  finishPlanProcedureChange(`예비타당성 ${result.passed ? "통과" : "미통과"} · B/C ${result.bcRatio.toFixed(2)}`);
+}
+
+/** 고시: 예타 대상(총사업비 기준 이상)은 예타를 통과해야 하고, 고시 시점 땅값으로 토지 비용을 고정한다. 착공 중인 계획은 고시를 바꾸지 않는다. */
+function announceActivePlan() {
+  const plan = getActivePlan(false);
+  if (!plan || plan.announcement || planHasActiveConstruction(plan.id)) return;
+  if (requiresPreliminaryReview(plan.expectedTotalCost) && !plan.review?.passed) return;
+  const day = analysisStateOwner.current.dayIndex;
+  pushHistory();
+  updatePlan(plan.id, (item) => ({
+    ...item,
+    announcement: { day, landIndex: landPriceIndex(item.cityId, day), assetKey: planAssetKey(item) },
+  }));
+  finishPlanProcedureChange("계획을 고시했습니다. 토지 비용이 이 시점 땅값으로 고정됩니다.");
+}
+
+/** 고시 철회: 토지 비용은 다시 현재 땅값을 따르고, 아직 짓지 않은 역의 선개발은 0으로 돌아간다. */
+function withdrawActivePlanAnnouncement() {
+  const plan = getActivePlan(false);
+  if (!plan?.announcement || planHasActiveConstruction(plan.id)) return;
+  pushHistory();
+  updatePlan(plan.id, (item) => ({ ...item, announcement: undefined }));
+  finishPlanProcedureChange("고시를 철회했습니다. 토지 비용은 현재 땅값을 따르고 역세권 선개발은 0으로 돌아갑니다.");
+}
+
+function finishPlanProcedureChange(message: string) {
+  redoStack = [];
+  requestStateSave();
+  renderPlanningDialog();
+  requestUpdate("blueprint-preview");
+  showToast(message);
+  playFeedback("plan");
+}
+
+/** 하루가 지나면 고시된 계획의 역세권 선개발을 쌓고, 땅값 지수에 따라 고시 전 계획 비용을 다시 계산한다. */
+function advancePlansForDay() {
+  constructionState.replacePlans(constructionState.plans.map((plan) => recalculatePlan(advancePlanStationAreas(plan, 1))));
+}
+
 function saveActivePlanMetadata() {
   const plan = getActivePlan(false);
   if (!plan) return;
@@ -7858,6 +7995,7 @@ function renderPlanningDialog() {
     for (const control of [planNameInput, planStatusSelect, planPrioritySelect, planNotesInput]) if (control) control.disabled = true;
     if (planSummary) planSummary.innerHTML = `<p class="game-inspector__note">새 기획안을 만들어 미래 노선을 설계하세요.</p>`;
     if (planAssetList) planAssetList.innerHTML = "";
+    renderPlanProcedure(undefined);
     renderPlanComparison();
     return;
   }
@@ -7866,6 +8004,7 @@ function renderPlanningDialog() {
   if (planStatusSelect) planStatusSelect.value = plan.status;
   if (planPrioritySelect) planPrioritySelect.value = plan.priority;
   setEditableValue(planNotesInput, plan.notes);
+  renderPlanProcedure(plan);
   const lineInfo = planLineInfo(plan);
   if (planSummary)
     planSummary.innerHTML = metricRowsHtml([
@@ -8099,7 +8238,7 @@ function renderPlanComparison() {
   const groups = cityPlanGroups();
   const planItemHtml = (plan: ConstructionPlan) => `<div class="game-plan-compare-item">
         <button type="button" class="game-plan-compare" aria-pressed="${plan.id === activePlanId}" data-plan-id="${plan.id}">
-          <span class="game-plan-compare__head"><strong>${escapeHtml(plan.name)}</strong><span class="dg-tag ${planStatusTagClass(plan.status)}">${statusLabels[plan.status]}</span></span>
+          <span class="game-plan-compare__head"><strong>${escapeHtml(plan.name)}</strong><span class="dg-tag ${planStatusTagClass(plan.status)}">${statusLabels[plan.status]}</span>${planReviewTagHtml(plan)}${planAnnouncementTagHtml(plan)}</span>
           <small>${escapeHtml(planLineInfo(plan).short)} · 우선순위 ${formatPriority(plan.priority)} · ${planLineKeys(plan, planGroupKey).length > 1 ? `${planRouteCountLabel(plan)} · ` : ""}역 ${plan.stations.length} · 기지 ${plan.depots.length} · 환승 ${plan.transfers.length}</small>
           <span class="game-plan-compare__metrics"><span>비용 <b>${formatCost(plan.expectedTotalCost)}</b></span><span>수요 <b>${plan.expectedDemand.toLocaleString("ko-KR")}</b></span><span>수익 <b>${formatCost(plan.expectedRevenue)}/년</b></span><span>공기 <b>${plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정"}</b></span></span>
         </button>${groups.length > 0 ? `
@@ -8122,7 +8261,7 @@ function renderPlanComparison() {
           <button type="button" class="game-plan-group__toggle" aria-expanded="${expanded}" data-plan-group-toggle="${group.id}">
             <span class="game-plan-group__mark" aria-hidden="true">${expanded ? "▾" : "▸"}</span>
             <strong>${escapeHtml(group.name)}</strong>
-            <span class="game-plan-compare__metrics"><span>노선 <b>${summary.lineCount}</b></span><span>길이 <b>${planLengthLabel(summary.totalKm, summary.remainingKm)}</b></span><span>역 <b>${summary.stationCount}</b></span><span>예상 비용 <b>${formatCost(summary.expectedTotalCost)}</b></span></span>
+            <span class="game-plan-compare__metrics"><span>노선 <b>${summary.lineCount}</b></span><span>예타 통과 <b>${members.filter((plan) => plan.review?.passed).length}/${members.length}</b></span><span>고시 <b>${members.filter((plan) => plan.announcement).length}/${members.length}</b></span><span>길이 <b>${planLengthLabel(summary.totalKm, summary.remainingKm)}</b></span><span>역 <b>${summary.stationCount}</b></span><span>예상 비용 <b>${formatCost(summary.expectedTotalCost)}</b></span></span>
           </button>
           <div class="game-plan-group__actions">
             <button class="dg-btn dg-btn--quiet dg-btn--compact" type="button" data-plan-group-action="rename" data-plan-group-id="${group.id}" aria-label="${escapeHtml(group.name)} 이름 바꾸기">이름</button>
@@ -8183,6 +8322,60 @@ function renderPlanComparison() {
   planComparisonList.querySelectorAll<HTMLSelectElement>("[data-plan-group-move]").forEach((select) => {
     select.addEventListener("change", () => movePlanToGroup(select.dataset.planGroupMove ?? "", select.value || null));
   });
+}
+
+/** 예타 상태 표식: 결과가 있으면 통과·미통과, 없으면 필요 여부. 색과 함께 ✓ ✕ ◌ 기호를 쓴다. */
+function planReviewTagHtml(plan: ConstructionPlan) {
+  if (plan.review) {
+    return plan.review.passed
+      ? `<span class="dg-tag dg-tag--ok">✓ 예타 통과</span>`
+      : `<span class="dg-tag dg-tag--error">✕ 예타 미통과</span>`;
+  }
+  return `<span class="dg-tag dg-tag--plan">◌ 예타 ${requiresPreliminaryReview(plan.expectedTotalCost) ? "필요" : "선택"}</span>`;
+}
+
+function planAnnouncementTagHtml(plan: ConstructionPlan) {
+  return plan.announcement ? `<span class="dg-tag dg-tag--build">▣ 고시</span>` : `<span class="dg-tag dg-tag--plan">◌ 고시 전</span>`;
+}
+
+/** 사업 절차 패널: 예타 결과·고시 상태·토지비 지수·국고 보조·역세권 선개발과 다음 행동. */
+function renderPlanProcedure(plan: ConstructionPlan | undefined) {
+  if (!planProcedure) return;
+  if (!plan) {
+    planProcedure.innerHTML = "";
+    return;
+  }
+  const required = requiresPreliminaryReview(plan.expectedTotalCost);
+  const constructing = planHasActiveConstruction(plan.id);
+  const review = plan.review;
+  const difficultyRate = constructionSubsidyRate();
+  const plannedStations = plan.stations.filter((station) => !station.completed);
+  const development = plannedStations.length > 0
+    ? plannedStations.reduce((sum, station) => sum + (station.developmentIndex ?? 0), 0) / plannedStations.length
+    : 0;
+  const canAnnounce = !constructing && (!required || Boolean(review?.passed));
+  const announceNote = plan.announcement
+    ? ""
+    : constructing
+      ? "착공 중인 계획은 고시를 바꿀 수 없습니다."
+      : required && !review?.passed
+        ? "예비타당성을 통과해야 고시할 수 있습니다."
+        : "고시하면 토지 비용이 지금 땅값으로 고정되고, 계획역 주변의 선개발이 착공 전까지 쌓입니다.";
+  planProcedure.innerHTML = `
+    ${metricRowsHtml([
+      { label: "예비타당성", value: review ? `${review.passed ? "통과" : "미통과"} · B/C ${review.bcRatio.toFixed(2)}` : required ? "미제출 · 필수(총사업비 500억 이상)" : "미제출 · 선택", tone: review && !review.passed ? "danger" : undefined },
+      { label: "고시", value: plan.announcement ? `${plan.announcement.day + 1}일차 · 토지비 지수 ${plan.announcement.landIndex.toFixed(3)} 고정` : `미고시 · 토지비 지수 ${planLandIndex(plan).toFixed(3)}` },
+      { label: "건설 국고 보조", value: difficultyRate > 0 ? `난이도 ${Math.round(difficultyRate * 100)}%${review?.passed ? ` + 예타 보너스 ${Math.round(preliminaryReviewSubsidyBonus * 100)}%p` : ""}` : "없음 · 샌드박스" },
+      { label: "역세권 선개발", value: plannedStations.length > 0 ? `${Math.round(development * 100)}%` : "계획역 없음" },
+    ])}
+    <p class="game-inspector__note">${review ? `(예타 연 수익 ${formatCost(review.annualRevenue)}, 계획역 승객 기준 − 연 유지비(노선·역·열차) ${formatCost(review.annualOperatingCost)})의 30년 현가(할인율 4.5%) ÷ 검토 시 총비용 ${formatCost(review.cost)}` : "계획역 승객으로 구한 연 수익에서 연 유지비(노선·역·열차)를 뺀 순수익의 30년 현가(할인율 4.5%)를 예상 총비용으로 나눠 B/C를 구합니다."}</p>
+    <div class="game-planning__picker-actions" role="group" aria-label="사업 절차 실행">
+      <button type="button" class="dg-btn dg-btn--secondary dg-btn--compact" data-plan-procedure="review"${plan.announcement ? " disabled" : ""}>${review ? "예타 다시 제출" : "예타 제출"}</button>
+      ${plan.announcement
+        ? `<button type="button" class="dg-btn dg-btn--secondary dg-btn--compact" data-plan-procedure="withdraw"${constructing ? " disabled" : ""}>고시 철회</button>`
+        : `<button type="button" class="dg-btn dg-btn--primary dg-btn--compact" data-plan-procedure="announce"${canAnnounce ? "" : " disabled"}>고시</button>`}
+    </div>
+    ${announceNote ? `<p class="game-inspector__note">${announceNote}</p>` : ""}`;
 }
 
 function planStatusTagClass(status: PlanStatus) {
@@ -8635,7 +8828,7 @@ function renderPlanConversionSummary() {
   const connectionCount = selection.filter((item) => item.kind === "connection").length;
   // 연장 조각은 뿌리 노선과 한 노선으로 센다.
   const routeCount = new Set(selection.filter((item) => item.kind === "segment").map((item) => planLineKey(item.routeId, plan))).size;
-  const cost = calculatePlanConversionCost(plan, selection);
+  const cost = calculatePlanConversionCost(plan, selection, planLandIndex(plan));
   const overlaps = overlappingPlanRoots(plan.routes, selection);
   const pendingParents = new Map(constructionState.projects.flatMap(project =>
     project.sourcePlanId === plan.id && project.blueprintId && project.pendingExtension
@@ -8643,8 +8836,10 @@ function renderPlanConversionSummary() {
   const forecast = previewPlanRouteCounts({ routes: plan.routes, connections: plan.connections, selection, actualRoutes: networkState.routes, pendingParents });
   clearConversionComparisonMap();
   // 국비 보조를 뺀 실부담으로 자금 부족을 판단한다.
-  const payable = subsidizedCost(cost);
+  const payable = planPayableCost(plan, cost);
   const subsidy = Math.max(0, cost - payable);
+  const difficultySubsidy = constructionSubsidy(cost, constructionSubsidyRate());
+  const reviewBonus = Math.max(0, subsidy - difficultySubsidy);
   const shortfall = Math.max(0, payable - financeState.economy.cash);
   const regionWarning = selection.length > 0 ? planConversionRegionWarning(plan, selection) : null;
   const invalidFacilities = selection.filter((entry) => {
@@ -8672,8 +8867,10 @@ function renderPlanConversionSummary() {
     .flatMap((route) => route.segments.filter((segment) => !route.completedSegmentIds.includes(segment.id)))
     .sort((a, b) => a.constructionCost - b.constructionCost)
     .reduce(
-      (state, segment) =>
-        state.cost + subsidizedCost(segment.constructionCost) <= financeState.economy.cash ? { count: state.count + 1, cost: state.cost + subsidizedCost(segment.constructionCost) } : state,
+      (state, segment) => {
+        const segmentPayable = planPayableCost(plan, segmentCostWithLand(segment.constructionCost, planLandIndex(plan)));
+        return state.cost + segmentPayable <= financeState.economy.cash ? { count: state.count + 1, cost: state.cost + segmentPayable } : state;
+      },
       { count: 0, cost: 0 },
     );
   const state = selection.length === 0 ? "empty" : regionWarning ? "region" : invalidFacilities > 0 ? "invalid" : metaState.current.mode === "career" && shortfall > 0 ? "shortfall" : "ready";
@@ -8701,7 +8898,11 @@ function renderPlanConversionSummary() {
       <div data-comparison-host hidden></div>` : ""}
     ${metricRowsHtml([
       { label: "선택 공사비", value: formatCost(cost) },
-      ...(subsidy > 0 ? [{ label: `국비 보조 (${Math.round(constructionSubsidyRate() * 100)}%)`, value: `−${formatCost(subsidy)}` }, { label: "실부담", value: formatCost(payable) }] : []),
+      ...(subsidy > 0 ? [
+        ...(difficultySubsidy > 0 ? [{ label: `난이도 국비 보조 (${Math.round(constructionSubsidyRate() * 100)}%)`, value: `−${formatCost(difficultySubsidy)}` }] : []),
+        ...(reviewBonus > 0 ? [{ label: `예타 통과 보너스 (+${Math.round(preliminaryReviewSubsidyBonus * 100)}%p)`, value: `−${formatCost(reviewBonus)}` }] : []),
+        { label: "실부담", value: formatCost(payable) },
+      ] : []),
       { label: "건설 후 자금", value: formatSignedCost(financeState.economy.cash - payable), tone: financeState.economy.cash - payable < 0 ? "danger" : undefined },
       { label: "대상 노선", value: `${routeCount}개` },
       { label: "노선 구간", value: `${segmentCount}개` },
@@ -8783,8 +8984,9 @@ async function confirmPlanConversion() {
     if (entry.kind === "connection") return (plan.connections ?? []).some((item) => item.id === entry.assetId && (item.status === "draft" || item.status === "approved"));
     return false;
   });
-  const cost = calculatePlanConversionCost(plan, selection);
-  if (selection.length === 0 || (metaState.current.mode === "career" && subsidizedCost(cost) > financeState.economy.cash)) return;
+  const landIndex = planLandIndex(plan);
+  const cost = calculatePlanConversionCost(plan, selection, landIndex);
+  if (selection.length === 0 || (metaState.current.mode === "career" && planPayableCost(plan, cost) > financeState.economy.cash)) return;
   const regionWarning = planConversionRegionWarning(plan, selection);
   if (regionWarning) {
     showError(regionWarning.message);
@@ -8793,6 +8995,7 @@ async function confirmPlanConversion() {
   }
   const before = cloneState();
   planConversionsInFlight.add(plan.id);
+  const projectIdsBefore = new Set(constructionState.projects.map((project) => project.id));
   const createdRouteIds: string[] = [];
   const createdStationIds: string[] = [];
   const createdDepotIds: string[] = [];
@@ -8814,7 +9017,7 @@ async function confirmPlanConversion() {
         const points = plannedRoute.coordinates.map(([lat, lng]) => L.latLng(lat, lng));
         const junctionLatLng = L.latLng(...plannedRoute.actualBranch.junction);
         const analysis = analyzeConstruction("branch", points, targetRoute.id, []);
-        analysis.totalCost = plannedRoute.segments.reduce((sum, segment) => sum + segment.constructionCost, 0);
+        analysis.totalCost = plannedRoute.segments.reduce((sum, segment) => sum + segmentCostWithLand(segment.constructionCost, landIndex), 0);
         analysis.durationDays = plannedRoute.constructionDays;
         commitConstructionDraft({
           id: createId("draft"),
@@ -8860,7 +9063,7 @@ async function confirmPlanConversion() {
             const groups = groupContiguousPlanSegments(plannedRoute, extensionSegments);
             constructionState.replaceProjects([
               ...constructionState.projects,
-              ...groups.map((group) => createStagedPlanConstructionProject(plan, plannedRoute, actualRoute, group, false)),
+              ...groups.map((group) => createStagedPlanConstructionProject(plan, plannedRoute, actualRoute, group, false, landIndex)),
             ]);
           }
           continue;
@@ -8870,7 +9073,7 @@ async function confirmPlanConversion() {
           Boolean(plannedRoute.extensionAtStart),
           extensionCoordinates,
           extensionSegments.reduce((sum, segment) => sum + segment.lengthKm, 0),
-          extensionSegments.reduce((sum, segment) => sum + segment.constructionCost, 0),
+          extensionSegments.reduce((sum, segment) => sum + segmentCostWithLand(segment.constructionCost, landIndex), 0),
           extensionSegments.reduce((sum, segment) => sum + segment.terrainImpact.riverCrossings, 0),
           extensionSegments.reduce((sum, segment) => sum + segment.terrainImpact.mountainSegments, 0),
         );
@@ -8898,7 +9101,7 @@ async function confirmPlanConversion() {
         const targetRoute = networkState.routes.find((route) => route.id === plannedRoute.actualExtension?.routeId);
         if (!targetRoute) throw new Error("Extension target route missing.");
         const extensionLength = plannedRoute.segments.reduce((sum, segment) => sum + segment.lengthKm, 0);
-        const extensionCost = plannedRoute.segments.reduce((sum, segment) => sum + segment.constructionCost, 0);
+        const extensionCost = plannedRoute.segments.reduce((sum, segment) => sum + segmentCostWithLand(segment.constructionCost, landIndex), 0);
         const extensionRiverCrossings = plannedRoute.segments.reduce((sum, segment) => sum + segment.terrainImpact.riverCrossings, 0);
         const extensionMountainSegments = plannedRoute.segments.reduce((sum, segment) => sum + segment.terrainImpact.mountainSegments, 0);
         const extensionPayload = createLineExtensionPayload(
@@ -8937,7 +9140,7 @@ async function confirmPlanConversion() {
       if (usesConstructionTimeline()) {
         constructionState.replaceProjects([
           ...constructionState.projects,
-          ...groups.map((group) => createStagedPlanConstructionProject(plan, plannedRoute, actualRoute, group, Boolean(previous))),
+          ...groups.map((group) => createStagedPlanConstructionProject(plan, plannedRoute, actualRoute, group, Boolean(previous), landIndex)),
         ]);
       }
     }
@@ -8973,6 +9176,7 @@ async function confirmPlanConversion() {
         name: plannedStation.name.replace(/^계획 /, ""),
         position: plannedStation.position,
         demand: plannedStation.expectedDemand,
+        ...(plannedStation.developmentIndex ? { areaDevelopment: plannedStation.developmentIndex } : {}),
         connectedRouteIds,
         routeNodeIds: connectedRouteIds.map((routeId) => findNearestGraphNodeId(networkState.routes.find((route) => route.id === routeId), point)).filter((id): id is string => Boolean(id)),
       };
@@ -9066,7 +9270,7 @@ async function confirmPlanConversion() {
       }
     }
     // 국비 보조를 뺀 실부담만 낸다.
-    const payable = subsidizedCost(cost);
+    const payable = planPayableCost(plan, cost);
     financeState.economy = { ...financeState.economy, cash: financeState.economy.cash - payable, constructionSpent: financeState.economy.constructionSpent + payable };
     if (usesConstructionTimeline()) {
       constructionState.replaceProjects([
@@ -9075,6 +9279,10 @@ async function confirmPlanConversion() {
       ]);
       applyTutorialPlanConversionBoost(createdRouteIds, createdStationIds, createdDepotIds);
     }
+    // 이번 전환으로 만든 공사에 보조율을 기록해 나중의 취소 환급이 같은 비율을 쓰게 한다.
+    const subsidyRate = planSubsidyRate(plan);
+    constructionState.replaceProjects(constructionState.projects.map((project) =>
+      project.sourcePlanId === plan.id && !projectIdsBefore.has(project.id) ? { ...project, subsidyRate } : project));
     constructionState.replacePlans(constructionState.plans.map((item) => item.id === plan.id ? recalculatePlan(item) : item));
     const convertedPlan = constructionState.plans.find((item) => item.id === plan.id);
     const planCompleted = convertedPlan ? isPlanFullyConverted(convertedPlan) && !planHasActiveConstruction(convertedPlan.id) : false;
@@ -10202,7 +10410,7 @@ function calculateLegacyRouteOperation(routeId: string, fleetSource = operations
   // 분기마다 모든 열차가 완전히 분리된다고 보던 기존 방식은 혼잡을 지나치게 키웠다.
   // 본선 공용 운행을 고려해 추가 분기 하나당 배차 손실을 55%만 반영한다.
   // 일 수요의 10.5%가 첨두 한 시간에 발생하고 그중 58%가 혼잡 방향에 몰린다고 본다.
-  const hourlyDemand = dailyDemand * 0.105 * 0.58;
+  const hourlyDemand = dailyDemand * peakDirectionalDemandShare;
   const crowding = hourlyCapacity > 0 ? Math.round((hourlyDemand / hourlyCapacity) * 100) / 100 : 0;
   const waitMin = headwayMin > 0 ? Math.round((headwayMin / 2) * Math.max(1, crowding * 0.75) * 10) / 10 : 0;
   const fleetMaintenance = routeFleets.reduce((sum, fleet) => sum + getFleetMaintenanceCost(fleet), 0);
@@ -12757,7 +12965,7 @@ function advanceDemandForGameDay(gameDay: number, fare = financeState.economy.fa
     return advanceStationDemand(
       existing,
       existing.potentialDemand,
-      result.captureRate,
+      result.captureRate + stationAreaCaptureBonusFor(station.areaDevelopment),
       gameDay,
       result.attractiveness,
     );
@@ -12831,6 +13039,7 @@ const dailySettlementContext: DailySettlementRuntimeContext<OperationAnalysisSta
     updateCareerProgress(bankrupt);
     const eventResult = updateNewsEventsForDay(false);
     updateConstructionProjectsForDay();
+    advancePlansForDay();
     recordDemandSnapshot();
     // 운영 분석 제안은 조언이라 바로 필요하지 않다. 하루가 넘어가는 프레임을 가볍게 하려고 한가할 때 갱신한다.
     scheduleIdle(() => {
@@ -12874,13 +13083,6 @@ function calculateDailyMaintenance(fleetSource = operationsState.fleets) {
   return breakdown.trains + breakdown.depots + breakdown.express + breakdown.lines + breakdown.stations;
 }
 
-/**
- * 노선·역 하루 유지비(억). 운영 중인 노선 1km당 0.012억(연 약 4.4억), 운영 중인 역 1곳당 0.01억(연 약 3.7억).
- * 예전에는 0이라 노선을 길게 깔수록 손해가 없었다(2026-10-11).
- */
-const lineMaintenancePerKmDay = 0.012;
-const stationMaintenancePerDay = 0.01;
-
 /** 건설 국비 보조율: 커리어 모드에서 난이도별(쉬움 50% · 보통 40% · 어려움 25%), 샌드박스는 0 */
 function constructionSubsidyRate() {
   return metaState.current.mode === "career" ? constructionSubsidyRates[metaState.current.difficulty] ?? 0 : 0;
@@ -12889,6 +13091,11 @@ function constructionSubsidyRate() {
 /** 사업비 중 회사가 실제로 내는 금액(국비 보조를 뺀 값) */
 function subsidizedCost(cost: number) {
   return payableConstructionCost(cost, constructionSubsidyRate());
+}
+
+/** 직접 건설 공사비에 건설일 땅값의 토지보상 항을 더한다. 기획 초안은 실제 공사비가 아니므로 그대로 두고, 고시 때 계획이 고시 지수로 붙인다. */
+function directBuildTotal(physicalCost: number) {
+  return planningMode ? physicalCost : directBuildCost(physicalCost, metaState.current.cityId, analysisStateOwner.current.dayIndex);
 }
 
 /**
@@ -14167,7 +14374,7 @@ function updateEditCostPreview(routeId: string, coordinates: Array<[number, numb
   if (!route) return;
   const lengthKm = calculateLengthKmPrecise(coordinates.map(([lat, lng]) => L.latLng(lat, lng)));
   const deltaKm = lengthKm - route.lengthKm;
-  const deltaCost = calculateEditCostDelta(deltaKm);
+  const deltaCost = directBuildTotal(calculateEditCostDelta(deltaKm));
   setText(costReadout, formatSignedCost(deltaCost));
   setText(facilityReadout, `${deltaKm >= 0 ? "+" : ""}${deltaKm.toFixed(2)}km · ${deltaCost < 0 ? "환급" : "추가"} ${formatCost(Math.abs(deltaCost))}`);
 }
@@ -15732,7 +15939,7 @@ function analyzeConstruction(
   const mountainLengthKm = segments.reduce((sum, segment) => sum + segment.mountainLengthKm, 0);
   const mountainCost = segments.reduce((sum, segment) => sum + segment.mountainCost, 0);
   const riverCost = Math.round(crossings.reduce((sum, crossing) => sum + (crossing.mode ? getRiverCrossingCost(crossing.mode) : 0), 0) * typeCost);
-  const totalCost = baseCost + mountainCost + riverCost;
+  const totalCost = directBuildTotal(baseCost + mountainCost + riverCost);
   const stationInstallCount = countStationsNearDraft(points, routeId);
   const depotConnected = isDraftDepotConnected(points, routeId);
   const durationDays = Math.max(
@@ -16266,6 +16473,8 @@ function applyState(state: SaveState) {
   demandState.demandZones = state.demandZones ?? [];
   demandState.stationDemandStates = state.stationDemandStates ?? [];
   demandRuntimeCache.invalidate();
+  // 계획 재계산(토지비 지수)이 저장된 날을 써야 하므로 분석 상태를 먼저 읽는다.
+  analysisStateOwner.current = normalizeAnalysisState(state.analysisState);
   const planState = normalizePlanState(state.plans ?? [], state.planGroups ?? [], state.constructionProjects ?? []);
   constructionState.replacePlanGroups(planState.planGroups);
   constructionState.replacePlans(planState.plans);
@@ -16274,7 +16483,6 @@ function applyState(state: SaveState) {
     console.error("[integrity] connection blueprints were preserved but not replayed because their completed runtime result was missing.", failedRestoredConnections);
   }
   diagramStateOwner.replace(state.diagramState);
-  analysisStateOwner.current = normalizeAnalysisState(state.analysisState);
   financeState.statistics = normalizeStatisticsState(state.statisticsState);
   constructionState.replaceProjects(normalizeConstructionProjects(state.constructionProjects));
   newsEventState.replace(normalizeNewsEvents(state.newsEvents));

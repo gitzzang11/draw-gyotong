@@ -17,6 +17,9 @@ import { normalizeTrainType } from "../src/domain/trainTypes";
 import { completeConnectionBlueprint, transitionBlueprint } from "../src/blueprintLifecycle";
 import { extensionAttachesToLine } from "../src/domain/extensionChain";
 import { stationConstructionCost, transferConstructionCost } from "../src/domain/economyConfig";
+import { segmentCostWithLand } from "../src/domain/landCost";
+import { reconcilePlanProcedure } from "../src/domain/planFeasibility";
+import { payableConstructionCost } from "../src/domain/constructionSubsidy";
 
 const sourceText = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const sourceFile = ts.createSourceFile("main.ts", sourceText, ts.ScriptTarget.Latest, true);
@@ -85,7 +88,10 @@ function application(
   plan = fixture(),
   timeline = false,
   flushStateSave = async () => {},
-  options: { planConversionRegionWarning?: (plan: ConstructionPlan, selection: Array<{ kind: string; assetId: string; routeId: string }>) => unknown } = {},
+  options: {
+    planConversionRegionWarning?: (plan: ConstructionPlan, selection: Array<{ kind: string; assetId: string; routeId: string }>) => unknown;
+    subsidy?: (plan: ConstructionPlan) => number;
+  } = {},
 ) {
   let sequence = 0;
   let selection: Array<{ kind: string; assetId: string; routeId: string }> = [];
@@ -102,6 +108,10 @@ function application(
   const context = createContext({
     // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
     subsidizedCost: (cost: number) => cost, constructionSubsidyRate: () => 0, constructionSubsidy: () => 0,
+    // 땅값·예타 보조는 tests/planFeasibility.test.ts, tests/landCost.test.ts에서 따로 검사한다. 여기서는 지수 0(토지비 없음)으로 본다.
+    planLandIndex: () => 0, planSubsidyRate: options.subsidy ?? (() => 0),
+    planPayableCost: (plan: ConstructionPlan, cost: number) => payableConstructionCost(cost, (options.subsidy ?? (() => 0))(plan)),
+    segmentCostWithLand, reconcilePlanProcedure,
     roundCoord: (value: number) => Math.round(value * 1_000_000) / 1_000_000,
     structuredClone, Date, Error, console: { error: (error: unknown) => errors.push(error) },
     constructionState, networkState, financeState, operationsState,
@@ -449,5 +459,25 @@ describe("staged plan construction through the application entry point", () => {
     expect(app.networkState.routes).toEqual([]);
     expect(app.constructionState.projects).toEqual([]);
     expect(app.constructionState.plans[0].routes[0].completedSegmentIds).toEqual([]);
+  });
+});
+
+describe("계획 전환의 국고 보조(예타 통과)", () => {
+  const reviewed = (passed: boolean) => ({ ...fixture(2), cityId: "busan" as const, review: { day: 0, assetKey: "", annualRevenue: 0, benefit: 0, cost: 0, bcRatio: 0, passed } });
+
+  it("예타를 통과한 계획은 보조율만큼 덜 내고, 그 보조율을 만든 공사에 기록한다", async () => {
+    const app = application(reviewed(true), true, async () => {}, { subsidy: (plan) => (plan.review?.passed ? 0.6 : 0) });
+    await app.convert(["segment-1", "segment-2"], true);
+    // 구간 100 + 200 과 역 180 = 480억. 부산 국고 보조 60%면 실부담 192억.
+    expect(app.financeState.economy.cash).toBeCloseTo(10_000 - 0.4 * 480, 6);
+    const planProjects = app.constructionState.projects.filter((project) => project.sourcePlanId === "plan");
+    expect(planProjects.length).toBeGreaterThan(0);
+    expect(planProjects.every((project) => project.subsidyRate === 0.6)).toBe(true);
+  });
+
+  it("예타를 통과하지 못한 계획은 전액을 낸다", async () => {
+    const app = application(reviewed(false), true, async () => {}, { subsidy: (plan) => (plan.review?.passed ? 0.6 : 0) });
+    await app.convert(["segment-1", "segment-2"], true);
+    expect(app.financeState.economy.cash).toBeCloseTo(10_000 - 480, 6);
   });
 });

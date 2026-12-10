@@ -58,6 +58,8 @@ export function copyConstructionPlan(
   copy.cityId = options.cityId;
   copy.createdAt = options.now;
   copy.status = "draft";
+  delete copy.review;
+  delete copy.announcement;
   for (const route of copy.routes) {
     route.id = remap(route.id);
     route.parentBlueprintId = optional(route.parentBlueprintId);
@@ -92,6 +94,7 @@ export function copyConstructionPlan(
     station.actualRouteIds = station.actualRouteIds.filter((id) => !ownRoutes.has(id));
     station.completed = false;
     delete station.actualStationId;
+    delete station.developmentIndex;
   }
   for (const depot of copy.depots) {
     depot.id = remap(depot.id);

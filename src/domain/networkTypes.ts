@@ -23,6 +23,8 @@ export interface Station {
   id: string; name: string; position: [number, number]; demand: number;
   potentialDemand?: number; realizedDemand?: number; transitCaptureRate?: number;
   connectedRouteIds: string[]; routeNodeIds?: string[]; transferGroupId?: string;
+  /** 착공 때 고정된 역세권 선개발 지수(0~1). 이용률 목표에 더해진다. */
+  areaDevelopment?: number;
 }
 export interface TransferGroup {
   id: string; stationIds: string[]; distanceM: number; transferTimeMin: number;

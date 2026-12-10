@@ -2,6 +2,7 @@ import type { ConnectionBlueprint, JunctionBlueprint } from "../routeBlueprints.
 import type { LineExtensionPayload } from "../lineExtension.ts";
 import type { RoutePlanningSession } from "../routePlanning.ts";
 import type { Depot, RouteSegment } from "./networkTypes.ts";
+import type { PlanAnnouncement, PlanReview } from "./planFeasibility.ts";
 
 export type PlanStatus = "draft" | "review" | "insufficient" | "ready" | "partial" | "completed" | "on-hold";
 export type PlanPriority = "low" | "normal" | "high" | "critical";
@@ -43,6 +44,8 @@ export interface PlannedStation {
   expectedDemand: number;
   completed: boolean;
   actualStationId?: string;
+  /** 고시 후 착공 전까지 쌓이는 역세권 선개발 지수(0~1). 착공하면 실제 역에 고정된다. */
+  developmentIndex?: number;
 }
 
 export interface PlannedDepot {
@@ -104,6 +107,10 @@ export interface ConstructionPlan {
   priority: PlanPriority;
   notes: string;
   status: PlanStatus;
+  /** 예비타당성 검토 결과(구성이 바뀌면 무효) */
+  review?: PlanReview;
+  /** 고시: 고시 시점 땅값으로 토지 비용을 고정한다(구성이 바뀌면 철회) */
+  announcement?: PlanAnnouncement;
 }
 export type ConstructionProjectStatus = "planned" | "scheduled" | "building" | "opening-ready" | "operating";
 export type ConstructionProjectKind = "route" | "extension" | "branch" | "repair" | "edit" | "station" | "depot" | "plan";
@@ -119,4 +126,6 @@ export interface ConstructionProject {
   sourcePlanId?: string; openedAtDay?: number; pendingExtension?: LineExtensionPayload;
   pendingPlanAddition?: { route: PlannedRoute; segmentIds: string[] };
   dependsOnProjectId?: string; blueprintId?: string; junctionBlueprint?: JunctionBlueprint;
+  /** 계획 착공 때 정한 국고 보조율. 없으면 예전 세이브처럼 커리어 난이도 보조율을 쓴다. */
+  subsidyRate?: number;
 }

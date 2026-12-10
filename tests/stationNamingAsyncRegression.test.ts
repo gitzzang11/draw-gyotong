@@ -27,6 +27,7 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
   const context = createContext({
     // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
     subsidizedCost: (cost: number) => cost, constructionSubsidyRate: () => 0, constructionSubsidy: () => 0,
+    planLandIndex: () => 0, planSubsidyRate: () => 0, planPayableCost: (_plan: unknown, cost: number) => cost, segmentCostWithLand: (cost: number) => cost,
     structuredClone, console, Date, Error, AbortController, DOMException, URLSearchParams,
     window: { setTimeout, clearTimeout },
     metaState: { current: { cityId: "seoul", slotId: "slot-a", mode: "sandbox" }, patch: noop },
@@ -237,6 +238,7 @@ function conversionContext(retainPlan = false, initialName = "임시 이름") {
     plans: [plan(retainPlan ? [plannedStation(), plannedStation("unbuilt-station")] : [plannedStation()])],
     projects: [],
     replacePlans(values: ConstructionPlan[]) { this.plans = values; },
+    replaceProjects(values: unknown[]) { this.projects = values as never[]; },
   };
   constructionState.plans[0].stations[0].name = initialName;
   const networkState: { stations: Station[]; routes: []; depots: [] } = { stations: [], routes: [], depots: [] };

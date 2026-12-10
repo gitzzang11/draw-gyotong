@@ -2,10 +2,14 @@ import type { ConnectionBlueprint } from "../routeBlueprints.ts";
 import type { ConstructionPlan, PlannedRoute } from "./constructionTypes.ts";
 import { stationConstructionCost, transferConstructionCost } from "./economyConfig.ts";
 import { coordinatesEqual, distanceMeters, type GeoCoordinate } from "../geometry/constructionGeometry.ts";
+import { segmentCostWithLand } from "./landCost.ts";
 
-export function calculatePlanConversionCost(plan: ConstructionPlan, selection: readonly { kind: string; assetId: string; routeId: string }[]) {
+export function calculatePlanConversionCost(plan: ConstructionPlan, selection: readonly { kind: string; assetId: string; routeId: string }[], landIndex: number) {
   return selection.reduce((sum, item) => {
-    if (item.kind === "segment") return sum + (plan.routes.find((route) => route.id === item.routeId)?.segments.find((segment) => segment.id === item.assetId)?.constructionCost ?? 0);
+    if (item.kind === "segment") {
+      const constructionCost = plan.routes.find((route) => route.id === item.routeId)?.segments.find((segment) => segment.id === item.assetId)?.constructionCost ?? 0;
+      return sum + segmentCostWithLand(constructionCost, landIndex);
+    }
     if (item.kind === "station") return sum + stationConstructionCost;
     if (item.kind === "depot") return sum + (plan.depots.find((depot) => depot.id === item.assetId)?.expectedCost ?? 0);
     if (item.kind === "transfer") return sum + transferConstructionCost;

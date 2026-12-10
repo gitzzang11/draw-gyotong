@@ -782,6 +782,10 @@ export function getGameShellHtml() {
               <div id="planSummary"></div>
             </section>
             <section class="dg-panel__section">
+              <h3 class="dg-panel__section-label">사업 절차 <span class="game-inspector__section-meta">예타 → 고시 → 착공</span></h3>
+              <div id="planProcedure"></div>
+            </section>
+            <section class="dg-panel__section">
               <h3 class="dg-panel__section-label">포함 항목</h3>
               <div id="planAssetList"></div>
             </section>

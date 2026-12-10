@@ -7,6 +7,8 @@ import type { RouteSegment } from "../src/domain/networkTypes";
 import { filterValidPlanConnections } from "../src/domain/planConversion";
 import { copyConstructionPlan } from "../src/domain/planCopy";
 import { stationConstructionCost, transferConstructionCost } from "../src/domain/economyConfig";
+import { segmentCostWithLand } from "../src/domain/landCost";
+import { reconcilePlanProcedure } from "../src/domain/planFeasibility";
 import { maxShareFileBytes, validateSharedGameBundle } from "../src/shareBundle";
 import { isPng, readShareFromPng } from "../src/sharePng";
 import { StateRecoveryCoordinator } from "../src/runtime/stateRecoveryCoordinator";
@@ -23,6 +25,8 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
   const context = createContext({
     // 국비 보조 없음(보조금은 tests/constructionSubsidy.test.ts에서 따로 검사)
     subsidizedCost: (cost: number) => cost, constructionSubsidyRate: () => 0, constructionSubsidy: () => 0,
+    planLandIndex: () => 0, planSubsidyRate: () => 0, planPayableCost: (_plan: unknown, cost: number) => cost,
+    reconcilePlanProcedure, segmentCostWithLand,
     structuredClone, console, Date, Error,
     gameVersion: "0.4.0", cityDataVersion: "korea-cities-1",
     metaState: { current: { cityId: "seoul", mode: "sandbox", slotId: "slot-a" } },

@@ -11,7 +11,7 @@ export function getFleetCapacityPerSet(fleet: TrainFleet) {
 }
 
 /** 편성 전체(차량 N량 × M편성)의 월 유지비 */
-export function getFleetMaintenanceCost(fleet: TrainFleet) {
+export function getFleetMaintenanceCost(fleet: Pick<TrainFleet, "trainType" | "cars" | "sets">) {
   return roundCost(trainCatalog[fleet.trainType].maintenancePerCar * fleet.cars * fleet.sets);
 }
 
