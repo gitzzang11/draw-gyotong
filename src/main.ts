@@ -29,6 +29,10 @@ import { SubmissionGuard } from "./domain/submissionGuard.ts";
 import { maxShareFileBytes, validateSharedGameBundle, type RouteDesignShareData, type GameShareBundle } from "./shareBundle.ts";
 import { selectPassengerDestinations } from "./destinationSelection.ts";
 import { constructionSubsidy, constructionSubsidyRates, payableConstructionCost } from "./domain/constructionSubsidy.ts";
+import { syncHistoryButtons as syncHistoryButtonState } from "./ui/historyButtons.ts";
+import { patchPlanText } from "./ui/planTextPatch.ts";
+import { PlanDialogState } from "./ui/planDialogState.ts";
+import { planCostBreakdown, planMoveChoices, planProcedureView, planStatusLine, resolvePlanSelection, type PlanPrimaryAction, type PlanProcedureFacts, type PlanStepKey, type PlanStepState } from "./ui/planDialogModel.ts";
 import { buildSubsidyRate, evaluatePlanReview, plannedStationRiders, planAssetKey, preliminaryReviewSubsidyBonus, reconcilePlanProcedure, requiresPreliminaryReview, stripPlanProcedure } from "./domain/planFeasibility.ts";
 import { directBuildCost, landPriceIndex, planLandIndexOn, segmentCostWithLand } from "./domain/landCost.ts";
 import { lineMaintenancePerKmDay, peakDirectionalDemandShare, stationMaintenancePerDay } from "./domain/operatingCost.ts";
@@ -1736,7 +1740,7 @@ const closeConstructionManagerButton = document.querySelector<HTMLButtonElement>
 const constructionProjectList = byId("constructionProjectList");
 const planningDialog = byId("planningDialog");
 const closePlanningButton = document.querySelector<HTMLButtonElement>("#closePlanningButton");
-const activePlanSelect = document.querySelector<HTMLSelectElement>("#activePlanSelect");
+
 const newPlanButton = document.querySelector<HTMLButtonElement>("#newPlanButton");
 const newPlanGroupButton = document.querySelector<HTMLButtonElement>("#newPlanGroupButton");
 const duplicatePlanButton = document.querySelector<HTMLButtonElement>("#duplicatePlanButton");
@@ -1745,11 +1749,11 @@ const planNameInput = document.querySelector<HTMLInputElement>("#planNameInput")
 const planStatusSelect = document.querySelector<HTMLSelectElement>("#planStatusSelect");
 const planPrioritySelect = document.querySelector<HTMLSelectElement>("#planPrioritySelect");
 const planNotesInput = document.querySelector<HTMLTextAreaElement>("#planNotesInput");
-const planSummary = byId("planSummary");
-const planAssetList = byId("planAssetList");
-const planProcedure = byId("planProcedure");
-const savePlanButton = document.querySelector<HTMLButtonElement>("#savePlanButton");
-const convertPlanButton = document.querySelector<HTMLButtonElement>("#convertPlanButton");
+const planningPanel = document.querySelector<HTMLElement>(".dg-planning");
+const planBackButton = document.querySelector<HTMLButtonElement>("#planBackButton");
+const planDetail = byId("planDetail");
+const planMoreMenu = byId("planMoreMenu");
+const planMoveMenu = byId("planMoveMenu");
 const planComparisonList = byId("planComparisonList");
 const planConversionDialog = byId("planConversionDialog");
 const closePlanConversionButton = document.querySelector<HTMLButtonElement>("#closePlanConversionButton");
@@ -2133,7 +2137,7 @@ const routePlanningToolChangeController = new RoutePlanningToolChangeController(
 let selectedRouteId: string | null = null;
 let planningMode = false;
 let activePlanId: string | null = null;
-let planGroupEditor: { mode: "create" } | { mode: "rename"; groupId: string } | null = null;
+const planUi = new PlanDialogState();
 const collapsedPlanGroupIds = new Set<string>();
 const planConversionsInFlight = new Set<string>();
 const depotExpansionsInFlight = new Set<string>();
@@ -2483,7 +2487,7 @@ document.addEventListener("keydown", (event) => {
 const enterSaveTargets: Record<string, string | null | (() => void)> = {
   lineNameInput: () => saveLineManager(true),
   stationManagerName: null,
-  planNameInput: "#savePlanButton",
+  planNameInput: null,
   networkTitleInput: "#saveNetworkTitleButton",
   draftRouteNameInput: null,
 };
@@ -2614,23 +2618,38 @@ if (constructionManagerDialog) bindBackdropDismiss(constructionManagerDialog, cl
 constructionProjectList?.addEventListener("click", handleConstructionManagerClick);
 closePlanningButton?.addEventListener("click", closePlanningDialog);
 if (planningDialog) bindBackdropDismiss(planningDialog, closePlanningDialog);
-activePlanSelect?.addEventListener("change", () => {
-  activePlanId = activePlanSelect.value || null;
+planBackButton?.addEventListener("click", () => {
+  planUi.view = "list";
+  setPlanPopover(null);
   renderPlanningDialog();
-  requestUpdate("blueprint-preview");
 });
-newPlanButton?.addEventListener("click", createNewPlan);
-newPlanGroupButton?.addEventListener("click", openNewPlanGroupEditor);
-duplicatePlanButton?.addEventListener("click", duplicateActivePlan);
-deletePlanButton?.addEventListener("click", deleteActivePlan);
-savePlanButton?.addEventListener("click", saveActivePlanMetadata);
-planProcedure?.addEventListener("click", (event) => {
-  const action = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-plan-procedure]")?.dataset.planProcedure;
-  if (action === "review") submitActivePlanReview();
-  else if (action === "announce") announceActivePlan();
-  else if (action === "withdraw") withdrawActivePlanAnnouncement();
+newPlanButton?.addEventListener("click", () => createNewPlan());
+newPlanGroupButton?.addEventListener("click", () => {
+  openNewPlanGroupEditor();
 });
-convertPlanButton?.addEventListener("click", openPlanConversionDialog);
+duplicatePlanButton?.addEventListener("click", () => {
+  setPlanPopover(null);
+  duplicateActivePlan();
+});
+deletePlanButton?.addEventListener("click", () => {
+  setPlanPopover(null);
+  deleteActivePlan();
+});
+for (const control of [planNameInput, planStatusSelect, planPrioritySelect, planNotesInput]) control?.addEventListener("change", applyActivePlanMetadata);
+planDetail?.addEventListener("click", handlePlanDetailClick);
+planMoveMenu?.addEventListener("click", handlePlanMoveClick);
+// 캡처 단계에서 누른 곳을 기록해 둔다: 누름 처리기가 줄을 다시 그려 떼어 내기 전의 위치로 팝오버 안쪽인지 가른다.
+planningDialog?.addEventListener("click", (event) => {
+  planUi.noteClickOrigin(Boolean((event.target as HTMLElement).closest("#planMoreMenu, #planMoveMenu, [data-plan-popover]")));
+}, true);
+planningDialog?.addEventListener("click", () => {
+  if (planUi.closesOnOutsideClick()) setPlanPopover(null);
+});
+planningDialog?.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !planUi.popover) return;
+  event.stopPropagation();
+  setPlanPopover(null);
+});
 closePlanConversionButton?.addEventListener("click", closePlanConversionDialog);
 cancelPlanConversionButton?.addEventListener("click", closePlanConversionDialog);
 if (planConversionDialog) bindBackdropDismiss(planConversionDialog, closePlanConversionDialog);
@@ -3084,7 +3103,7 @@ function activatePlanOfPlannedRoute(routeId: string) {
   const plan = findPlanOfPlannedRoute(routeId);
   if (!plan || plan.id === activePlanId) return;
   activePlanId = plan.id;
-  if (activePlanSelect) activePlanSelect.value = plan.id;
+  planUi.selectedGroupId = null;
   requestUpdate("blueprint-preview");
 }
 
@@ -3135,13 +3154,6 @@ function plannedRouteDeletionIds(plan: ConstructionPlan, routeId: string) {
     }
   }
   return ids;
-}
-
-/** 기획안 요약의 노선 수: 연장 조각은 뿌리 노선과 한 노선으로 센다(예: "노선 2 · 연장 3구간") */
-function planRouteCountLabel(plan: ConstructionPlan) {
-  const labels = planExtensionLabels(plan);
-  const lines = new Set(plan.routes.map((route) => planLineKey(route.id, plan))).size;
-  return `노선 ${lines}${labels.size > 0 ? ` · 연장 ${labels.size}구간` : ""}`;
 }
 
 /** 공사 목록에 쓰는 이름: 기획안 연장 조각 공사는 방향·순서를 붙인다(예: "Manual Main 연장 (동쪽 2/3)") */
@@ -7759,7 +7771,7 @@ function togglePlanningMode() {
   setWorkspaceMode(workspaceMode === "planning" ? "management" : "planning");
 }
 
-function createNewPlan() {
+function createNewPlan(groupId?: string) {
   if (activeTool === "merge") {
     pendingMerge = null;
     closeMergeDialog();
@@ -7767,8 +7779,11 @@ function createNewPlan() {
   }
   pushHistory();
   const plan = createPlanRecord();
-  constructionState.replacePlans([...constructionState.plans, plan]);
+  constructionState.replacePlans([...constructionState.plans, groupId ? { ...plan, groupId } : plan]);
   activePlanId = plan.id;
+  planUi.selectedGroupId = null;
+  planUi.view = "detail";
+  if (groupId) collapsedPlanGroupIds.delete(groupId);
   redoStack = [];
   requestStateSave();
   renderPlanningDialog();
@@ -7785,6 +7800,7 @@ function duplicateActivePlan() {
   pushHistory();
   constructionState.replacePlans([...constructionState.plans, copy]);
   activePlanId = copy.id;
+  planUi.selectedGroupId = null;
   redoStack = [];
   requestStateSave();
   renderPlanningDialog();
@@ -7803,6 +7819,7 @@ function deleteActivePlan() {
       pushHistory();
       constructionState.replacePlans(constructionState.plans.filter((item) => item.id !== plan.id));
       activePlanId = constructionState.plans.find((item) => item.cityId === metaState.current.cityId)?.id ?? null;
+      planUi.view = "list";
       redoStack = [];
       requestStateSave();
       renderPlanningDialog();
@@ -7915,36 +7932,143 @@ function advancePlansForDay() {
   constructionState.replacePlans(constructionState.plans.map((plan) => recalculatePlan(advancePlanStationAreas(plan, 1))));
 }
 
-function saveActivePlanMetadata() {
+/** ⋯ 메뉴의 이름·검토 상태·우선순위·메모는 바꾸는 즉시 적용하고 실행 취소 기록을 남긴다. */
+function applyActivePlanMetadata() {
   const plan = getActivePlan(false);
   if (!plan) return;
+  const name = planNameInput?.value.trim() || plan.name;
+  const status = (planStatusSelect?.value as PlanStatus) || plan.status;
+  const priority = (planPrioritySelect?.value as PlanPriority) || plan.priority;
+  const notes = planNotesInput?.value.trim() ?? plan.notes;
+  if (name === plan.name && status === plan.status && priority === plan.priority && notes === plan.notes) return;
   pushHistory();
   updatePlan(plan.id, (item) => ({
     ...item,
-    name: planNameInput?.value.trim() || item.name,
+    name,
     // 이름을 직접 바꾸면 그 뒤로는 노선명으로 자동으로 바꾸지 않는다.
-    autoName: item.autoName && (planNameInput?.value.trim() || item.name) === item.name,
-    status: (planStatusSelect?.value as PlanStatus) || item.status,
-    priority: (planPrioritySelect?.value as PlanPriority) || item.priority,
-    notes: planNotesInput?.value.trim() ?? item.notes,
+    autoName: item.autoName && name === item.name,
+    status,
+    priority,
+    notes,
   }));
   redoStack = [];
   requestStateSave();
-  renderPlanningDialog();
+  refreshPlanTextInPlace(plan.id);
   requestUpdate("blueprint-preview");
-  showToast("계획 정보를 저장했습니다.");
   playFeedback("plan");
 }
 
+/** 이름·검토 상태·우선순위 같은 글만 바뀐 때 눌린 버튼을 바꾸지 않고 보이는 글만 고친다. */
+function refreshPlanTextInPlace(planId: string) {
+  syncHistoryButtons();
+  const plan = constructionState.plans.find((item) => item.id === planId);
+  if (!plan || !planningDialog) return;
+  if (planStatusSelect) planStatusSelect.value = plan.status;
+  const markLabel = (html: string) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    return holder.textContent ?? "";
+  };
+  const row = planComparisonList?.querySelector(`[data-plan-id="${plan.id}"]`);
+  const showingDetail = plan.id === activePlanId && !planUi.selectedGroupId;
+  patchPlanText(
+    {
+      rowName: row?.querySelector("strong"),
+      rowMark: row?.querySelector(".dg-line-mark"),
+      headName: showingDetail ? planDetail?.querySelector(".game-plan-detail__name") : null,
+      headMark: showingDetail ? planDetail?.querySelector(".game-plan-detail__head .dg-line-mark") : null,
+    },
+    { name: plan.name, rowMark: markLabel(planMarkHtml(plan, "md")), headMark: markLabel(planMarkHtml(plan, "lg")) },
+  );
+}
 function openPlanningDialog() {
   if (!planningDialog) return;
   getActivePlan(true);
+  planUi.view = "list";
+  planUi.popover = null;
   renderPlanningDialog();
   planningDialog.hidden = false;
 }
 
 function closePlanningDialog() {
+  setPlanPopover(null);
   if (planningDialog) planningDialog.hidden = true;
+}
+
+function setPlanPopover(kind: "more" | "move" | null) {
+  const hadPending = Boolean(planUi.movePendingPlanId);
+  planUi.setPopover(kind);
+  if (hadPending && !planUi.movePendingPlanId) {
+    const plan = getActivePlan(false);
+    if (plan) renderPlanMoveMenu(plan);
+    renderPlanComparison();
+  }
+  if (planMoreMenu) planMoreMenu.hidden = kind !== "more";
+  if (planMoveMenu) planMoveMenu.hidden = kind !== "move";
+  planDetail?.querySelectorAll<HTMLButtonElement>("[data-plan-popover]").forEach((button) => {
+    button.setAttribute("aria-expanded", String(button.dataset.planPopover === kind));
+  });
+}
+
+function selectPlanListItem(planId: string | null, groupId: string | null) {
+  if (planId) activePlanId = planId;
+  planUi.selectedGroupId = groupId;
+  planUi.view = "detail";
+  planUi.closeGroupEditor();
+  setPlanPopover(null);
+  renderPlanningDialog();
+  requestUpdate("blueprint-preview");
+}
+
+function handlePlanMoveClick(event: MouseEvent) {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-plan-move]");
+  const plan = getActivePlan(false);
+  if (!button || !plan) return;
+  const target = button.dataset.planMove ?? "";
+  if (target === "new") {
+    planUi.beginMoveToNewGroup(plan.id);
+    renderPlanMoveMenu(plan);
+    planMoveMenu?.querySelector<HTMLInputElement>("input")?.focus();
+    return;
+  }
+  setPlanPopover(null);
+  const groupId = target === "none" ? null : target;
+  if ((plan.groupId ?? null) === groupId) return;
+  movePlanToGroup(plan.id, groupId);
+}
+
+function handlePlanDetailClick(event: MouseEvent) {
+  const target = event.target as HTMLElement;
+  const procedure = target.closest<HTMLButtonElement>("[data-plan-procedure]")?.dataset.planProcedure;
+  if (procedure) {
+    if (procedure === "review") void submitActivePlanReview();
+    else if (procedure === "announce") announceActivePlan();
+    else if (procedure === "withdraw") withdrawActivePlanAnnouncement();
+    else if (procedure === "convert") openPlanConversionDialog();
+    else if (procedure === "add-station") startPlanStationEditing();
+    return;
+  }
+  const assetButton = target.closest<HTMLButtonElement>("[data-plan-action]");
+  if (assetButton) {
+    handlePlanAssetAction(assetButton.dataset.planAction ?? "", assetButton.dataset.assetId ?? "");
+    return;
+  }
+  const action = target.closest<HTMLButtonElement>("[data-plan-detail]")?.dataset.planDetail;
+  if (action === "more" || action === "move") setPlanPopover(planUi.popover === action ? null : action);
+  else if (action === "rename-group" && planUi.selectedGroupId) {
+    planUi.beginGroupEditor({ mode: "rename", groupId: planUi.selectedGroupId });
+    renderPlanningDialog();
+    planDetail?.querySelector<HTMLInputElement>("[data-plan-group-form] input")?.focus();
+  } else if (action === "delete-group" && planUi.selectedGroupId) deletePlanGroup(planUi.selectedGroupId);
+  else if (action === "add-to-group" && planUi.selectedGroupId) createNewPlan(planUi.selectedGroupId);
+}
+
+/** 예타 미통과를 고치려면 지도에서 노선에 역을 더한다: 기획 모드의 역 도구를 연다. */
+function startPlanStationEditing() {
+  closePlanningDialog();
+  if (!planningMode) togglePlanningMode();
+  setTool("station");
+  showToast("지도에서 계획 노선 위에 역을 추가하면 예타 결과가 지워지고 다시 제출할 수 있습니다.");
 }
 
 /** 운영 노선 이름을 바꿨을 때처럼 기획안을 다시 계산하지 않은 경우에도 자동 이름을 노선명에 맞춘다. */
@@ -7973,59 +8097,246 @@ function planLineInfo(plan: ConstructionPlan) {
   };
 }
 
+function planProcedureFacts(plan: ConstructionPlan): PlanProcedureFacts {
+  const hasAssets = plan.routes.length + plan.stations.length + plan.depots.length + plan.transfers.length + (plan.connections ?? []).length > 0;
+  const fullyConverted = hasAssets && isPlanFullyConverted(plan);
+  return {
+    required: requiresPreliminaryReview(plan.expectedTotalCost),
+    review: plan.review,
+    announced: Boolean(plan.announcement),
+    started: fullyConverted || plan.status === "partial" || planHasActiveConstruction(plan.id),
+    fullyConverted,
+  };
+}
+
+function planMarkHtml(plan: ConstructionPlan, size: "sm" | "md" | "lg") {
+  const route = plan.routes[0];
+  return lineMarkHtml({ name: route?.name ?? plan.name, color: route?.color ?? "#6B7076" }, size, "plan");
+}
+
+function planMiniStepsHtml(plan: ConstructionPlan) {
+  const labels = ["예", "고", "착"];
+  const names = ["예타", "고시", "착공"];
+  const cells = planProcedureView(planProcedureFacts(plan)).steps.map(({ state }, index) => {
+    const mark = state === "fail" ? "✕" : state === "done" ? "✓" : labels[index];
+    const cls = state === "done" || state === "cur" || state === "fail" ? ` class="${state}"` : "";
+    return `<i${cls} title="${names[index]}">${mark}</i>`;
+  });
+  return `<span class="game-plan-mini" aria-hidden="true">${cells.join("")}</span>`;
+}
+
 function renderPlanningDialog() {
+  syncHistoryButtons();
   syncAutoPlanNames();
-  const cityPlans = constructionState.plans.filter((plan) => plan.cityId === metaState.current.cityId);
-  if (!activePlanId || !cityPlans.some((plan) => plan.id === activePlanId)) activePlanId = cityPlans[0]?.id ?? null;
-  if (activePlanSelect) {
-    const optionHtml = (plan: ConstructionPlan) => `<option value="${plan.id}">${escapeHtml(plan.name)}</option>`;
-    activePlanSelect.innerHTML = cityPlans.filter((plan) => !plan.groupId).map(optionHtml).join("")
-      + cityPlanGroups().map((group) => {
-        const members = cityPlans.filter((plan) => plan.groupId === group.id);
-        return members.length > 0 ? `<optgroup label="${escapeHtml(group.name)}">${members.map(optionHtml).join("")}</optgroup>` : "";
-      }).join("");
-    activePlanSelect.value = activePlanId ?? "";
-  }
+  const groups = cityPlanGroups();
+  const selection = resolvePlanSelection(cityPlans().map((item) => item.id), groups.map((item) => item.id), activePlanId, planUi.selectedGroupId);
+  activePlanId = selection.planId;
+  planUi.selectedGroupId = selection.groupId;
+  if (planningPanel) planningPanel.dataset.planView = planUi.view;
+  renderPlanComparison();
   const plan = getActivePlan(false);
-  for (const control of [duplicatePlanButton, deletePlanButton, savePlanButton, convertPlanButton]) if (control) control.disabled = !plan;
-  if (!plan) {
-    // 기획안이 없으면 이전 기획안의 입력값이 남지 않게 비우고 잠근다.
-    if (planNameInput) planNameInput.value = "";
-    if (planNotesInput) planNotesInput.value = "";
-    for (const control of [planNameInput, planStatusSelect, planPrioritySelect, planNotesInput]) if (control) control.disabled = true;
-    if (planSummary) planSummary.innerHTML = `<p class="game-inspector__note">새 기획안을 만들어 미래 노선을 설계하세요.</p>`;
-    if (planAssetList) planAssetList.innerHTML = "";
-    renderPlanProcedure(undefined);
-    renderPlanComparison();
+  const group = groups.find((item) => item.id === planUi.selectedGroupId);
+  for (const control of [planNameInput, planStatusSelect, planPrioritySelect, planNotesInput, duplicatePlanButton, deletePlanButton]) if (control) control.disabled = !plan || Boolean(group);
+  if (group) {
+    setPlanPopover(null);
+    renderPlanGroupDetail(group);
     return;
   }
-  for (const control of [planNameInput, planStatusSelect, planPrioritySelect, planNotesInput]) if (control) control.disabled = false;
+  if (!plan) {
+    // 기획안이 없으면 이전 기획안의 입력값이 남지 않게 비운다.
+    if (planNameInput) planNameInput.value = "";
+    if (planNotesInput) planNotesInput.value = "";
+    setPlanPopover(null);
+    if (planDetail) planDetail.innerHTML = `<p class="game-inspector__note game-planning__empty">새 기획안을 만들어 미래 노선을 설계하세요.</p>`;
+    return;
+  }
   setEditableValue(planNameInput, plan.name);
   if (planStatusSelect) planStatusSelect.value = plan.status;
   if (planPrioritySelect) planPrioritySelect.value = plan.priority;
   setEditableValue(planNotesInput, plan.notes);
-  renderPlanProcedure(plan);
-  const lineInfo = planLineInfo(plan);
-  if (planSummary)
-    planSummary.innerHTML = metricRowsHtml([
-      { label: "차종", value: lineInfo.type },
-      { label: "노선 종류", value: lineInfo.kind },
-      { label: "노선 길이", value: lineInfo.length },
-      { label: "계획 역", value: `${lineInfo.stationCount}개` },
-      { label: "예상 총비용", value: formatCost(plan.expectedTotalCost) },
-      { label: "남은 건설비", value: formatCost(plan.remainingCost) },
-      { label: "예상 수요", value: `${plan.expectedDemand.toLocaleString("ko-KR")}명` },
-      { label: "예상 수익", value: `${formatCost(plan.expectedRevenue)}/년` },
-      { label: "공사 기간", value: plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정" },
-      { label: "지형 난이도", value: formatPlanDifficulty(plan.terrainDifficulty) },
-      { label: "환승 효과", value: `+${plan.transferEffect}` },
-    ]);
-  renderPlanAssets(plan);
-  renderPlanComparison();
+  renderPlanDetail(plan);
+  renderPlanMoveMenu(plan);
+  setPlanPopover(planUi.popover);
 }
 
-function renderPlanAssets(plan: ConstructionPlan) {
-  if (!planAssetList) return;
+function renderPlanMoveMenu(plan: ConstructionPlan) {
+  if (!planMoveMenu) return;
+  if (planUi.movePendingPlanId) {
+    planMoveMenu.innerHTML = planGroupFormHtml("");
+    bindPlanGroupForms(planMoveMenu);
+    return;
+  }
+  planMoveMenu.innerHTML = `<div class="game-plan-menu__label">큰 기획으로 옮기기</div>` + planMoveChoices(cityPlanGroups(), plan.groupId).map((choice) => {
+    const key = choice.kind === "group" ? choice.id : choice.kind;
+    return `<button type="button" role="menuitem" class="game-plan-menu__item${choice.kind === "new" ? " game-plan-menu__item--sep" : ""}" data-plan-move="${key}"${choice.current ? ' aria-current="true"' : ""}><span>${escapeHtml(choice.label)}</span>${choice.current ? "<span aria-hidden=\"true\">✓</span>" : ""}</button>`;
+  }).join("");
+}
+
+function planGroupFormHtml(value: string, renameGroupId?: string) {
+  return `<form class="game-plan-group-form" data-plan-group-form="${renameGroupId ? "rename" : "create"}"${renameGroupId ? ` data-group-id="${escapeHtml(renameGroupId)}"` : ""}>
+        <label class="dg-field"><span class="dg-field__label">큰 기획 이름</span><input class="dg-input" name="planGroupName" maxlength="32" autocomplete="off" enterkeyhint="done" placeholder="예: 지하철 2기" value="${escapeHtml(value)}" required /></label>
+        <div class="game-plan-group-form__actions"><button class="dg-btn dg-btn--secondary dg-btn--compact" type="button" data-plan-group-form-cancel>취소</button><button class="dg-btn dg-btn--primary dg-btn--compact" type="submit">저장</button></div>
+      </form>`;
+}
+
+function bindPlanGroupForms(root: HTMLElement) {
+  root.querySelectorAll<HTMLFormElement>("[data-plan-group-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = form.querySelector<HTMLInputElement>("input")?.value.trim() ?? "";
+      if (!name) return;
+      if (form.dataset.planGroupForm === "rename") renamePlanGroup(form.dataset.groupId ?? "", name);
+      else createPlanGroup(name);
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-plan-group-form-cancel]").forEach((button) => {
+    button.addEventListener("click", () => {
+      planUi.closeGroupEditor();
+      setPlanPopover(null);
+      renderPlanningDialog();
+    });
+  });
+}
+
+/** 예타 단계 칸의 글: [값, 설명] */
+function planStepText(plan: ConstructionPlan, key: PlanStepKey, state: PlanStepState, facts: PlanProcedureFacts): [string, string] {
+  const review = plan.review;
+  if (key === "review") {
+    if (review) return [`${review.passed ? "통과" : "미통과"} · B/C ${review.bcRatio.toFixed(2)}`, `${review.day + 1}일차 제출`];
+    return facts.required ? ["제출 전", "500억 이상이라 필수"] : ["선택", "500억 미만이라 생략 가능"];
+  }
+  if (key === "announce") {
+    if (plan.announcement) return ["고시함", `${plan.announcement.day + 1}일차 · 토지비 지수 ${plan.announcement.landIndex.toFixed(3)} 고정`];
+    return state === "locked" ? ["예타 통과 후", "토지비 고정 · 선개발 시작"] : ["지금 할 차례", `토지비 지수 ${planLandIndex(plan).toFixed(3)}로 고정`];
+  }
+  if (facts.fullyConverted) return ["착공 완료", "모든 항목을 착공"];
+  if (facts.started) return ["일부 착공", `남은 건설비 ${formatCost(plan.remainingCost)}`];
+  return state === "locked" ? ["고시 후", "실부담 결제"] : ["지금 할 차례", "실부담 결제"];
+}
+
+function renderPlanDetail(plan: ConstructionPlan) {
+  if (!planDetail) return;
+  const facts = planProcedureFacts(plan);
+  const view = planProcedureView(facts);
+  const info = planLineInfo(plan);
+  const constructing = planHasActiveConstruction(plan.id);
+  const review = plan.review;
+  const landIndex = planLandIndex(plan);
+  const landCost = plan.routes.reduce((sum, route) => sum + route.segments.reduce((segmentSum, segment) => segmentSum + segmentCostWithLand(segment.constructionCost, landIndex) - segment.constructionCost, 0), 0);
+  const difficultyRate = constructionSubsidyRate();
+  const bonusRate = review?.passed && difficultyRate > 0 ? preliminaryReviewSubsidyBonus : 0;
+  const cost = planCostBreakdown({ total: plan.expectedTotalCost, land: landCost, difficultyRate, reviewBonus: bonusRate });
+  const subsidy = cost.difficultySubsidy + cost.reviewSubsidy;
+  const pendingStations = plan.stations.filter((station) => !station.completed);
+  const development = pendingStations.length > 0 ? pendingStations.reduce((sum, station) => sum + (station.developmentIndex ?? 0), 0) / pendingStations.length : 0;
+  const stepName = { review: "예타", announce: "고시", build: "착공" } as const;
+  const steps = view.steps.map(({ key, state }, index) => {
+    const [value, note] = planStepText(plan, key, state, facts);
+    const glyph = state === "done" ? "✓" : state === "fail" ? "✕" : String(index + 1);
+    return `<div class="game-plan-step is-${state}"${state === "cur" ? ' aria-current="step"' : ""}><div class="game-plan-step__k"><span class="game-plan-step__n" aria-hidden="true">${glyph}</span>${stepName[key]}</div><div class="game-plan-step__v">${escapeHtml(value)}</div><div class="game-plan-step__d">${escapeHtml(note)}</div></div>`;
+  }).join("");
+  const kpi = (label: string, value: string, tone = "") => `<div class="game-plan-kpi"><div class="game-plan-kpi__l">${label}</div><div class="game-plan-kpi__m${tone}">${value}</div></div>`;
+  const row = (label: string, value: string, tone = "") => `<div class="game-plan-row-line${tone}"><span>${label}</span><span>${value}</span></div>`;
+  const costRows = row("공사비", formatCost(cost.construction))
+    + row(`토지비 · 지수 ${landIndex.toFixed(3)}`, formatCost(cost.land))
+    + (difficultyRate > 0
+      ? row(`난이도 보조 ${Math.round(difficultyRate * 100)}%`, `−${formatCost(cost.difficultySubsidy)}`, " is-minus") + (bonusRate > 0 ? row(`예타 가산 ${Math.round(bonusRate * 100)}%p`, `−${formatCost(cost.reviewSubsidy)}`, " is-minus") : "")
+      : row("국고 보조", "없음 · 샌드박스"))
+    + row("실부담", formatCost(cost.payable), " is-total");
+  const reviewRows = review
+    ? row("연 수입", formatCost(review.annualRevenue)) + row("연 운영비(선로·역·열차)", `−${formatCost(review.annualOperatingCost)}`) + row("30년 현가(할인율 4.5%)", formatCost(review.benefit)) + row("검토 시 총사업비", formatCost(review.cost)) + row("B/C", review.bcRatio.toFixed(2), " is-total")
+    : `<p class="game-inspector__note">계획역 승객으로 구한 연 수입에서 연 운영비(노선·역·열차)를 뺀 순수익의 30년 현가(할인율 4.5%)를 예상 총사업비로 나눠 B/C를 구합니다.</p>`;
+  const extraRows = row("남은 건설비", formatCost(plan.remainingCost))
+    + row("공사 기간", plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정")
+    + row("지형 난이도", formatPlanDifficulty(plan.terrainDifficulty))
+    + row("환승 효과", `+${plan.transferEffect}`)
+    + row("역세권 선개발", pendingStations.length > 0 ? `${Math.round(development * 100)}%` : "계획역 없음");
+  let failure = "";
+  if (review && !review.passed) {
+    const reason = pendingStations.length === 0
+      ? "계획역이 없어 새 승객이 0명입니다."
+      : review.annualRevenue <= review.annualOperatingCost
+        ? "연 운영비가 연 수입보다 커 순수익이 없습니다."
+        : `B/C ${review.bcRatio.toFixed(2)}로 통과선 1.00에 못 미칩니다.`;
+    failure = facts.required
+      ? `<div class="game-plan-hint game-plan-hint--danger"><span class="game-plan-hint__ic" aria-hidden="true">✕</span><span><b>${reason}</b> 노선에 역을 추가하거나 경로를 고쳐 다시 제출하세요.</span></div>`
+      : `<div class="game-plan-hint game-plan-hint--caution"><span class="game-plan-hint__ic" aria-hidden="true">△</span><span><b>${reason}</b> 500억 미만이라 그대로 고시할 수 있지만, 예타 가산 국비 보조는 통과해야 받습니다.</span></div>`;
+  } else if (!plan.announcement) {
+    failure = `<div class="game-plan-hint game-plan-hint--caution"><span class="game-plan-hint__ic" aria-hidden="true">△</span><span>고시 전에는 토지비가 땅값 지수를 따라 매일 오릅니다. <b>오늘 지수 ${landIndex.toFixed(3)}</b></span></div>`;
+  }
+  const primaryLabel: Record<PlanPrimaryAction, string> = { review: "예타 제출", announce: "고시", convert: "착공 · 건설 검토", "add-station": "지도에서 역 추가", none: "" };
+  const primaryNote = view.primary === "announce" ? "토지비 고정" : view.primary === "convert" ? `실부담 ${formatCost(planPayableCost(plan, plan.remainingCost))}` : "";
+  const why: Record<PlanPrimaryAction, string> = {
+    review: "수입·운영비로 B/C를 계산해 바로 결과가 나옵니다.",
+    announce: constructing ? "착공 중인 계획은 고시를 바꿀 수 없습니다." : "고시하면 착공 전까지 역 주변 수요가 쌓입니다.",
+    convert: "건설 검토에서 착공할 항목을 고릅니다.",
+    "add-station": "역을 추가하면 예타 결과가 지워지고 다시 제출할 수 있습니다.",
+    none: "모두 착공했습니다. 공사가 끝나면 목록에서 정리됩니다.",
+  };
+  const secondary = view.secondary.map((kind) => {
+    if (kind === "review") return `<button type="button" class="dg-btn dg-btn--secondary" data-plan-procedure="review">${review ? "예타 다시 제출" : "예타 제출"}</button>`;
+    if (kind === "withdraw") return `<button type="button" class="dg-btn dg-btn--secondary" data-plan-procedure="withdraw"${constructing ? " disabled" : ""}>고시 철회</button>`;
+    return `<button type="button" class="dg-btn dg-btn--secondary" data-plan-procedure="convert">건설 검토</button>`;
+  }).join("");
+  const primary = view.primary === "none"
+    ? ""
+    : `<button type="button" class="dg-btn dg-btn--primary" data-plan-procedure="${view.primary}"${view.primary === "announce" && constructing ? " disabled" : ""}>${primaryLabel[view.primary]}${primaryNote ? `<span class="game-plan-cost">${primaryNote}</span>` : ""}</button>`;
+  planDetail.innerHTML = `
+    <div class="game-plan-detail__head">
+      ${planMarkHtml(plan, "lg")}
+      <div class="game-plan-detail__title"><div class="game-plan-detail__name">${escapeHtml(plan.name)}</div><div class="game-plan-detail__sub">${escapeHtml(`${info.type} · ${info.kind} · ${info.length} · 역 ${info.stationCount}`)}</div></div>
+      <span class="dg-tag dg-tag--plan">◌ 기획</span>
+      <button type="button" class="dg-btn dg-btn--quiet" data-plan-detail="move" data-plan-popover="move" aria-haspopup="menu" aria-expanded="false">옮기기</button>
+      <button type="button" class="dg-icon-btn" data-plan-detail="more" data-plan-popover="more" aria-haspopup="true" aria-expanded="false" aria-label="기획안 설정 더보기">⋯</button>
+    </div>
+    <div class="game-plan-detail__scroll">
+      <div class="game-plan-steps" role="list" aria-label="사업 절차">${steps}</div>
+      ${failure}
+      <div class="game-plan-kpis">
+        ${kpi("총사업비", formatCost(plan.expectedTotalCost))}
+        ${kpi("국비 보조", subsidy > 0 ? `−${formatCost(subsidy)}` : "없음", subsidy > 0 ? " is-minus" : "")}
+        ${kpi("실부담", formatCost(cost.payable))}
+        ${kpi("예상 수요", `${plan.expectedDemand.toLocaleString("ko-KR")}명`)}
+      </div>
+      <div class="game-plan-cols">
+        <section class="game-plan-sect"><h3>비용 내역</h3>${costRows}</section>
+        <section class="game-plan-sect"><h3>예타 근거 · 계획역 승객 기준</h3>${reviewRows}</section>
+      </div>
+      <section class="game-plan-sect"><h3>포함 항목</h3>${planAssetsHtml(plan)}</section>
+      <section class="game-plan-sect"><h3>그 밖의 정보</h3>${extraRows}</section>
+    </div>
+    <div class="game-plan-actbar"><span class="game-plan-actbar__why">${escapeHtml(why[view.primary])}</span><div class="game-plan-actbar__buttons">${secondary}${primary}</div></div>`;
+}
+
+function renderPlanGroupDetail(group: ConstructionPlanGroup) {
+  if (!planDetail) return;
+  const members = cityPlans().filter((plan) => plan.groupId === group.id);
+  const summary = summarizePlanGroup(members, planGroupKey);
+  const facts = members.map(planProcedureFacts);
+  const bar = (label: string, count: number) => `<div class="game-plan-prog__p"><div class="game-plan-prog__l"><span>${label}</span><span>${count}/${members.length}</span></div><div class="game-plan-prog__bar"><b style="width:${members.length > 0 ? (count / members.length) * 100 : 0}%"></b></div></div>`;
+  const editing = planUi.renamingGroup(group.id);
+  const payableTotal = members.reduce((sum, plan) => sum + planPayableCost(plan, plan.expectedTotalCost), 0);
+  const body = members.length === 0
+    ? `<p class="game-inspector__note">묶인 기획안이 없습니다. 기획안의 「옮기기」에서 이 묶음을 고르거나 아래에서 새 기획안을 만드세요.</p>`
+    : `<div class="game-plan-table-wrap"><table class="game-plan-table"><thead><tr><th>노선</th><th>절차</th><th class="num">B/C</th><th class="num">총사업비</th><th class="num">실부담</th></tr></thead><tbody>${members.map((plan) => `<tr><td><button type="button" class="game-plan-table__open" data-plan-open="${plan.id}">${planMarkHtml(plan, "sm")}<span>${escapeHtml(plan.name)}</span></button></td><td>${planMiniStepsHtml(plan)}</td><td class="num${plan.review && !plan.review.passed ? " is-fail" : ""}">${plan.review ? plan.review.bcRatio.toFixed(2) : "—"}</td><td class="num">${formatCost(plan.expectedTotalCost)}</td><td class="num">${formatCost(planPayableCost(plan, plan.expectedTotalCost))}</td></tr>`).join("")}<tr class="is-total"><td>합계</td><td></td><td></td><td class="num">${formatCost(summary.expectedTotalCost)}</td><td class="num">${formatCost(payableTotal)}</td></tr></tbody></table></div>`;
+  planDetail.innerHTML = `
+    <div class="game-plan-detail__head">
+      <span class="game-plan-group-mark" aria-hidden="true">▤</span>
+      ${editing ? `<div class="game-plan-detail__title">${planGroupFormHtml(group.name, group.id)}</div>` : `<div class="game-plan-detail__title"><div class="game-plan-detail__name">${escapeHtml(group.name)}</div><div class="game-plan-detail__sub">큰 기획 · 노선 ${summary.lineCount} · ${planLengthLabel(summary.totalKm, summary.remainingKm)} · 역 ${summary.stationCount}</div></div>
+      <button type="button" class="dg-btn dg-btn--quiet" data-plan-detail="rename-group">이름 바꾸기</button>
+      <button type="button" class="dg-btn dg-btn--danger-quiet" data-plan-detail="delete-group" aria-label="${escapeHtml(group.name)} 큰 기획 삭제">삭제</button>`}
+    </div>
+    <div class="game-plan-detail__scroll">
+      <div class="game-plan-prog">${bar("예타 통과", facts.filter((item) => item.review?.passed).length)}${bar("고시", facts.filter((item) => item.announced).length)}${bar("착공", facts.filter((item) => item.started).length)}</div>
+      ${body}
+    </div>
+    <div class="game-plan-actbar"><span class="game-plan-actbar__why">큰 기획을 지워도 안의 기획안은 남습니다.</span><div class="game-plan-actbar__buttons"><button type="button" class="dg-btn dg-btn--primary" data-plan-detail="add-to-group">＋ 이 묶음에 기획안</button></div></div>`;
+  bindPlanGroupForms(planDetail);
+  planDetail.querySelectorAll<HTMLButtonElement>("[data-plan-open]").forEach((button) => {
+    button.addEventListener("click", () => selectPlanListItem(button.dataset.planOpen ?? null, null));
+  });
+}
+function planAssetsHtml(plan: ConstructionPlan) {
   // 연장 조각은 따로 노선 줄을 만들지 않고 뿌리 노선(운영 노선이면 머리 줄) 아래에 "동쪽 2/3" 줄로 묶는다.
   const extensionLabels = planExtensionLabels(plan);
   const piecesByLine = new Map<string, PlannedRoute[]>();
@@ -8089,10 +8400,7 @@ function renderPlanAssets(plan: ConstructionPlan) {
       return { id: connection.id, title: loop ? `${source} 순환선 연결` : `${source} ↔ ${target} 연결`, status: connection.status, cost: formatCost(connection.estimatedCost) };
     })),
   ].join("");
-  planAssetList.innerHTML = routeItems || facilities ? routeItems + facilities : `<p class="game-inspector__note">기획 모드에서 지도에 노선이나 시설을 추가하세요.</p>`;
-  planAssetList.querySelectorAll<HTMLButtonElement>("[data-plan-action]").forEach((button) => {
-    button.addEventListener("click", () => handlePlanAssetAction(button.dataset.planAction ?? "", button.dataset.assetId ?? ""));
-  });
+  return routeItems || facilities ? routeItems + facilities : `<p class="game-inspector__note">기획 모드에서 지도에 노선이나 시설을 추가하세요.</p>`;
 }
 
 function deletePlannedStation(planId: string, stationId: string) {
@@ -8171,8 +8479,8 @@ function cityPlanGroups() {
 }
 
 function openNewPlanGroupEditor() {
-  planGroupEditor = { mode: "create" };
-  renderPlanComparison();
+  planUi.beginGroupEditor({ mode: "create" });
+  renderPlanningDialog();
   planComparisonList?.querySelector<HTMLInputElement>("[data-plan-group-form] input")?.focus();
 }
 
@@ -8180,14 +8488,16 @@ function createPlanGroup(name: string) {
   pushHistory();
   const group: ConstructionPlanGroup = { id: createId("plan-group"), name, cityId: metaState.current.cityId };
   constructionState.replacePlanGroups([...constructionState.planGroups, group]);
-  planGroupEditor = null;
+  if (planUi.movePendingPlanId) updatePlan(planUi.movePendingPlanId, (plan) => ({ ...plan, groupId: group.id }));
+  planUi.closeGroupEditor();
+  planUi.popover = null;
   afterPlanGroupChange("plan");
 }
 
 function renamePlanGroup(groupId: string, name: string) {
   pushHistory();
   constructionState.replacePlanGroups(constructionState.planGroups.map((group) => group.id === groupId ? { ...group, name } : group));
-  planGroupEditor = null;
+  planUi.closeGroupEditor();
   afterPlanGroupChange("plan");
 }
 
@@ -8225,63 +8535,39 @@ function afterPlanGroupChange(sound: SoundKind) {
 
 function renderPlanComparison() {
   if (!planComparisonList) return;
-  const statusLabels: Record<PlanStatus, string> = {
-    draft: "초안",
-    review: "검토 중",
-    insufficient: "자금 부족",
-    ready: "건설 가능",
-    partial: "일부 건설",
-    completed: "완공",
-    "on-hold": "보류",
-  };
-  const plans = cityPlans().sort((a, b) => b.expectedDemand - a.expectedDemand);
+  const plans = cityPlans();
   const groups = cityPlanGroups();
-  const planItemHtml = (plan: ConstructionPlan) => `<div class="game-plan-compare-item">
-        <button type="button" class="game-plan-compare" aria-pressed="${plan.id === activePlanId}" data-plan-id="${plan.id}">
-          <span class="game-plan-compare__head"><strong>${escapeHtml(plan.name)}</strong><span class="dg-tag ${planStatusTagClass(plan.status)}">${statusLabels[plan.status]}</span>${planReviewTagHtml(plan)}${planAnnouncementTagHtml(plan)}</span>
-          <small>${escapeHtml(planLineInfo(plan).short)} · 우선순위 ${formatPriority(plan.priority)} · ${planLineKeys(plan, planGroupKey).length > 1 ? `${planRouteCountLabel(plan)} · ` : ""}역 ${plan.stations.length} · 기지 ${plan.depots.length} · 환승 ${plan.transfers.length}</small>
-          <span class="game-plan-compare__metrics"><span>비용 <b>${formatCost(plan.expectedTotalCost)}</b></span><span>수요 <b>${plan.expectedDemand.toLocaleString("ko-KR")}</b></span><span>수익 <b>${formatCost(plan.expectedRevenue)}/년</b></span><span>공기 <b>${plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정"}</b></span></span>
-        </button>${groups.length > 0 ? `
-        <label class="dg-field game-plan-compare-item__group"><span class="dg-field__label">큰 기획</span><select class="dg-input" data-plan-group-move="${plan.id}">
-          <option value="">묶음 없음</option>${groups.map((group) => `<option value="${group.id}"${group.id === plan.groupId ? " selected" : ""}>${escapeHtml(group.name)}</option>`).join("")}
-        </select></label>` : ""}
-      </div>`;
-  const planGroupFormHtml = (value: string) => `<form class="game-plan-group-form" data-plan-group-form>
-        <label class="dg-field"><span class="dg-field__label">큰 기획 이름</span><input class="dg-input" name="planGroupName" maxlength="32" autocomplete="off" enterkeyhint="done" placeholder="예: 지하철 2기" value="${escapeHtml(value)}" required /></label>
-        <div class="game-plan-group-form__actions"><button class="dg-btn dg-btn--secondary dg-btn--compact" type="button" data-plan-group-form-cancel>취소</button><button class="dg-btn dg-btn--primary dg-btn--compact" type="submit">저장</button></div>
-      </form>`;
+  const planRowHtml = (plan: ConstructionPlan) => {
+    const facts = planProcedureFacts(plan);
+    const line = planStatusLine({ ...facts, routeCount: plan.routes.length, bcRatio: plan.review?.bcRatio, announcedDay: plan.announcement?.day });
+    const selected = !planUi.selectedGroupId && plan.id === activePlanId;
+    return `<button type="button" class="game-plan-row" aria-pressed="${selected}" data-plan-id="${plan.id}">${planMarkHtml(plan, "md")}<span class="game-plan-row__text"><strong>${escapeHtml(plan.name)}</strong><small>${escapeHtml(line)}</small></span>${planMiniStepsHtml(plan)}</button>`;
+  };
   const planGroupHtml = (group: ConstructionPlanGroup) => {
-    if (planGroupEditor?.mode === "rename" && planGroupEditor.groupId === group.id) return `<section class="game-plan-group">${planGroupFormHtml(group.name)}</section>`;
     const members = plans.filter((plan) => plan.groupId === group.id);
     const summary = summarizePlanGroup(members, planGroupKey);
     const expanded = !collapsedPlanGroupIds.has(group.id);
-    const items = members.map(planItemHtml).join("") || `<p class="game-inspector__note">묶인 기획안이 없습니다. 기획안의 "큰 기획" 선택에서 이 묶음을 고르세요.</p>`;
+    const selected = planUi.selectedGroupId === group.id;
     return `<section class="game-plan-group" aria-label="${escapeHtml(group.name)}">
-        <div class="game-plan-group__head">
-          <button type="button" class="game-plan-group__toggle" aria-expanded="${expanded}" data-plan-group-toggle="${group.id}">
-            <span class="game-plan-group__mark" aria-hidden="true">${expanded ? "▾" : "▸"}</span>
-            <strong>${escapeHtml(group.name)}</strong>
-            <span class="game-plan-compare__metrics"><span>노선 <b>${summary.lineCount}</b></span><span>예타 통과 <b>${members.filter((plan) => plan.review?.passed).length}/${members.length}</b></span><span>고시 <b>${members.filter((plan) => plan.announcement).length}/${members.length}</b></span><span>길이 <b>${planLengthLabel(summary.totalKm, summary.remainingKm)}</b></span><span>역 <b>${summary.stationCount}</b></span><span>예상 비용 <b>${formatCost(summary.expectedTotalCost)}</b></span></span>
-          </button>
-          <div class="game-plan-group__actions">
-            <button class="dg-btn dg-btn--quiet dg-btn--compact" type="button" data-plan-group-action="rename" data-plan-group-id="${group.id}" aria-label="${escapeHtml(group.name)} 이름 바꾸기">이름</button>
-            <button class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button" data-plan-group-action="delete" data-plan-group-id="${group.id}" aria-label="${escapeHtml(group.name)} 큰 기획 삭제">삭제</button>
-          </div>
+        <div class="game-plan-group__row${selected ? " is-selected" : ""}">
+          <button type="button" class="game-plan-group__chev" aria-expanded="${expanded}" aria-label="${escapeHtml(group.name)} ${expanded ? "접기" : "펼치기"}" data-plan-group-toggle="${group.id}">${expanded ? "▾" : "▸"}</button>
+          <button type="button" class="game-plan-group__main" aria-pressed="${selected}" data-plan-group-select="${group.id}"><span class="game-plan-group__text"><strong>${escapeHtml(group.name)}</strong><small>노선 ${summary.lineCount} · 예타 ${members.filter((plan) => plan.review?.passed).length}/${members.length} · 고시 ${members.filter((plan) => plan.announcement).length}/${members.length}</small></span><span class="game-plan-group__total">${formatCost(summary.expectedTotalCost)}</span></button>
         </div>
-        ${expanded ? `<div class="game-plan-group__items">${items}</div>` : ""}
+        ${expanded ? members.map(planRowHtml).join("") || `<p class="game-inspector__note game-plan-group__empty">묶인 기획안이 없습니다.</p>` : ""}
       </section>`;
   };
   const ungrouped = plans.filter((plan) => !plan.groupId);
-  planComparisonList.innerHTML = (planGroupEditor?.mode === "create" ? planGroupFormHtml("") : "")
+  const createInTree = planUi.createFormInTree();
+  planComparisonList.innerHTML = (createInTree ? planGroupFormHtml("") : "")
     + groups.map(planGroupHtml).join("")
     + (groups.length > 0 && ungrouped.length > 0 ? `<p class="game-plan-group__label">묶이지 않은 기획</p>` : "")
-    + ungrouped.map(planItemHtml).join("");
+    + ungrouped.map(planRowHtml).join("")
+    + (plans.length === 0 && groups.length === 0 ? `<p class="game-inspector__note game-planning__empty">기획안이 없습니다. ＋ 기획안으로 시작하세요.</p>` : "");
   planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-id]").forEach((button) => {
-    button.addEventListener("click", () => {
-      activePlanId = button.dataset.planId ?? null;
-      renderPlanningDialog();
-      requestUpdate("blueprint-preview");
-    });
+    button.addEventListener("click", () => selectPlanListItem(button.dataset.planId ?? null, null));
+  });
+  planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-select]").forEach((button) => {
+    button.addEventListener("click", () => selectPlanListItem(null, button.dataset.planGroupSelect ?? null));
   });
   planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-toggle]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -8291,110 +8577,13 @@ function renderPlanComparison() {
       renderPlanComparison();
     });
   });
-  planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-action]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const groupId = button.dataset.planGroupId ?? "";
-      if (button.dataset.planGroupAction === "delete") {
-        deletePlanGroup(groupId);
-        return;
-      }
-      planGroupEditor = { mode: "rename", groupId };
-      renderPlanComparison();
-      planComparisonList.querySelector<HTMLInputElement>("[data-plan-group-form] input")?.focus();
-    });
-  });
-  planComparisonList.querySelectorAll<HTMLFormElement>("[data-plan-group-form]").forEach((form) => {
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const name = form.querySelector<HTMLInputElement>("input")?.value.trim() ?? "";
-      if (!name) return;
-      const editor = planGroupEditor;
-      if (editor?.mode === "rename") renamePlanGroup(editor.groupId, name);
-      else createPlanGroup(name);
-    });
-  });
-  planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-form-cancel]").forEach((button) => {
-    button.addEventListener("click", () => {
-      planGroupEditor = null;
-      renderPlanComparison();
-    });
-  });
-  planComparisonList.querySelectorAll<HTMLSelectElement>("[data-plan-group-move]").forEach((select) => {
-    select.addEventListener("change", () => movePlanToGroup(select.dataset.planGroupMove ?? "", select.value || null));
-  });
+  bindPlanGroupForms(planComparisonList);
 }
-
-/** 예타 상태 표식: 결과가 있으면 통과·미통과, 없으면 필요 여부. 색과 함께 ✓ ✕ ◌ 기호를 쓴다. */
-function planReviewTagHtml(plan: ConstructionPlan) {
-  if (plan.review) {
-    return plan.review.passed
-      ? `<span class="dg-tag dg-tag--ok">✓ 예타 통과</span>`
-      : `<span class="dg-tag dg-tag--error">✕ 예타 미통과</span>`;
-  }
-  return `<span class="dg-tag dg-tag--plan">◌ 예타 ${requiresPreliminaryReview(plan.expectedTotalCost) ? "필요" : "선택"}</span>`;
-}
-
-function planAnnouncementTagHtml(plan: ConstructionPlan) {
-  return plan.announcement ? `<span class="dg-tag dg-tag--build">▣ 고시</span>` : `<span class="dg-tag dg-tag--plan">◌ 고시 전</span>`;
-}
-
-/** 사업 절차 패널: 예타 결과·고시 상태·토지비 지수·국고 보조·역세권 선개발과 다음 행동. */
-function renderPlanProcedure(plan: ConstructionPlan | undefined) {
-  if (!planProcedure) return;
-  if (!plan) {
-    planProcedure.innerHTML = "";
-    return;
-  }
-  const required = requiresPreliminaryReview(plan.expectedTotalCost);
-  const constructing = planHasActiveConstruction(plan.id);
-  const review = plan.review;
-  const difficultyRate = constructionSubsidyRate();
-  const plannedStations = plan.stations.filter((station) => !station.completed);
-  const development = plannedStations.length > 0
-    ? plannedStations.reduce((sum, station) => sum + (station.developmentIndex ?? 0), 0) / plannedStations.length
-    : 0;
-  const canAnnounce = !constructing && (!required || Boolean(review?.passed));
-  const announceNote = plan.announcement
-    ? ""
-    : constructing
-      ? "착공 중인 계획은 고시를 바꿀 수 없습니다."
-      : required && !review?.passed
-        ? "예비타당성을 통과해야 고시할 수 있습니다."
-        : "고시하면 토지 비용이 지금 땅값으로 고정되고, 계획역 주변의 선개발이 착공 전까지 쌓입니다.";
-  planProcedure.innerHTML = `
-    ${metricRowsHtml([
-      { label: "예비타당성", value: review ? `${review.passed ? "통과" : "미통과"} · B/C ${review.bcRatio.toFixed(2)}` : required ? "미제출 · 필수(총사업비 500억 이상)" : "미제출 · 선택", tone: review && !review.passed ? "danger" : undefined },
-      { label: "고시", value: plan.announcement ? `${plan.announcement.day + 1}일차 · 토지비 지수 ${plan.announcement.landIndex.toFixed(3)} 고정` : `미고시 · 토지비 지수 ${planLandIndex(plan).toFixed(3)}` },
-      { label: "건설 국고 보조", value: difficultyRate > 0 ? `난이도 ${Math.round(difficultyRate * 100)}%${review?.passed ? ` + 예타 보너스 ${Math.round(preliminaryReviewSubsidyBonus * 100)}%p` : ""}` : "없음 · 샌드박스" },
-      { label: "역세권 선개발", value: plannedStations.length > 0 ? `${Math.round(development * 100)}%` : "계획역 없음" },
-    ])}
-    <p class="game-inspector__note">${review ? `(예타 연 수익 ${formatCost(review.annualRevenue)}, 계획역 승객 기준 − 연 유지비(노선·역·열차) ${formatCost(review.annualOperatingCost)})의 30년 현가(할인율 4.5%) ÷ 검토 시 총비용 ${formatCost(review.cost)}` : "계획역 승객으로 구한 연 수익에서 연 유지비(노선·역·열차)를 뺀 순수익의 30년 현가(할인율 4.5%)를 예상 총비용으로 나눠 B/C를 구합니다."}</p>
-    <div class="game-planning__picker-actions" role="group" aria-label="사업 절차 실행">
-      <button type="button" class="dg-btn dg-btn--secondary dg-btn--compact" data-plan-procedure="review"${plan.announcement ? " disabled" : ""}>${review ? "예타 다시 제출" : "예타 제출"}</button>
-      ${plan.announcement
-        ? `<button type="button" class="dg-btn dg-btn--secondary dg-btn--compact" data-plan-procedure="withdraw"${constructing ? " disabled" : ""}>고시 철회</button>`
-        : `<button type="button" class="dg-btn dg-btn--primary dg-btn--compact" data-plan-procedure="announce"${canAnnounce ? "" : " disabled"}>고시</button>`}
-    </div>
-    ${announceNote ? `<p class="game-inspector__note">${announceNote}</p>` : ""}`;
-}
-
-function planStatusTagClass(status: PlanStatus) {
-  if (status === "ready" || status === "completed") return "dg-tag--ok";
-  if (status === "partial") return "dg-tag--build";
-  if (status === "insufficient") return "dg-tag--error";
-  if (status === "on-hold") return "dg-tag--paused";
-  return "dg-tag--plan";
-}
-
 function formatPlanDifficulty(value: number) {
   if (value >= 12) return "매우 높음";
   if (value >= 6) return "높음";
   if (value >= 2) return "보통";
   return "낮음";
-}
-
-function formatPriority(priority: PlanPriority) {
-  return { low: "낮음", normal: "보통", high: "높음", critical: "최우선" }[priority];
 }
 
 function createPlannedStationAt(point: L.Point) {
@@ -9553,6 +9742,7 @@ function resetWorld() {
   loanState.reset();
   undoStack = [];
   redoStack = [];
+  planUi.reset();
   selectedOperationRouteId = "";
   selectedRouteId = null;
   activePlanId = null;
@@ -13518,8 +13708,11 @@ function updateHud(selectedId?: string) {
       facility: plan ? `예상 수요 ${plan.expectedDemand.toLocaleString("ko-KR")}` : "계획 시설 대기",
     });
   }
-  if (undoButton) undoButton.disabled = undoStack.length === 0;
-  if (redoButton) redoButton.disabled = redoStack.length === 0;
+  syncHistoryButtons();
+}
+
+function syncHistoryButtons() {
+  syncHistoryButtonState({ undo: undoButton, redo: redoButton }, { undo: undoStack.length, redo: redoStack.length });
 }
 
 function setTool(tool: ToolMode) {

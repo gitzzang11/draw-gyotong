@@ -743,69 +743,48 @@ export function getGameShellHtml() {
     <div id="planningDialog" class="dg-hud dg-scrim game-planning" hidden>
       <section class="dg-panel dg-dialog dg-planning" role="dialog" aria-modal="true" aria-labelledby="planningDialogTitle">
         <header class="dg-panel__header">
+          <button id="planBackButton" class="dg-btn dg-btn--quiet dg-btn--compact game-planning__back" type="button">‹ 목록</button>
           <span class="dg-mode-mark dg-mode-mark--plan" aria-hidden="true"></span>
           <h2 id="planningDialogTitle" class="dg-panel__title">기획 목록</h2>
           <div class="dg-panel__header-end"><button id="closePlanningButton" class="dg-icon-btn" type="button" aria-label="기획 목록 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15"/></svg></button></div>
         </header>
-        <div class="dg-panel__body game-planning__body">
-          <div class="game-planning__main">
-            <section class="dg-panel__section game-planning__picker">
-              <label class="dg-field"><span class="dg-field__label">현재 기획안</span><select id="activePlanSelect" class="dg-input"></select></label>
-              <div class="game-planning__picker-actions" role="group" aria-label="기획안 관리">
-                <button id="newPlanButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">새 기획안</button>
+        <div class="game-planning__layout">
+          <aside class="game-planning__list" aria-label="기획 목록">
+            <div class="game-planning__tools" role="group" aria-label="기획 추가">
+              <button id="newPlanButton" class="dg-btn dg-btn--quiet dg-btn--compact" type="button">＋ 기획안</button>
+              <button id="newPlanGroupButton" class="dg-btn dg-btn--quiet dg-btn--compact" type="button">＋ 큰 기획</button>
+            </div>
+            <div id="planComparisonList" class="game-planning__tree"></div>
+          </aside>
+          <div class="game-planning__detail">
+            <div id="planDetail" class="game-planning__detail-body"></div>
+            <div id="planMoreMenu" class="game-plan-menu game-plan-menu--more" role="group" aria-label="기획안 설정" hidden>
+              <label class="dg-field"><span class="dg-field__label">기획안 이름</span><input id="planNameInput" class="dg-input" maxlength="32" autocomplete="off" enterkeyhint="done" /></label>
+              <div class="game-save-editor__pair">
+                <label class="dg-field"><span class="dg-field__label">검토 상태</span><select id="planStatusSelect" class="dg-input">
+                  <option value="draft">초안</option><option value="review">검토 중</option>
+                  <option value="insufficient">자금 부족</option><option value="ready">건설 가능</option>
+                  <option value="partial">일부 건설</option><option value="completed">완공</option>
+                  <option value="on-hold">보류</option>
+                </select></label>
+                <label class="dg-field"><span class="dg-field__label">우선순위</span><select id="planPrioritySelect" class="dg-input">
+                  <option value="low">낮음</option><option value="normal">보통</option>
+                  <option value="high">높음</option><option value="critical">최우선</option>
+                </select></label>
+              </div>
+              <label class="dg-field"><span class="dg-field__label">추진 메모</span><textarea id="planNotesInput" class="dg-input game-planning__notes" rows="3" maxlength="500" placeholder="건설 목적과 단계별 추진 사항"></textarea></label>
+              <div class="game-plan-menu__actions">
                 <button id="duplicatePlanButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">복제</button>
-                <button id="newPlanGroupButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">큰 기획 추가</button>
+                <button id="deletePlanButton" class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button">삭제…</button>
               </div>
-            </section>
-            <section class="dg-panel__section">
-              <h3 class="dg-panel__section-label">기본 정보</h3>
-              <div class="game-planning__fields">
-                <label class="dg-field"><span class="dg-field__label">기획안 이름</span><input id="planNameInput" class="dg-input" maxlength="32" autocomplete="off" enterkeyhint="done" /></label>
-                <div class="game-save-editor__pair">
-                  <label class="dg-field"><span class="dg-field__label">검토 상태</span><select id="planStatusSelect" class="dg-input">
-                    <option value="draft">초안</option><option value="review">검토 중</option>
-                    <option value="insufficient">자금 부족</option><option value="ready">건설 가능</option>
-                    <option value="partial">일부 건설</option><option value="completed">완공</option>
-                    <option value="on-hold">보류</option>
-                  </select></label>
-                  <label class="dg-field"><span class="dg-field__label">우선순위</span><select id="planPrioritySelect" class="dg-input">
-                    <option value="low">낮음</option><option value="normal">보통</option>
-                    <option value="high">높음</option><option value="critical">최우선</option>
-                  </select></label>
-                </div>
-                <label class="dg-field"><span class="dg-field__label">추진 메모</span><textarea id="planNotesInput" class="dg-input game-planning__notes" rows="3" maxlength="500" placeholder="건설 목적과 단계별 추진 사항"></textarea></label>
-                <button id="savePlanButton" class="dg-btn dg-btn--secondary dg-btn--compact game-planning__save" type="button">기본 정보 저장</button>
-              </div>
-            </section>
-            <section class="dg-panel__section">
-              <h3 class="dg-panel__section-label">예상 효과</h3>
-              <div id="planSummary"></div>
-            </section>
-            <section class="dg-panel__section">
-              <h3 class="dg-panel__section-label">사업 절차 <span class="game-inspector__section-meta">예타 → 고시 → 착공</span></h3>
-              <div id="planProcedure"></div>
-            </section>
-            <section class="dg-panel__section">
-              <h3 class="dg-panel__section-label">포함 항목</h3>
-              <div id="planAssetList"></div>
-            </section>
-            <section class="dg-panel__section">
-              <button id="deletePlanButton" class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button">이 기획안 삭제…</button>
-            </section>
+            </div>
+            <div id="planMoveMenu" class="game-plan-menu game-plan-menu--move" role="menu" aria-label="큰 기획으로 옮기기" hidden></div>
           </div>
-          <section class="dg-panel__section game-planning__compare">
-            <h3 class="dg-panel__section-label">기획안 비교 <span class="game-inspector__section-meta">수요 순</span></h3>
-            <div id="planComparisonList" class="game-planning__compare-list"></div>
-          </section>
-        </div>
-        <div class="dg-panel__actions">
-          <span class="game-inspector__note">지도에서 기획 도구로 노선과 시설을 추가합니다.</span>
-          <button id="convertPlanButton" class="dg-btn dg-btn--primary dg-panel__actions-push" type="button">건설 검토</button>
         </div>
       </section>
     </div>
 
-    <div id="planConversionDialog" class="dg-hud dg-scrim game-conversion" hidden>
+<div id="planConversionDialog" class="dg-hud dg-scrim game-conversion" hidden>
       <section class="dg-panel dg-panel--hazard dg-dialog" role="dialog" aria-modal="true" aria-labelledby="planConversionTitle">
         <header class="dg-panel__header">
           <h2 id="planConversionTitle" class="dg-panel__title">기획안 건설 전환</h2>

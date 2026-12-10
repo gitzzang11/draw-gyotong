@@ -504,13 +504,103 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 
 /* ===== 기획 목록 ===== */
 .game-planning { z-index: 2000; }
-.game-planning .dg-dialog { width: min(820px, 100%); display: flex; flex-direction: column; max-height: 100%; }
-.game-planning__picker { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: var(--space-2); }
-.game-planning__picker-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.game-planning__fields { display: grid; gap: var(--space-2); }
+.game-planning .dg-dialog { width: min(960px, 100%); height: min(560px, 100%); display: flex; flex-direction: column; max-height: 100%; }
+.game-planning__layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.game-planning__list { display: flex; flex-direction: column; min-height: 0; border-right: var(--line-hair) dashed var(--rule); }
+.game-planning__tools { display: flex; gap: var(--space-1); padding: var(--space-1); border-bottom: var(--line-hair) dashed var(--rule); flex: none; }
+.game-planning__tools .dg-btn { flex: 1; }
+.game-planning__tree { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.game-planning__detail { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.game-planning__detail-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.game-planning__empty { padding: var(--space-3); }
+.game-planning__back { display: none; }
 .game-planning__notes { min-height: 64px; resize: vertical; }
-.game-planning__save { justify-self: end; }
-.game-planning__compare-list { display: grid; gap: var(--space-1); }
+.game-plan-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); width: 100%; min-height: 52px; padding: 6px var(--space-3) 6px 32px; text-align: left; font: var(--type-body); color: var(--text-1); background: transparent; border: 0; border-top: var(--line-hair) solid var(--surface-2); border-radius: 0; cursor: pointer; }
+.game-planning__tree > .game-plan-row { padding-left: var(--space-3); }
+.game-plan-row:hover { background: var(--surface-1); }
+.game-plan-row[aria-pressed="true"], .game-plan-group__row.is-selected { background: var(--surface-2); }
+.game-plan-row__text, .game-plan-group__text { display: grid; min-width: 0; }
+.game-plan-row__text strong, .game-plan-group__text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-plan-row__text small, .game-plan-group__text small { font: var(--type-label); font-weight: 600; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-plan-group { border-bottom: var(--line-hair) dashed var(--rule); }
+.game-plan-group__row { display: grid; grid-template-columns: var(--touch-min) minmax(0, 1fr); align-items: stretch; min-height: 52px; }
+.game-plan-group__chev, .game-plan-group__main { color: var(--text-1); background: transparent; border: 0; border-radius: 0; cursor: pointer; font: var(--type-body); }
+.game-plan-group__chev { font-size: 12px; }
+.game-plan-group__main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 0; text-align: left; }
+.game-plan-group__text strong { font-weight: 800; }
+.game-plan-group__total { font: var(--type-label); font-weight: 800; }
+.game-plan-group__empty { padding: 0 var(--space-3) var(--space-2) 32px; }
+.game-plan-group__label { margin: 0; padding: var(--space-3) var(--space-3) var(--space-1); font: var(--type-section); color: var(--text-2); }
+.game-plan-group-form { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+.game-plan-group-form__actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.game-plan-mini { display: inline-flex; gap: 2px; }
+.game-plan-mini i { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; font: 800 11px/1 var(--font-ui); font-style: normal; color: var(--text-3); background: var(--surface-0); border: 1.5px solid var(--rule); border-radius: var(--radius); }
+.game-plan-mini i.done { color: var(--invert-fg); background: var(--invert-bg); border-color: var(--invert-bg); }
+.game-plan-mini i.cur { color: var(--text-1); border-color: var(--text-1); }
+.game-plan-mini i.fail { color: var(--signal-danger); border-color: var(--signal-danger); }
+.game-plan-detail__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3); border-bottom: var(--line-hair) dashed var(--rule); flex: none; }
+.game-plan-detail__title { flex: 1; min-width: 0; }
+.game-plan-detail__name { font: var(--type-sign); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-plan-detail__sub { font: var(--type-label); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-plan-group-mark { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; flex: none; border: var(--line-emphasis) solid var(--text-1); border-radius: var(--radius); }
+.game-plan-detail__scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); }
+.game-plan-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: var(--line-hair) solid var(--edge); border-radius: var(--radius); flex: none; }
+.game-plan-step { padding: var(--space-2) 10px; min-width: 0; border-left: var(--line-hair) solid var(--rule); }
+.game-plan-step:first-child { border-left: 0; }
+.game-plan-step__k { display: flex; align-items: center; gap: 6px; font: var(--type-section); color: var(--text-2); }
+.game-plan-step__n { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; border: 1.5px solid currentColor; border-radius: var(--radius); }
+.game-plan-step__v { margin-top: 4px; font: 800 15px/20px var(--font-ui); overflow-wrap: anywhere; }
+.game-plan-step__d { margin-top: 2px; font: var(--type-label); font-weight: 600; color: var(--text-2); overflow-wrap: anywhere; }
+.game-plan-step.is-done .game-plan-step__n { color: var(--invert-fg); background: var(--invert-bg); border-color: var(--invert-bg); }
+.game-plan-step.is-cur { background: var(--surface-1); box-shadow: inset 0 -3px 0 var(--text-1); }
+.game-plan-step.is-cur .game-plan-step__k { color: var(--text-1); }
+.game-plan-step.is-fail .game-plan-step__k, .game-plan-step.is-fail .game-plan-step__v { color: var(--signal-danger); }
+.game-plan-step.is-locked .game-plan-step__k, .game-plan-step.is-locked .game-plan-step__v { color: var(--text-3); }
+.game-plan-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: var(--line-hair) solid var(--rule); border-bottom: var(--line-hair) solid var(--rule); flex: none; }
+.game-plan-kpi { padding: 6px 10px; border-left: var(--line-hair) solid var(--rule); min-width: 0; }
+.game-plan-kpi:first-child { border-left: 0; padding-left: 0; }
+.game-plan-kpi__l { font: var(--type-label); color: var(--text-2); }
+.game-plan-kpi__m { font: var(--type-metric); overflow-wrap: anywhere; }
+.is-minus { color: var(--signal-ok); }
+.game-plan-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); flex: none; }
+.game-plan-sect { flex: none; }
+.game-plan-sect h3 { margin: 0; padding-bottom: var(--space-1); font: var(--type-section); color: var(--text-2); border-bottom: var(--line-hair) solid var(--rule); }
+.game-plan-row-line { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); min-height: 28px; font: var(--type-body); font-size: 13px; border-bottom: var(--line-hair) solid var(--surface-2); }
+.game-plan-row-line span:last-child { font-weight: 800; text-align: right; }
+.game-plan-row-line.is-total { border-bottom: 0; border-top: 1.5px solid var(--text-1); }
+.game-plan-hint { display: flex; align-items: flex-start; gap: var(--space-2); font: var(--type-body); font-size: 13px; line-height: 18px; color: var(--text-2); flex: none; }
+.game-plan-hint__ic { width: 18px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; font: 800 11px/1 var(--font-ui); border-radius: var(--radius); }
+.game-plan-hint--caution .game-plan-hint__ic { background: var(--signal-caution); color: var(--text-1); }
+.game-plan-hint--caution b { color: var(--signal-caution-text); }
+.game-plan-hint--danger { color: var(--text-1); }
+.game-plan-hint--danger .game-plan-hint__ic { border: 1.5px solid var(--signal-danger); color: var(--signal-danger); }
+.game-plan-actbar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: var(--line-emphasis) solid var(--text-1); background: var(--surface-0); }
+.game-plan-actbar__why { flex: 1 1 160px; min-width: 0; font: var(--type-label); color: var(--text-2); }
+.game-plan-actbar__buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-left: auto; }
+.game-plan-actbar .dg-btn { height: 48px; }
+.game-plan-cost { margin-left: var(--space-2); padding-left: 10px; border-left: var(--line-hair) solid currentColor; font-weight: 700; }
+.game-plan-prog { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); flex: none; }
+.game-plan-prog__l { display: flex; justify-content: space-between; font: var(--type-section); color: var(--text-2); }
+.game-plan-prog__bar { height: 8px; margin-top: var(--space-1); background: var(--surface-2); border-radius: var(--radius); overflow: hidden; }
+.game-plan-prog__bar b { display: block; height: 100%; background: var(--text-1); }
+.game-plan-table-wrap { overflow-x: auto; flex: none; }
+.game-plan-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.game-plan-table th { padding: var(--space-1) 6px; text-align: left; font: var(--type-section); color: var(--text-2); border-bottom: var(--line-hair) solid var(--rule); }
+.game-plan-table td { height: 44px; padding: 0 6px; white-space: nowrap; font-weight: 600; border-bottom: var(--line-hair) solid var(--surface-2); }
+.game-plan-table .num { text-align: right; font-weight: 800; }
+.game-plan-table .is-fail { color: var(--signal-danger); }
+.game-plan-table .is-total td { font-weight: 800; border-bottom: 0; }
+.game-plan-table__open { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); padding: 0; font: inherit; color: var(--text-1); background: none; border: 0; cursor: pointer; }
+.game-plan-menu { position: absolute; top: 56px; right: var(--space-2); z-index: 3; width: min(320px, calc(100% - 16px)); max-height: calc(100% - 64px); overflow-y: auto; display: grid; gap: var(--space-2); background: var(--surface-0); border: var(--line-hair) solid var(--edge); border-radius: var(--radius); box-shadow: var(--overlay-shadow); }
+.game-plan-menu--more { padding: var(--space-3); }
+.game-plan-menu--move { width: min(240px, calc(100% - 16px)); gap: 0; }
+.game-plan-menu--move .game-plan-group-form { padding: var(--space-3); }
+.game-plan-menu__label { padding: var(--space-2) var(--space-3) var(--space-1); font: var(--type-section); color: var(--text-2); }
+.game-plan-menu__item { display: flex; justify-content: space-between; align-items: center; width: 100%; height: var(--touch-min); padding: 0 var(--space-3); font: 700 14px/20px var(--font-ui); text-align: left; color: var(--text-1); background: transparent; border: 0; border-top: var(--line-hair) solid var(--surface-2); border-radius: 0; cursor: pointer; }
+.game-plan-menu__item:hover { background: var(--surface-1); }
+.game-plan-menu__item[aria-current="true"] { background: var(--surface-2); }
+.game-plan-menu__item--sep { border-top-color: var(--rule); }
+.game-plan-menu__actions { display: flex; justify-content: space-between; gap: var(--space-2); }
 .game-plan-asset { display: flex; align-items: center; flex-wrap: wrap; gap: 2px var(--space-2); min-height: var(--touch-min); padding: 4px 0; border-top: var(--line-hair) solid var(--rule); }
 .game-plan-asset:first-child { border-top: 0; }
 .game-plan-asset__main { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 180px; min-width: 0; }
@@ -526,44 +616,23 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
   content: ""; position: absolute; left: 6px; top: 0; width: 2px; height: 14px;
   background: var(--text-1); box-shadow: 0 0 0 1px var(--surface-0);
 }
-.game-plan-compare-item { display: grid; gap: var(--space-1); }
-.game-plan-compare-item__group { grid-template-columns: auto 1fr; align-items: center; }
-.game-plan-group { display: grid; gap: var(--space-1); padding: var(--space-2); border: var(--line-hair) dashed var(--text-3); border-radius: var(--radius); }
-.game-plan-group__head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
-.game-plan-group__toggle { flex: 1 1 200px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); min-height: var(--touch-min); padding: 0; text-align: left; font: var(--type-body); color: var(--text-1); background: none; border: 0; cursor: pointer; }
-.game-plan-group__mark { width: 16px; text-align: center; font-weight: 800; }
-.game-plan-group__actions { display: flex; gap: var(--space-1); margin-left: auto; }
-.game-plan-group__items { display: grid; gap: var(--space-1); padding-left: var(--space-3); }
-.game-plan-group__label { margin: var(--space-1) 0 0; font: var(--type-label); font-weight: 600; color: var(--text-2); }
-.game-plan-group-form { display: grid; gap: var(--space-2); }
-.game-plan-group-form__actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
-.game-plan-compare {
-  display: grid;
-  gap: 2px;
-  width: 100%;
-  min-height: var(--touch-min);
-  padding: var(--space-2);
-  justify-content: stretch;
-  text-align: left;
-  font: var(--type-body);
-  color: var(--text-1);
-  background: var(--surface-0);
-  border: var(--line-hair) dashed var(--text-3);
-  border-radius: var(--radius);
-  cursor: pointer;
+/* 좁은 화면(세로): 목록과 상세를 한 번에 하나씩, 전체 폭으로 보여 준다. */
+@media (max-width: 759px) {
+  .game-planning .dg-dialog { width: 100%; height: 100%; }
+  .game-planning__layout { grid-template-columns: minmax(0, 1fr); }
+  .game-planning__list { border-right: 0; }
+  .dg-planning[data-plan-view="list"] .game-planning__detail { display: none; }
+  .dg-planning[data-plan-view="detail"] .game-planning__list { display: none; }
+  .dg-planning[data-plan-view="detail"] .game-planning__back { display: inline-flex; }
+  .dg-planning[data-plan-view="detail"] .dg-mode-mark, .dg-planning[data-plan-view="detail"] .dg-panel__title { display: none; }
+  .game-plan-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .game-plan-kpi:nth-child(3) { padding-left: 0; border-left: 0; border-top: var(--line-hair) solid var(--rule); }
+  .game-plan-kpi:nth-child(4) { border-top: var(--line-hair) solid var(--rule); }
+  .game-plan-cols { grid-template-columns: minmax(0, 1fr); }
+  .game-plan-step { padding: 6px; }
+  .game-plan-step__v { font-size: 14px; }
+  .game-plan-menu { right: 0; left: 0; margin: 0 auto; }
 }
-.game-plan-compare[aria-pressed="true"] { background: var(--invert-bg); color: var(--invert-fg); border-style: solid; border-color: var(--invert-bg); }
-.game-plan-compare small { font: var(--type-label); font-weight: 600; opacity: .8; }
-.game-plan-compare__head { display: flex; align-items: center; gap: var(--space-2); }
-.game-plan-compare__head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.game-plan-compare__metrics { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); font: var(--type-label); }
-.game-plan-compare__metrics b { font-variant-numeric: tabular-nums; }
-/* 넓은 가로 화면에서는 편집과 비교를 나란히 둔다. 좁으면 비교가 아래로 내려간다. */
-@media (min-width: 760px) {
-  .game-planning__body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
-  .game-planning__compare { position: sticky; top: 0; border-left: var(--line-hair) dashed var(--rule); border-bottom: 0; }
-}
-
 /* ===== 기획안 건설 전환 ===== */
 .game-conversion { z-index: 2000; }
 .game-conversion .dg-dialog { width: min(560px, 100%); display: flex; flex-direction: column; max-height: 100%; }

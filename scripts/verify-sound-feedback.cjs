@@ -66,10 +66,15 @@ async function verify(width, height) {
     await page.locator("#constructionPreviewPanel").waitFor({ state: "visible" });
     await click("#confirmConstructionButton", cue.plan, { single: true });
     await click("#planOverviewButton", cue.select);
+    // 좁은 화면은 목록에서 기획안을 골라야 상세가 열린다.
+    if (await page.locator("[data-plan-id]").first().isVisible()) await page.locator("[data-plan-id]").first().click();
+    await click('[data-plan-detail="more"]', cue.select);
     await click("#duplicatePlanButton", cue.plan, { single: true });
+    await click('[data-plan-detail="more"]', cue.select);
     await click("#deletePlanButton", cue.select);
     await click("#decisionConfirmButton", cue.demolish, { single: true });
-    await click("#convertPlanButton", cue.select);
+    if (await page.locator("[data-plan-id]").first().isVisible()) await page.locator("[data-plan-id]").first().click();
+    await click('[data-plan-procedure="convert"]', cue.select);
     await click("#confirmPlanConversionButton", cue.build, { single: true });
     await click("#closePlanningButton", cue.select, { single: true });
     await mode("construction", { rate: 1.15, duration: 0.415 });

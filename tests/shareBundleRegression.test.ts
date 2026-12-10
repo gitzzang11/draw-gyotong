@@ -35,7 +35,7 @@ function applicationContext(names: string[], globals: Record<string, unknown> = 
     baseConstructionDaysPerKm: 95, stationConstructionCost, transferConstructionCost, filterValidPlanConnections,
     copyConstructionPlan, validateSharedGameBundle, maxShareFileBytes, shareImportInProgress: false,
     createId: (prefix: string) => `${prefix}-new-${++sequence}`,
-    renderPlanningDialog: noop, requestUpdate: noop, schematicDiagramUnit: 64,
+    planUi: { selectedGroupId: null }, renderPlanningDialog: noop, requestUpdate: noop, schematicDiagramUnit: 64,
     // 노선도 화면은 지연 로딩이라 main.ts가 로더의 현재 인스턴스를 본다.
     diagramDialogLoader: { current: { render: noop, shareImportFile: () => null, clearShareImportSelection: noop } },
     requestStateSave: noop, pushHistory: noop, showToast: noop,
