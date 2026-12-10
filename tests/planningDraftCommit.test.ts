@@ -49,7 +49,7 @@ function planningApplication(save: () => Promise<void>) {
     routePlanningController: { session: null },
     constructionState,
     networkState: { routes: [] as unknown[] },
-    metaState: { patch: noop },
+    metaState: { patch: noop, current: { cityId: "gwangju" } },
     document: { body: { classList: { add: noop, remove: noop, toggle: noop } } },
     constructionPreviewPanel: null,
     mapLayers: { clear: noop },
@@ -62,6 +62,8 @@ function planningApplication(save: () => Promise<void>) {
     createId: (prefix: string) => `${prefix}-${++sequence}`,
     cloneState: () => structuredClone({ plans: constructionState.plans }),
     getActivePlan: () => constructionState.plans[0],
+    planForDraft: () => constructionState.plans[0],
+    activePlanId: "plan",
     updatePlan: (id: string, update: (value: ConstructionPlan) => ConstructionPlan) => {
       constructionState.plans = constructionState.plans.map((value) => value.id === id ? update(value) : value);
     },
@@ -78,7 +80,7 @@ function planningApplication(save: () => Promise<void>) {
     estimatePlannedTransferEffect: () => 10,
     flushStateSave: save,
   });
-  const names = ["confirmConstructionDraft", "submitConstructionDraft", "confirmPlanningDraft"];
+  const names = ["confirmConstructionDraft", "submitConstructionDraft", "confirmPlanningDraft", "nextPlannedRouteName", "cityPlans"];
   runInContext(
     ts.transpileModule(names.map((name) => declarations.get(name)).filter(Boolean).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     context,
@@ -119,6 +121,6 @@ describe("planning draft confirmation", () => {
     await app.context.confirmConstructionDraft();
     app.context.constructionDraft = planningDraft("draft-2");
     await app.context.confirmConstructionDraft();
-    expect(app.routeNames()).toEqual(["광주 3호선", "계획 노선 2"]);
+    expect(app.routeNames()).toEqual(["광주 3호선", "계획 노선 1"]);
   });
 });

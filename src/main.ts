@@ -21,6 +21,7 @@ import { attachBottomSheetResize } from "./ui/bottomSheetResize.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
+import { isDefaultPlanName, planLineKeys, splitPlanByLine, summarizePlanLine } from "./domain/planLines.ts";
 import { overlappingPlanRoots } from "./domain/planOverlap.ts";
 import { previewPlanRouteCounts } from "./domain/planRouteCountPreview.ts";
 import { SubmissionGuard } from "./domain/submissionGuard.ts";
@@ -1576,6 +1577,7 @@ routeSettingsTargetList?.addEventListener("click", (event) => {
   const kind = button?.dataset.extendTargetKind;
   const id = button?.dataset.extendTargetId;
   if (!id || (kind !== "actual" && kind !== "planned")) return;
+  if (kind === "planned") activatePlanOfPlannedRoute(id);
   setExtendTarget({ kind, id });
 });
 const routeSettingsEditFields = byId("routeSettingsEditFields");
@@ -3029,6 +3031,65 @@ function planLineKey(routeId: string, plan: ConstructionPlan) {
   return `${root.kind}:${root.id}`;
 }
 
+/** 기획안을 나누는 노선 묶음 열쇠: 운영 노선 지선은 그 운영 노선과 한 묶음 */
+function planGroupKey(route: PlannedRoute, plan: ConstructionPlan) {
+  if (route.actualBranch) return `actual:${route.actualBranch.routeId}`;
+  return planLineKey(route.id, plan);
+}
+
+/** 기획안이 담은 노선의 이름(운영 노선의 연장·지선이면 운영 노선 이름) */
+function planLineName(plan: ConstructionPlan) {
+  const key = planLineKeys(plan, planGroupKey)[0];
+  if (!key) return null;
+  const id = key.slice(key.indexOf(":") + 1);
+  if (key.startsWith("actual:")) return networkState.routes.find((route) => route.id === id)?.name ?? null;
+  return plan.routes.find((route) => route.id === id)?.name ?? null;
+}
+
+/** 새 계획 노선 기본 이름: 기획안이 노선마다 나뉘므로 도시의 모든 기획안에서 쓰지 않은 번호를 고른다. */
+function nextPlannedRouteName() {
+  const used = new Set(cityPlans().flatMap((plan) => plan.routes.map((route) => route.name)));
+  let index = 1;
+  while (used.has(`계획 노선 ${index}`)) index += 1;
+  return `계획 노선 ${index}`;
+}
+
+function cityPlans() {
+  return constructionState.plans.filter((plan) => plan.cityId === metaState.current.cityId);
+}
+
+function findPlanOfPlannedRoute(routeId: string) {
+  return cityPlans().find((plan) => plan.routes.some((route) => route.id === routeId));
+}
+
+/** 다른 기획안의 계획 노선을 고르면 그 노선의 기획안으로 바꾼다. */
+function activatePlanOfPlannedRoute(routeId: string) {
+  const plan = findPlanOfPlannedRoute(routeId);
+  if (!plan || plan.id === activePlanId) return;
+  activePlanId = plan.id;
+  if (activePlanSelect) activePlanSelect.value = plan.id;
+  requestUpdate("blueprint-preview");
+}
+
+/**
+ * 노선 묶음(lineKey)이 들어갈 기획안: 이미 그 노선을 담은 기획안, 없으면 비어 있는 지금 기획안, 그것도 없으면 새 기획안.
+ * 새로 만든 기획안은 이름을 노선명으로 자동으로 맞춘다.
+ */
+function planForLine(lineKey: string | null) {
+  if (lineKey) {
+    const existing = cityPlans().find((plan) => plan.routes.some((route) => planGroupKey(route, plan) === lineKey));
+    if (existing) return existing;
+  }
+  const active = getActivePlan(false);
+  if (active && active.routes.length === 0 && (active.connections ?? []).length === 0) {
+    if (isDefaultPlanName(active.name) && !active.autoName) updatePlan(active.id, (item) => ({ ...item, autoName: true }));
+    return constructionState.plans.find((plan) => plan.id === active.id)!;
+  }
+  const plan = createPlanRecord(undefined, true);
+  constructionState.replacePlans([...constructionState.plans, plan]);
+  return plan;
+}
+
 /** 기획안의 연장 조각마다 "동쪽 2/3" 같은 방향·순서 이름(같은 노선 묶음끼리 센다) */
 function planExtensionLabels(plan: ConstructionPlan) {
   const groups = new Map<string, PlannedRoute[]>();
@@ -3137,11 +3198,11 @@ function renderExtendTargetList() {
   list.hidden = activeTool !== "extend";
   if (list.hidden) return;
   // 연장 조각은 따로 줄을 만들지 않고 뿌리 노선 줄에 "계획 연장 n구간"으로 묶는다.
-  const planned = (getActivePlan(false)?.routes ?? []).filter((route) => {
+  const planned = cityPlans().flatMap((plan) => plan.routes.filter((route) => {
     if (route.coordinates.length < 2) return false;
-    const root = normalizeExtendTarget({ kind: "planned", id: route.id });
+    const root = normalizeExtendTarget({ kind: "planned", id: route.id }, plan);
     return root.kind === "planned" && root.id === route.id;
-  });
+  }));
   const actual = networkState.routes.filter((route) => route.coordinates.length >= 2);
   const item = (route: Pick<RouteLine, "id" | "name" | "color">, kind: "actual" | "planned") => {
     const selected = extendTarget?.kind === kind && extendTarget.id === route.id;
@@ -3162,10 +3223,15 @@ function findExtendTargetAtPoint(point: L.Point, pointerType: string): { kind: "
   const planned = plannedSnap && plannedSnap.distancePx <= threshold ? plannedSnap : null;
   if (actual && planned) {
     const actualDistance = nearestScreenPathDistance(point, actual.coordinates);
-    return actualDistance <= planned.distancePx ? { kind: "actual", id: actual.id } : { kind: "planned", id: planned.route.id };
+    if (actualDistance <= planned.distancePx) return { kind: "actual", id: actual.id };
+    activatePlanOfPlannedRoute(planned.route.id);
+    return { kind: "planned", id: planned.route.id };
   }
   if (actual) return { kind: "actual", id: actual.id };
-  if (planned) return { kind: "planned", id: planned.route.id };
+  if (planned) {
+    activatePlanOfPlannedRoute(planned.route.id);
+    return { kind: "planned", id: planned.route.id };
+  }
   return null;
 }
 
@@ -3704,6 +3770,7 @@ function beginToolPointer(event: PointerEvent) {
       (!actualSnapForBranch || actualSnapForBranch.distancePx > 34 || plannedSnap.distancePx <= actualSnapForBranch.distancePx),
     );
     if (usePlannedBranch && plannedSnap) {
+      activatePlanOfPlannedRoute(plannedSnap.route.id);
       activePlanningBranch = { routeId: plannedSnap.route.id, junction: map.latLngToContainerPoint(plannedSnap.latLng), junctionLatLng: plannedSnap.latLng, color: plannedSnap.route.color };
       selectedColor = plannedSnap.route.color;
       showRouteSettingsTarget(plannedSnap.route, "planned");
@@ -7199,10 +7266,11 @@ function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-function createPlanRecord(name = `계획 ${constructionState.plans.length + 1}`): ConstructionPlan {
+function createPlanRecord(name = `계획 ${constructionState.plans.length + 1}`, autoName = false): ConstructionPlan {
   return {
     id: createId("plan"),
     name,
+    autoName,
     cityId: metaState.current.cityId,
     routes: [],
     stations: [],
@@ -7222,8 +7290,8 @@ function createPlanRecord(name = `계획 ${constructionState.plans.length + 1}`)
   };
 }
 
-function normalizePlans(source: ConstructionPlan[]) {
-  return source
+function normalizePlans(source: ConstructionPlan[], projects: readonly ConstructionProject[] = constructionState.projects) {
+  const normalized = source
     .filter((plan) => plan && plan.id && plan.cityId)
     .map((plan) =>
       recalculatePlan({
@@ -7243,6 +7311,11 @@ function normalizePlans(source: ConstructionPlan[]) {
         routePlanningDrafts: plan.routePlanningDrafts ?? [],
       }),
     );
+  // 기획안은 노선 하나당 하나: 예전 세이브에서 여러 노선이 섞인 기획안은 착공 전이면 노선별로 나눈다.
+  const projectPlanIds = new Set(projects.map((project) => project.sourcePlanId).filter(Boolean));
+  return normalized
+    .flatMap((plan) => splitPlanByLine(plan, { lineKeyOf: planGroupKey, createId, locked: projectPlanIds.has(plan.id) }))
+    .map((plan) => recalculatePlan({ ...plan, autoName: plan.autoName ?? isDefaultPlanName(plan.name) }));
 }
 
 function getActivePlan(createIfMissing = true) {
@@ -7307,6 +7380,10 @@ function getFleetsServingRoute(routeId: string, fleetSource = operationsState.fl
  * 요약 수치가 실제 목록과 어긋나지 않게 한다.
  */
 function recalculatePlan(plan: ConstructionPlan): ConstructionPlan {
+  if (plan.autoName) {
+    const lineName = planLineName(plan);
+    if (lineName && lineName !== plan.name) plan = { ...plan, name: lineName };
+  }
   if (plan.connections) plan = { ...plan, connections: filterValidPlanConnections(plan.routes, plan.connections) };
   const remainingRouteCost = plan.routes.reduce(
     (sum, route) => sum + route.segments.filter((segment) => !route.completedSegmentIds.includes(segment.id)).reduce((segmentSum, segment) => segmentSum + segment.constructionCost, 0),
@@ -7387,8 +7464,9 @@ async function confirmPlanningDraft(draft: ConstructionDraft) {
   const before = cloneState();
   const continuingTool = activeTool;
   try {
-    const plan = getActivePlan(true);
+    const plan = planForDraft(draft);
     if (!plan) throw new Error("Active plan missing");
+    activePlanId = plan.id;
     if (draft.kind === "depot") {
       const polygon = draft.polygon;
       if (!polygon) throw new Error("Planned depot polygon missing");
@@ -7491,7 +7569,7 @@ async function confirmPlanningDraft(draft: ConstructionDraft) {
           draftRouteName ||
           plan.routes.find((item) => item.id === plannedReplacementId)?.name ||
           extensionTarget?.name ||
-          `계획 노선 ${plan.routes.length + 1}`,
+          nextPlannedRouteName(),
         color: extensionTarget?.color ?? existingPlannedRoute?.color ?? selectedColor,
         trainType: extensionTarget?.trainType ?? existingPlannedRoute?.trainType ?? draftRouteTrainType,
         coordinates: draft.points.map((point) => [roundCoord(point.lat), roundCoord(point.lng)]),
@@ -7550,6 +7628,22 @@ async function confirmPlanningDraft(draft: ConstructionDraft) {
     showError("계획 저장 중 문제가 발생해 변경을 되돌렸습니다.");
     console.error(error);
   }
+}
+
+/**
+ * 확정하는 설계가 들어갈 기획안(노선 하나당 기획안 하나).
+ * 계획 노선을 고치거나 잇는 설계는 그 노선의 기획안, 운영 노선의 연장·지선은 그 운영 노선의 기획안,
+ * 새 노선은 새 기획안(지금 기획안이 비어 있으면 그것), 차량기지는 붙은 계획 노선의 기획안에 넣는다.
+ */
+function planForDraft(draft: ConstructionDraft) {
+  const plannedRouteId = draft.kind === "depot"
+    ? draft.connectedPlannedRouteIds?.[0]
+    : draft.planningBranch?.routeId ?? draft.plannedRouteExtension?.routeId ?? (draft.kind === "extension" ? undefined : replacingPlannedRouteId ?? undefined);
+  const owner = plannedRouteId ? findPlanOfPlannedRoute(plannedRouteId) : undefined;
+  if (owner) return owner;
+  if (draft.kind === "depot") return getActivePlan(true);
+  const actualId = draft.branch?.routeId ?? draft.plannedExtension?.routeId;
+  return planForLine(actualId ? `actual:${actualId}` : null);
 }
 
 function resumePlanningTool(tool: ToolMode) {
@@ -7673,6 +7767,8 @@ function saveActivePlanMetadata() {
   updatePlan(plan.id, (item) => ({
     ...item,
     name: planNameInput?.value.trim() || item.name,
+    // 이름을 직접 바꾸면 그 뒤로는 노선명으로 자동으로 바꾸지 않는다.
+    autoName: item.autoName && (planNameInput?.value.trim() || item.name) === item.name,
     status: (planStatusSelect?.value as PlanStatus) || item.status,
     priority: (planPrioritySelect?.value as PlanPriority) || item.priority,
     notes: planNotesInput?.value.trim() ?? item.notes,
@@ -7696,7 +7792,36 @@ function closePlanningDialog() {
   if (planningDialog) planningDialog.hidden = true;
 }
 
+/** 운영 노선 이름을 바꿨을 때처럼 기획안을 다시 계산하지 않은 경우에도 자동 이름을 노선명에 맞춘다. */
+function syncAutoPlanNames() {
+  let changed = false;
+  const plans = constructionState.plans.map((plan) => {
+    const lineName = plan.autoName ? planLineName(plan) : null;
+    if (!lineName || lineName === plan.name) return plan;
+    changed = true;
+    return { ...plan, name: lineName };
+  });
+  if (changed) constructionState.replacePlans(plans);
+}
+
+/** 기획안 노선 정보: 차종·종류·길이·역 수 */
+function planLineInfo(plan: ConstructionPlan) {
+  const summary = summarizePlanLine(plan, (route) => trainCatalog[route.trainType ? normalizeTrainType(route.trainType) : routeTrainType(networkState.routes.find((item) => item.id === route.rootLineId))].label);
+  const lines = planLineKeys(plan, planGroupKey).length;
+  const length = summary.remainingKm > 0 && summary.remainingKm < summary.totalKm - 0.005
+    ? `${summary.totalKm.toFixed(1)}km (남은 ${summary.remainingKm.toFixed(1)}km)`
+    : `${summary.totalKm.toFixed(1)}km`;
+  return {
+    type: summary.trainTypes.join(" · ") || "미정",
+    kind: (lines > 1 ? `노선 ${lines}개 · ` : "") + (summary.kinds.join(" · ") || "미정"),
+    length,
+    short: plan.routes.length === 0 ? "노선 없음" : `${summary.trainTypes.join("·")} · ${summary.kinds.join("·")} · ${summary.totalKm.toFixed(1)}km`,
+    stationCount: summary.stationCount,
+  };
+}
+
 function renderPlanningDialog() {
+  syncAutoPlanNames();
   const cityPlans = constructionState.plans.filter((plan) => plan.cityId === metaState.current.cityId);
   if (!activePlanId || !cityPlans.some((plan) => plan.id === activePlanId)) activePlanId = cityPlans[0]?.id ?? null;
   if (activePlanSelect) {
@@ -7720,8 +7845,13 @@ function renderPlanningDialog() {
   if (planStatusSelect) planStatusSelect.value = plan.status;
   if (planPrioritySelect) planPrioritySelect.value = plan.priority;
   setEditableValue(planNotesInput, plan.notes);
+  const lineInfo = planLineInfo(plan);
   if (planSummary)
     planSummary.innerHTML = metricRowsHtml([
+      { label: "차종", value: lineInfo.type },
+      { label: "노선 종류", value: lineInfo.kind },
+      { label: "노선 길이", value: lineInfo.length },
+      { label: "계획 역", value: `${lineInfo.stationCount}개` },
       { label: "예상 총비용", value: formatCost(plan.expectedTotalCost) },
       { label: "남은 건설비", value: formatCost(plan.remainingCost) },
       { label: "예상 수요", value: `${plan.expectedDemand.toLocaleString("ko-KR")}명` },
@@ -7886,7 +8016,7 @@ function renderPlanComparison() {
     .map(
       (plan) => `<button type="button" class="game-plan-compare" aria-pressed="${plan.id === activePlanId}" data-plan-id="${plan.id}">
         <span class="game-plan-compare__head"><strong>${escapeHtml(plan.name)}</strong><span class="dg-tag ${planStatusTagClass(plan.status)}">${statusLabels[plan.status]}</span></span>
-        <small>우선순위 ${formatPriority(plan.priority)} · ${planRouteCountLabel(plan)} · 역 ${plan.stations.length} · 기지 ${plan.depots.length} · 환승 ${plan.transfers.length}</small>
+        <small>${escapeHtml(planLineInfo(plan).short)} · 우선순위 ${formatPriority(plan.priority)} · ${planLineKeys(plan, planGroupKey).length > 1 ? `${planRouteCountLabel(plan)} · ` : ""}역 ${plan.stations.length} · 기지 ${plan.depots.length} · 환승 ${plan.transfers.length}</small>
         <span class="game-plan-compare__metrics"><span>비용 <b>${formatCost(plan.expectedTotalCost)}</b></span><span>수요 <b>${plan.expectedDemand.toLocaleString("ko-KR")}</b></span><span>수익 <b>${formatCost(plan.expectedRevenue)}/년</b></span><span>공기 <b>${plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정"}</b></span></span>
       </button>`,
     )
@@ -7920,10 +8050,13 @@ function formatPriority(priority: PlanPriority) {
 }
 
 function createPlannedStationAt(point: L.Point) {
-  const plan = getActivePlan(true);
-  if (!plan) return;
-  const plannedSnap = findNearestPlannedRoutePoint(point, plan);
+  // 계획 노선 위의 역은 그 노선의 기획안에, 운영 노선 위의 역은 지금 기획안에 넣는다.
+  const plannedSnap = findNearestPlannedRoutePoint(point);
   const actualSnap = findNearestRoutePoint(point);
+  const usePlanned = Boolean(plannedSnap && (!actualSnap || plannedSnap.distancePx <= actualSnap.distancePx));
+  const plan = usePlanned && plannedSnap ? plannedSnap.plan : getActivePlan(true);
+  if (!plan) return;
+  if (plan.id !== activePlanId) activatePlanOfPlannedRoute(plannedSnap!.route.id);
   const best =
     plannedSnap && (!actualSnap || plannedSnap.distancePx <= actualSnap.distancePx)
       ? { latLng: plannedSnap.latLng, plannedRouteIds: [plannedSnap.route.id], actualRouteIds: [] as string[], distancePx: plannedSnap.distancePx }
@@ -8092,17 +8225,18 @@ function renderExtensionEndpointHandle(point: LatLng, color: string) {
   L.circleMarker(point, { radius: 5, color, weight: 2, fillColor: color, fillOpacity: 1, interactive: false, pane: "mapGuidePane" }).addTo(selectionLayer);
 }
 
-function findNearestPlannedRoutePoint(point: L.Point, plan = getActivePlan(false)) {
-  if (!plan) return null;
-  let best: { route: PlannedRoute; latLng: LatLng; distancePx: number; coordinateIndex: number } | null = null;
-  for (const route of plan.routes) {
+/** 가장 가까운 계획 노선 지점. 기획안을 주지 않으면 이 도시의 모든 기획안(노선마다 하나)에서 찾는다. */
+function findNearestPlannedRoutePoint(point: L.Point, onlyPlan?: ConstructionPlan | null) {
+  const plans = onlyPlan === undefined ? cityPlans() : onlyPlan ? [onlyPlan] : [];
+  let best: { plan: ConstructionPlan; route: PlannedRoute; latLng: LatLng; distancePx: number; coordinateIndex: number } | null = null;
+  for (const plan of plans) for (const route of plan.routes) {
     for (let index = 1; index < route.coordinates.length; index += 1) {
       const start = map.latLngToContainerPoint(L.latLng(...route.coordinates[index - 1]));
       const end = map.latLngToContainerPoint(L.latLng(...route.coordinates[index]));
       const projected = projectPointOnSegment(point, start, end);
       const distancePx = point.distanceTo(projected.point);
       const coordinateIndex = projected.point.distanceTo(start) <= projected.point.distanceTo(end) ? index - 1 : index;
-      if (!best || distancePx < best.distancePx) best = { route, latLng: map.containerPointToLatLng(projected.point), distancePx, coordinateIndex };
+      if (!best || distancePx < best.distancePx) best = { plan, route, latLng: map.containerPointToLatLng(projected.point), distancePx, coordinateIndex };
     }
   }
   return best;
@@ -13948,17 +14082,18 @@ function selectDeletePoint(point: L.Point) {
 }
 
 function selectPlannedRouteForErase(point: L.Point) {
-  const plan = getActivePlan(false);
-  if (!plan) {
+  if (cityPlans().every((item) => item.routes.length === 0)) {
     showToast("지울 계획 노선이 없습니다.");
     return;
   }
-  const snap = findNearestPlannedRoutePoint(point, plan);
+  // 첫 지점은 모든 기획안에서 찾고(그 노선의 기획안으로 바꿈), 두 번째 지점은 같은 기획안에서 찾는다.
+  const snap = plannedDeleteAnchor ? findNearestPlannedRoutePoint(point, getActivePlan(false)) : findNearestPlannedRoutePoint(point);
   if (!snap || snap.distancePx > 28) {
     setText(facilityReadout, "지울 범위의 시작점 또는 끝점을 점선 계획 노선에서 터치하세요");
     return;
   }
   if (!plannedDeleteAnchor) {
+    activatePlanOfPlannedRoute(snap.route.id);
     plannedDeleteAnchor = { routeId: snap.route.id, coordinateIndex: snap.coordinateIndex };
     renderDeleteGuide();
     setText(facilityReadout, "같은 계획 노선에서 지울 범위의 반대쪽 지점을 터치하세요");
@@ -13974,7 +14109,7 @@ function selectPlannedRouteForErase(point: L.Point) {
     setText(facilityReadout, "조금 더 떨어진 두 지점을 선택하세요");
     return;
   }
-  openPlannedRouteEraseRange(plan, snap.route, startIndex, endIndex);
+  openPlannedRouteEraseRange(snap.plan, snap.route, startIndex, endIndex);
   plannedDeleteAnchor = null;
   renderDeleteGuide();
 }
@@ -15975,7 +16110,7 @@ function applyState(state: SaveState) {
   demandState.demandZones = state.demandZones ?? [];
   demandState.stationDemandStates = state.stationDemandStates ?? [];
   demandRuntimeCache.invalidate();
-  constructionState.replacePlans(normalizePlans(state.plans ?? []));
+  constructionState.replacePlans(normalizePlans(state.plans ?? [], state.constructionProjects ?? []));
   const failedRestoredConnections = constructionState.plans.flatMap((plan) => plan.connections ?? []).filter((connection) => connection.status === "failed" && Boolean(connection.failureReason));
   if (failedRestoredConnections.length > 0) {
     console.error("[integrity] connection blueprints were preserved but not replayed because their completed runtime result was missing.", failedRestoredConnections);

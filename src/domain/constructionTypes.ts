@@ -74,6 +74,8 @@ export interface ManualTransferEndpoint {
 export interface ConstructionPlan {
   id: string;
   name: string;
+  /** 참이면 이름을 노선명으로 자동으로 맞춘다(사용자가 이름을 바꾸면 거짓). */
+  autoName?: boolean;
   cityId: "seoul" | "busan" | "daejeon" | "gwangju";
   routes: PlannedRoute[];
   stations: PlannedStation[];
