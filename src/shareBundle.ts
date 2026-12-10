@@ -85,7 +85,7 @@ const snap = object({
   lineId: optional(id), branchId: optional(id), endpoint, screenPoint, coordinate: geoPoint, label: text(),
 });
 const plan = object({
-  id, name: text(), cityId: choice("seoul", "busan", "daejeon", "gwangju"), routes: array(route),
+  id, name: text(), autoName: optional(boolean), groupId: optional(id), cityId: choice("seoul", "busan", "daejeon", "gwangju"), routes: array(route),
   stations: array(object({ id, name: text(), position: coordinate, plannedRouteIds: ids, actualRouteIds: ids, expectedDemand: number(), completed: boolean, actualStationId: optional(id) })),
   depots: array(object({ id, name: text(), polygon: array(coordinate, 100000, 3), connectedPlannedRouteIds: ids, connectedActualRouteIds: ids, expectedCost: number(), constructionDays: number(), capacity: number(), completed: boolean, actualDepotId: optional(id) })),
   transfers: array(object({ id, stationIds: ids, actualStationIds: optional(ids), expectedEffect: number(), completed: boolean })),

@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { ConstructionPlan, PlannedRoute } from "../src/domain/constructionTypes";
 import type { RouteSegment } from "../src/domain/networkTypes";
 import { isDefaultPlanName, splitPlanByLine, summarizePlanLine } from "../src/domain/planLines";
+import type { ConnectionBlueprint } from "../src/routeBlueprints";
+
+function connectionBlueprint(overrides: Partial<ConnectionBlueprint>): ConnectionBlueprint {
+  return {
+    status: "draft", sourceEndpoint: "end", targetEndpoint: "start", estimatedCost: 10, estimatedDuration: 1, createdAt: 0, ...overrides,
+  } as ConnectionBlueprint;
+}
 
 function segment(id: string, lengthKm: number): RouteSegment {
   return { id, fromNodeId: `${id}-a`, toNodeId: `${id}-b`, lengthKm, constructionCost: 10, coordinates: [[0, 0], [0, 1]] } as unknown as RouteSegment;
@@ -63,6 +70,40 @@ describe("기획안 노선별 나누기", () => {
   it("노선이 하나면 그대로 둔다", () => {
     const single = plan({ routes: [route("a"), route("a-ext", { operationKind: "extension", rootLineId: "a" })] });
     expect(splitPlanByLine(single, { lineKeyOf, createId })).toEqual([single]);
+  });
+
+  it("두 노선을 잇는 연결 설계가 있는 기획안은 나누지 않는다", () => {
+    const source = plan({
+      routes: [route("a"), route("b")],
+      connections: [connectionBlueprint({ id: "merge", connectionType: "line-merge", sourceEntityType: "blueprint-endpoint", targetEntityType: "blueprint-endpoint", sourceEntityId: "a", targetEntityId: "b", sourceLineId: "a", targetLineId: "b" })],
+    });
+    expect(splitPlanByLine(source, { lineKeyOf, createId })).toEqual([source]);
+  });
+
+  it("두 노선의 계획역을 잇는 환승이 있는 기획안은 나누지 않는다", () => {
+    const source = plan({
+      routes: [route("a"), route("b")],
+      stations: [
+        { id: "s1", name: "가", position: [0, 0], plannedRouteIds: ["a"], actualRouteIds: [], expectedDemand: 1, completed: false },
+        { id: "s2", name: "나", position: [0, 0], plannedRouteIds: ["b"], actualRouteIds: [], expectedDemand: 1, completed: false },
+      ],
+      transfers: [{ id: "t1", stationIds: ["s1", "s2"], expectedEffect: 1, completed: false }],
+    });
+    expect(splitPlanByLine(source, { lineKeyOf, createId })).toEqual([source]);
+  });
+
+  it("실제 역끼리 잇는 환승 연결은 연결 노선이 있는 기획안 조각에 남는다", () => {
+    const transfer = connectionBlueprint({ id: "transfer", connectionType: "transfer", sourceEntityType: "station", targetEntityType: "station", sourceEntityId: "actual-station-1", targetEntityId: "actual-station-2", sourceLineId: "b", targetLineId: "b" });
+    const source = plan({ routes: [route("a"), route("b")], connections: [transfer] });
+    const [first, second] = splitPlanByLine(source, { lineKeyOf, createId });
+    expect(first.connections).toEqual([]);
+    expect(second.connections?.map((connection) => connection.id)).toEqual(["transfer"]);
+  });
+
+  it("실제 역끼리 잇는 환승 연결이라도 두 노선을 잇으면 나누지 않는다", () => {
+    const transfer = connectionBlueprint({ id: "transfer", connectionType: "transfer", sourceEntityType: "station", targetEntityType: "station", sourceEntityId: "actual-station-1", targetEntityId: "actual-station-2", sourceLineId: "a", targetLineId: "b" });
+    const source = plan({ routes: [route("a"), route("b")], connections: [transfer] });
+    expect(splitPlanByLine(source, { lineKeyOf, createId })).toEqual([source]);
   });
 
   it("기본 이름만 노선명으로 자동으로 바꾼다", () => {

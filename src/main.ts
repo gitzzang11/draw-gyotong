@@ -21,7 +21,8 @@ import { attachBottomSheetResize } from "./ui/bottomSheetResize.ts";
 import { applyMapTheme, normalizeMapTheme, syncThemeColorMeta, type MapTheme } from "./design/theme.ts";
 import { baseCostPerKm, bridgeCostPerCrossing, mountainCostPerKm, stationConstructionCost, transferConstructionCost, tunnelCostPerCrossing } from "./domain/economyConfig.ts";
 import { copyConstructionPlan } from "./domain/planCopy.ts";
-import { isDefaultPlanName, planLineKeys, splitPlanByLine, summarizePlanLine } from "./domain/planLines.ts";
+import { isDefaultPlanName, planLineKeys, summarizePlanLine } from "./domain/planLines.ts";
+import { splitPlanIntoGroup, summarizePlanGroup, ungroupPlans } from "./domain/planGroups.ts";
 import { overlappingPlanRoots } from "./domain/planOverlap.ts";
 import { previewPlanRouteCounts } from "./domain/planRouteCountPreview.ts";
 import { SubmissionGuard } from "./domain/submissionGuard.ts";
@@ -98,7 +99,7 @@ import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanCon
 import { buildTransferGroupMutation } from "./domain/transferMutations.ts";
 import { resolveTransferStationName, transferStationNamesInOrder } from "./domain/transferNaming.ts";
 import { calculateNetworkFinancials as calculateNetworkFinancialsModel } from "./analysis/networkFinancials.ts";
-import type { ConstructionPlan, ConstructionProject, ConstructionProjectKind, ConstructionProjectStatus, ManualTransferEndpoint, PlanPriority, PlanStatus, PlannedDepot, PlannedRoute, PlannedStation } from "./domain/constructionTypes.ts";
+import type { ConstructionPlan, ConstructionPlanGroup, ConstructionProject, ConstructionProjectKind, ConstructionProjectStatus, ManualTransferEndpoint, PlanPriority, PlanStatus, PlannedDepot, PlannedRoute, PlannedStation } from "./domain/constructionTypes.ts";
 import { addStagedPlanSegments } from "./domain/stagedPlanRoute.ts";
 import { calculateDepotCapacity, calculateDepotMaintenance } from "./domain/depotExpansion.ts";
 import { planConversionRegionViolation } from "./domain/planRegionAccess.ts";
@@ -411,6 +412,7 @@ type SaveState = {
   transfers: TransferGroup[];
   depots: Depot[];
   plans?: ConstructionPlan[];
+  planGroups?: ConstructionPlanGroup[];
   diagramState?: MetroDiagramState;
   analysisState?: OperationAnalysisState;
   statisticsState?: StatisticsState;
@@ -1732,6 +1734,7 @@ const planningDialog = byId("planningDialog");
 const closePlanningButton = document.querySelector<HTMLButtonElement>("#closePlanningButton");
 const activePlanSelect = document.querySelector<HTMLSelectElement>("#activePlanSelect");
 const newPlanButton = document.querySelector<HTMLButtonElement>("#newPlanButton");
+const newPlanGroupButton = document.querySelector<HTMLButtonElement>("#newPlanGroupButton");
 const duplicatePlanButton = document.querySelector<HTMLButtonElement>("#duplicatePlanButton");
 const deletePlanButton = document.querySelector<HTMLButtonElement>("#deletePlanButton");
 const planNameInput = document.querySelector<HTMLInputElement>("#planNameInput");
@@ -2125,6 +2128,8 @@ const routePlanningToolChangeController = new RoutePlanningToolChangeController(
 let selectedRouteId: string | null = null;
 let planningMode = false;
 let activePlanId: string | null = null;
+let planGroupEditor: { mode: "create" } | { mode: "rename"; groupId: string } | null = null;
+const collapsedPlanGroupIds = new Set<string>();
 const planConversionsInFlight = new Set<string>();
 const depotExpansionsInFlight = new Set<string>();
 const regionPurchasesInFlight = new Set<string>();
@@ -2610,6 +2615,7 @@ activePlanSelect?.addEventListener("change", () => {
   requestUpdate("blueprint-preview");
 });
 newPlanButton?.addEventListener("click", createNewPlan);
+newPlanGroupButton?.addEventListener("click", openNewPlanGroupEditor);
 duplicatePlanButton?.addEventListener("click", duplicateActivePlan);
 deletePlanButton?.addEventListener("click", deleteActivePlan);
 savePlanButton?.addEventListener("click", saveActivePlanMetadata);
@@ -7257,9 +7263,13 @@ function validateShareBundle(value: unknown): { ok: boolean; bundle?: GameShareB
 }
 
 function cloneImportedPlan(source: ConstructionPlan) {
-  return recalculatePlan(copyConstructionPlan(source, {
-    createId, name: `${source.name} · 가져옴`, cityId: metaState.current.cityId, now: Date.now(),
-  }));
+  // 공유 파일에 실린 groupId는 이 세이브의 큰 기획을 가리키지 않으므로 가져온 기획안은 묶이지 않은 상태로 들어온다.
+  return recalculatePlan({
+    ...copyConstructionPlan(source, {
+      createId, name: `${source.name} · 가져옴`, cityId: metaState.current.cityId, now: Date.now(),
+    }),
+    groupId: undefined,
+  });
 }
 
 function clampNumber(value: number, min: number, max: number) {
@@ -7290,13 +7300,15 @@ function createPlanRecord(name = `계획 ${constructionState.plans.length + 1}`,
   };
 }
 
-function normalizePlans(source: ConstructionPlan[], projects: readonly ConstructionProject[] = constructionState.projects) {
+function normalizePlanState(source: ConstructionPlan[], groupSource: ConstructionPlanGroup[], projects: readonly ConstructionProject[] = constructionState.projects) {
+  const groupIds = new Set(groupSource.map((group) => group.id));
   const normalized = source
     .filter((plan) => plan && plan.id && plan.cityId)
     .map((plan) =>
       recalculatePlan({
         ...createPlanRecord(plan.name || "계획"),
         ...plan,
+        groupId: plan.groupId && groupIds.has(plan.groupId) ? plan.groupId : undefined,
         // 예전 세이브의 이어 연장 조각(부모 경로 포함)은 새 구간만 담는 형태로 바꾼다.
         routes: normalizeExtensionChains((plan.routes ?? []).map((route) => ({
           ...route,
@@ -7313,9 +7325,15 @@ function normalizePlans(source: ConstructionPlan[], projects: readonly Construct
     );
   // 기획안은 노선 하나당 하나: 예전 세이브에서 여러 노선이 섞인 기획안은 착공 전이면 노선별로 나눈다.
   const projectPlanIds = new Set(projects.map((project) => project.sourcePlanId).filter(Boolean));
-  return normalized
-    .flatMap((plan) => splitPlanByLine(plan, { lineKeyOf: planGroupKey, createId, locked: projectPlanIds.has(plan.id) }))
+  const planGroups = [...groupSource];
+  const plans = normalized
+    .flatMap((plan) => {
+      const split = splitPlanIntoGroup(plan, { lineKeyOf: planGroupKey, createId, locked: projectPlanIds.has(plan.id) });
+      if (split.group) planGroups.push(split.group);
+      return split.plans;
+    })
     .map((plan) => recalculatePlan({ ...plan, autoName: plan.autoName ?? isDefaultPlanName(plan.name) }));
+  return { plans, planGroups };
 }
 
 function getActivePlan(createIfMissing = true) {
@@ -7808,9 +7826,7 @@ function syncAutoPlanNames() {
 function planLineInfo(plan: ConstructionPlan) {
   const summary = summarizePlanLine(plan, (route) => trainCatalog[route.trainType ? normalizeTrainType(route.trainType) : routeTrainType(networkState.routes.find((item) => item.id === route.rootLineId))].label);
   const lines = planLineKeys(plan, planGroupKey).length;
-  const length = summary.remainingKm > 0 && summary.remainingKm < summary.totalKm - 0.005
-    ? `${summary.totalKm.toFixed(1)}km (남은 ${summary.remainingKm.toFixed(1)}km)`
-    : `${summary.totalKm.toFixed(1)}km`;
+  const length = planLengthLabel(summary.totalKm, summary.remainingKm);
   return {
     type: summary.trainTypes.join(" · ") || "미정",
     kind: (lines > 1 ? `노선 ${lines}개 · ` : "") + (summary.kinds.join(" · ") || "미정"),
@@ -7825,7 +7841,12 @@ function renderPlanningDialog() {
   const cityPlans = constructionState.plans.filter((plan) => plan.cityId === metaState.current.cityId);
   if (!activePlanId || !cityPlans.some((plan) => plan.id === activePlanId)) activePlanId = cityPlans[0]?.id ?? null;
   if (activePlanSelect) {
-    activePlanSelect.innerHTML = cityPlans.map((plan) => `<option value="${plan.id}">${escapeHtml(plan.name)}</option>`).join("");
+    const optionHtml = (plan: ConstructionPlan) => `<option value="${plan.id}">${escapeHtml(plan.name)}</option>`;
+    activePlanSelect.innerHTML = cityPlans.filter((plan) => !plan.groupId).map(optionHtml).join("")
+      + cityPlanGroups().map((group) => {
+        const members = cityPlans.filter((plan) => plan.groupId === group.id);
+        return members.length > 0 ? `<optgroup label="${escapeHtml(group.name)}">${members.map(optionHtml).join("")}</optgroup>` : "";
+      }).join("");
     activePlanSelect.value = activePlanId ?? "";
   }
   const plan = getActivePlan(false);
@@ -7999,6 +8020,70 @@ function handlePlanAssetAction(action: string, assetId: string) {
   playFeedback(action.startsWith("delete-") ? "demolish" : "plan");
 }
 
+/** 노선 길이 표시: 착공 후엔 남은 길이를 덧붙인다 */
+function planLengthLabel(totalKm: number, remainingKm: number) {
+  return remainingKm > 0 && remainingKm < totalKm - 0.005
+    ? `${totalKm.toFixed(1)}km (남은 ${remainingKm.toFixed(1)}km)`
+    : `${totalKm.toFixed(1)}km`;
+}
+
+function cityPlanGroups() {
+  return constructionState.planGroups.filter((group) => group.cityId === metaState.current.cityId);
+}
+
+function openNewPlanGroupEditor() {
+  planGroupEditor = { mode: "create" };
+  renderPlanComparison();
+  planComparisonList?.querySelector<HTMLInputElement>("[data-plan-group-form] input")?.focus();
+}
+
+function createPlanGroup(name: string) {
+  pushHistory();
+  const group: ConstructionPlanGroup = { id: createId("plan-group"), name, cityId: metaState.current.cityId };
+  constructionState.replacePlanGroups([...constructionState.planGroups, group]);
+  planGroupEditor = null;
+  afterPlanGroupChange("plan");
+}
+
+function renamePlanGroup(groupId: string, name: string) {
+  pushHistory();
+  constructionState.replacePlanGroups(constructionState.planGroups.map((group) => group.id === groupId ? { ...group, name } : group));
+  planGroupEditor = null;
+  afterPlanGroupChange("plan");
+}
+
+function movePlanToGroup(planId: string, groupId: string | null) {
+  pushHistory();
+  updatePlan(planId, (plan) => ({ ...plan, groupId: groupId ?? undefined }));
+  afterPlanGroupChange("plan");
+}
+
+function deletePlanGroup(groupId: string) {
+  const group = constructionState.planGroups.find((item) => item.id === groupId);
+  if (!group) return;
+  const memberCount = constructionState.plans.filter((plan) => plan.groupId === groupId).length;
+  openDecisionDialog(
+    `"${group.name}" 큰 기획을 삭제합니다.`,
+    memberCount > 0 ? `안에 든 기획안 ${memberCount}개는 지우지 않고 묶음 없이 남깁니다.` : "비어 있는 큰 기획 묶음만 지웁니다.",
+    "큰 기획 삭제",
+    () => {
+      pushHistory();
+      constructionState.replacePlans(ungroupPlans(constructionState.plans, groupId));
+      constructionState.replacePlanGroups(constructionState.planGroups.filter((item) => item.id !== groupId));
+      collapsedPlanGroupIds.delete(groupId);
+      afterPlanGroupChange("demolish");
+    },
+  );
+}
+
+function afterPlanGroupChange(sound: SoundKind) {
+  redoStack = [];
+  requestStateSave();
+  renderPlanningDialog();
+  requestUpdate("blueprint-preview");
+  playFeedback(sound);
+}
+
 function renderPlanComparison() {
   if (!planComparisonList) return;
   const statusLabels: Record<PlanStatus, string> = {
@@ -8010,23 +8095,93 @@ function renderPlanComparison() {
     completed: "완공",
     "on-hold": "보류",
   };
-  planComparisonList.innerHTML = constructionState.plans
-    .filter((plan) => plan.cityId === metaState.current.cityId)
-    .sort((a, b) => b.expectedDemand - a.expectedDemand)
-    .map(
-      (plan) => `<button type="button" class="game-plan-compare" aria-pressed="${plan.id === activePlanId}" data-plan-id="${plan.id}">
-        <span class="game-plan-compare__head"><strong>${escapeHtml(plan.name)}</strong><span class="dg-tag ${planStatusTagClass(plan.status)}">${statusLabels[plan.status]}</span></span>
-        <small>${escapeHtml(planLineInfo(plan).short)} · 우선순위 ${formatPriority(plan.priority)} · ${planLineKeys(plan, planGroupKey).length > 1 ? `${planRouteCountLabel(plan)} · ` : ""}역 ${plan.stations.length} · 기지 ${plan.depots.length} · 환승 ${plan.transfers.length}</small>
-        <span class="game-plan-compare__metrics"><span>비용 <b>${formatCost(plan.expectedTotalCost)}</b></span><span>수요 <b>${plan.expectedDemand.toLocaleString("ko-KR")}</b></span><span>수익 <b>${formatCost(plan.expectedRevenue)}/년</b></span><span>공기 <b>${plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정"}</b></span></span>
-      </button>`,
-    )
-    .join("");
+  const plans = cityPlans().sort((a, b) => b.expectedDemand - a.expectedDemand);
+  const groups = cityPlanGroups();
+  const planItemHtml = (plan: ConstructionPlan) => `<div class="game-plan-compare-item">
+        <button type="button" class="game-plan-compare" aria-pressed="${plan.id === activePlanId}" data-plan-id="${plan.id}">
+          <span class="game-plan-compare__head"><strong>${escapeHtml(plan.name)}</strong><span class="dg-tag ${planStatusTagClass(plan.status)}">${statusLabels[plan.status]}</span></span>
+          <small>${escapeHtml(planLineInfo(plan).short)} · 우선순위 ${formatPriority(plan.priority)} · ${planLineKeys(plan, planGroupKey).length > 1 ? `${planRouteCountLabel(plan)} · ` : ""}역 ${plan.stations.length} · 기지 ${plan.depots.length} · 환승 ${plan.transfers.length}</small>
+          <span class="game-plan-compare__metrics"><span>비용 <b>${formatCost(plan.expectedTotalCost)}</b></span><span>수요 <b>${plan.expectedDemand.toLocaleString("ko-KR")}</b></span><span>수익 <b>${formatCost(plan.expectedRevenue)}/년</b></span><span>공기 <b>${plan.expectedConstructionDays > 0 ? formatConstructionDuration(plan.expectedConstructionDays) : "미정"}</b></span></span>
+        </button>${groups.length > 0 ? `
+        <label class="dg-field game-plan-compare-item__group"><span class="dg-field__label">큰 기획</span><select class="dg-input" data-plan-group-move="${plan.id}">
+          <option value="">묶음 없음</option>${groups.map((group) => `<option value="${group.id}"${group.id === plan.groupId ? " selected" : ""}>${escapeHtml(group.name)}</option>`).join("")}
+        </select></label>` : ""}
+      </div>`;
+  const planGroupFormHtml = (value: string) => `<form class="game-plan-group-form" data-plan-group-form>
+        <label class="dg-field"><span class="dg-field__label">큰 기획 이름</span><input class="dg-input" name="planGroupName" maxlength="32" autocomplete="off" enterkeyhint="done" placeholder="예: 지하철 2기" value="${escapeHtml(value)}" required /></label>
+        <div class="game-plan-group-form__actions"><button class="dg-btn dg-btn--secondary dg-btn--compact" type="button" data-plan-group-form-cancel>취소</button><button class="dg-btn dg-btn--primary dg-btn--compact" type="submit">저장</button></div>
+      </form>`;
+  const planGroupHtml = (group: ConstructionPlanGroup) => {
+    if (planGroupEditor?.mode === "rename" && planGroupEditor.groupId === group.id) return `<section class="game-plan-group">${planGroupFormHtml(group.name)}</section>`;
+    const members = plans.filter((plan) => plan.groupId === group.id);
+    const summary = summarizePlanGroup(members, planGroupKey);
+    const expanded = !collapsedPlanGroupIds.has(group.id);
+    const items = members.map(planItemHtml).join("") || `<p class="game-inspector__note">묶인 기획안이 없습니다. 기획안의 "큰 기획" 선택에서 이 묶음을 고르세요.</p>`;
+    return `<section class="game-plan-group" aria-label="${escapeHtml(group.name)}">
+        <div class="game-plan-group__head">
+          <button type="button" class="game-plan-group__toggle" aria-expanded="${expanded}" data-plan-group-toggle="${group.id}">
+            <span class="game-plan-group__mark" aria-hidden="true">${expanded ? "▾" : "▸"}</span>
+            <strong>${escapeHtml(group.name)}</strong>
+            <span class="game-plan-compare__metrics"><span>노선 <b>${summary.lineCount}</b></span><span>길이 <b>${planLengthLabel(summary.totalKm, summary.remainingKm)}</b></span><span>역 <b>${summary.stationCount}</b></span><span>예상 비용 <b>${formatCost(summary.expectedTotalCost)}</b></span></span>
+          </button>
+          <div class="game-plan-group__actions">
+            <button class="dg-btn dg-btn--quiet dg-btn--compact" type="button" data-plan-group-action="rename" data-plan-group-id="${group.id}" aria-label="${escapeHtml(group.name)} 이름 바꾸기">이름</button>
+            <button class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button" data-plan-group-action="delete" data-plan-group-id="${group.id}" aria-label="${escapeHtml(group.name)} 큰 기획 삭제">삭제</button>
+          </div>
+        </div>
+        ${expanded ? `<div class="game-plan-group__items">${items}</div>` : ""}
+      </section>`;
+  };
+  const ungrouped = plans.filter((plan) => !plan.groupId);
+  planComparisonList.innerHTML = (planGroupEditor?.mode === "create" ? planGroupFormHtml("") : "")
+    + groups.map(planGroupHtml).join("")
+    + (groups.length > 0 && ungrouped.length > 0 ? `<p class="game-plan-group__label">묶이지 않은 기획</p>` : "")
+    + ungrouped.map(planItemHtml).join("");
   planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-id]").forEach((button) => {
     button.addEventListener("click", () => {
       activePlanId = button.dataset.planId ?? null;
       renderPlanningDialog();
       requestUpdate("blueprint-preview");
     });
+  });
+  planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const groupId = button.dataset.planGroupToggle ?? "";
+      if (collapsedPlanGroupIds.has(groupId)) collapsedPlanGroupIds.delete(groupId);
+      else collapsedPlanGroupIds.add(groupId);
+      renderPlanComparison();
+    });
+  });
+  planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const groupId = button.dataset.planGroupId ?? "";
+      if (button.dataset.planGroupAction === "delete") {
+        deletePlanGroup(groupId);
+        return;
+      }
+      planGroupEditor = { mode: "rename", groupId };
+      renderPlanComparison();
+      planComparisonList.querySelector<HTMLInputElement>("[data-plan-group-form] input")?.focus();
+    });
+  });
+  planComparisonList.querySelectorAll<HTMLFormElement>("[data-plan-group-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = form.querySelector<HTMLInputElement>("input")?.value.trim() ?? "";
+      if (!name) return;
+      const editor = planGroupEditor;
+      if (editor?.mode === "rename") renamePlanGroup(editor.groupId, name);
+      else createPlanGroup(name);
+    });
+  });
+  planComparisonList.querySelectorAll<HTMLButtonElement>("[data-plan-group-form-cancel]").forEach((button) => {
+    button.addEventListener("click", () => {
+      planGroupEditor = null;
+      renderPlanComparison();
+    });
+  });
+  planComparisonList.querySelectorAll<HTMLSelectElement>("[data-plan-group-move]").forEach((select) => {
+    select.addEventListener("change", () => movePlanToGroup(select.dataset.planGroupMove ?? "", select.value || null));
   });
 }
 
@@ -16046,6 +16201,7 @@ function cloneState(): SaveState {
     network.transfers,
     network.depots,
     constructionState.plans,
+    constructionState.planGroups,
     diagramStateOwner.current,
     analysisStateOwner.current,
     financeState.statistics,
@@ -16110,7 +16266,9 @@ function applyState(state: SaveState) {
   demandState.demandZones = state.demandZones ?? [];
   demandState.stationDemandStates = state.stationDemandStates ?? [];
   demandRuntimeCache.invalidate();
-  constructionState.replacePlans(normalizePlans(state.plans ?? [], state.constructionProjects ?? []));
+  const planState = normalizePlanState(state.plans ?? [], state.planGroups ?? [], state.constructionProjects ?? []);
+  constructionState.replacePlanGroups(planState.planGroups);
+  constructionState.replacePlans(planState.plans);
   const failedRestoredConnections = constructionState.plans.flatMap((plan) => plan.connections ?? []).filter((connection) => connection.status === "failed" && Boolean(connection.failureReason));
   if (failedRestoredConnections.length > 0) {
     console.error("[integrity] connection blueprints were preserved but not replayed because their completed runtime result was missing.", failedRestoredConnections);

@@ -1,3 +1,4 @@
+import type { ConnectionBlueprint } from "../routeBlueprints.ts";
 import type { ConstructionPlan, PlannedRoute } from "./constructionTypes.ts";
 
 /**
@@ -20,6 +21,7 @@ export function planLineKeys(plan: ConstructionPlan, lineKeyOf: PlanLineKeyOf) {
  * 여러 노선이 섞인 기획안을 노선마다 하나로 나눈다.
  * 이미 착공했거나(완공 구간·공사가 가리키는 기획안) 진행 중인 연결 설계가 있으면 공사 기록이 어긋나지 않게 그대로 둔다.
  * 첫 노선은 원래 기획안 id를 이어받고, 역·기지·환승·연결은 붙은 노선의 기획안으로 따라간다.
+ * 두 노선을 잇는 연결·환승이 있으면 한 기획안에서 떼어 낼 수 없으므로 나누지 않는다.
  */
 export function splitPlanByLine(
   plan: ConstructionPlan,
@@ -31,8 +33,19 @@ export function splitPlanByLine(
   if ((plan.connections ?? []).some((connection) => connection.status !== "draft" && connection.status !== "approved")) return [plan];
   const keyOfRoute = new Map(plan.routes.map((route) => [route.id, options.lineKeyOf(route, plan)]));
   const firstKey = keys[0];
-  const routeKey = (ids: readonly string[] | undefined) => ids?.map((id) => keyOfRoute.get(id)).find(Boolean) ?? firstKey;
-  const stationKey = new Map(plan.stations.map((station) => [station.id, routeKey(station.plannedRouteIds)]));
+  const keyOfPlannedIds = (ids: readonly string[] | undefined) => ids?.map((id) => keyOfRoute.get(id)).find(Boolean);
+  const keyOfLine = (lineId: string | undefined) => lineId
+    ? keyOfRoute.get(lineId) ?? keys.find((key) => key.slice(key.indexOf(":") + 1) === lineId)
+    : undefined;
+  const stationOwnKey = new Map(plan.stations.map((station) => [station.id, keyOfPlannedIds(station.plannedRouteIds)]));
+  const connectionKeys = (connection: ConnectionBlueprint) => [
+    keyOfRoute.get(connection.sourceEntityId) ?? stationOwnKey.get(connection.sourceEntityId) ?? keyOfLine(connection.sourceLineId),
+    keyOfRoute.get(connection.targetEntityId) ?? stationOwnKey.get(connection.targetEntityId) ?? keyOfLine(connection.targetLineId),
+  ];
+  const spansLines = (ends: Array<string | undefined>) => new Set(ends.filter(Boolean)).size > 1;
+  if ((plan.connections ?? []).some((connection) => spansLines(connectionKeys(connection)))) return [plan];
+  if (plan.transfers.some((transfer) => spansLines(transfer.stationIds.map((id) => stationOwnKey.get(id))))) return [plan];
+  const stationKey = new Map(plan.stations.map((station) => [station.id, keyOfPlannedIds(station.plannedRouteIds) ?? firstKey]));
   const autoName = plan.autoName ?? isDefaultPlanName(plan.name);
   return keys.map((key, index) => ({
     ...plan,
@@ -42,9 +55,9 @@ export function splitPlanByLine(
     notes: index === 0 ? plan.notes : "",
     routes: plan.routes.filter((route) => keyOfRoute.get(route.id) === key),
     stations: plan.stations.filter((station) => stationKey.get(station.id) === key),
-    depots: plan.depots.filter((depot) => routeKey(depot.connectedPlannedRouteIds) === key),
+    depots: plan.depots.filter((depot) => (keyOfPlannedIds(depot.connectedPlannedRouteIds) ?? firstKey) === key),
     transfers: plan.transfers.filter((transfer) => (transfer.stationIds.map((id) => stationKey.get(id)).find(Boolean) ?? firstKey) === key),
-    connections: (plan.connections ?? []).filter((connection) => routeKey([connection.sourceEntityId, connection.targetEntityId]) === key),
+    connections: (plan.connections ?? []).filter((connection) => (connectionKeys(connection).find(Boolean) ?? firstKey) === key),
     junctions: index === 0 ? plan.junctions : [],
     routePlanningDrafts: index === 0 ? plan.routePlanningDrafts : [],
   }));
@@ -63,8 +76,8 @@ export interface PlanLineSummary {
 
 const kindLabels: Record<NonNullable<PlannedRoute["operationKind"]>, string> = { "new-line": "신설", extension: "연장", branch: "지선" };
 
-/** 기획안 노선 정보(차종·종류·길이·역 수) */
-export function summarizePlanLine(plan: ConstructionPlan, trainLabel: (route: PlannedRoute) => string): PlanLineSummary {
+/** 기획안 노선의 전체 길이와 아직 짓지 않은 길이(km) */
+export function planRouteLengths(plan: ConstructionPlan) {
   let totalKm = 0;
   let remainingKm = 0;
   for (const route of plan.routes) {
@@ -73,6 +86,12 @@ export function summarizePlanLine(plan: ConstructionPlan, trainLabel: (route: Pl
       if (!route.completedSegmentIds.includes(segment.id)) remainingKm += segment.lengthKm;
     }
   }
+  return { totalKm, remainingKm };
+}
+
+/** 기획안 노선 정보(차종·종류·길이·역 수) */
+export function summarizePlanLine(plan: ConstructionPlan, trainLabel: (route: PlannedRoute) => string): PlanLineSummary {
+  const { totalKm, remainingKm } = planRouteLengths(plan);
   return {
     trainTypes: [...new Set(plan.routes.map(trainLabel))],
     kinds: [...new Set(plan.routes.map((route) => kindLabels[route.operationKind ?? "new-line"]))],

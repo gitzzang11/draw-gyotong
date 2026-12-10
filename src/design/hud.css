@@ -506,7 +506,7 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
 .game-planning { z-index: 2000; }
 .game-planning .dg-dialog { width: min(820px, 100%); display: flex; flex-direction: column; max-height: 100%; }
 .game-planning__picker { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: var(--space-2); }
-.game-planning__picker-actions { display: flex; gap: var(--space-2); }
+.game-planning__picker-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .game-planning__fields { display: grid; gap: var(--space-2); }
 .game-planning__notes { min-height: 64px; resize: vertical; }
 .game-planning__save { justify-self: end; }
@@ -526,6 +526,17 @@ body[data-mode-banner="low"] .game-notice-stack { top: calc(var(--hud-top) + var
   content: ""; position: absolute; left: 6px; top: 0; width: 2px; height: 14px;
   background: var(--text-1); box-shadow: 0 0 0 1px var(--surface-0);
 }
+.game-plan-compare-item { display: grid; gap: var(--space-1); }
+.game-plan-compare-item__group { grid-template-columns: auto 1fr; align-items: center; }
+.game-plan-group { display: grid; gap: var(--space-1); padding: var(--space-2); border: var(--line-hair) dashed var(--text-3); border-radius: var(--radius); }
+.game-plan-group__head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.game-plan-group__toggle { flex: 1 1 200px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); min-height: var(--touch-min); padding: 0; text-align: left; font: var(--type-body); color: var(--text-1); background: none; border: 0; cursor: pointer; }
+.game-plan-group__mark { width: 16px; text-align: center; font-weight: 800; }
+.game-plan-group__actions { display: flex; gap: var(--space-1); margin-left: auto; }
+.game-plan-group__items { display: grid; gap: var(--space-1); padding-left: var(--space-3); }
+.game-plan-group__label { margin: var(--space-1) 0 0; font: var(--type-label); font-weight: 600; color: var(--text-2); }
+.game-plan-group-form { display: grid; gap: var(--space-2); }
+.game-plan-group-form__actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .game-plan-compare {
   display: grid;
   gap: 2px;

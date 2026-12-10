@@ -754,6 +754,7 @@ export function getGameShellHtml() {
               <div class="game-planning__picker-actions" role="group" aria-label="기획안 관리">
                 <button id="newPlanButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">새 기획안</button>
                 <button id="duplicatePlanButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">복제</button>
+                <button id="newPlanGroupButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">큰 기획 추가</button>
               </div>
             </section>
             <section class="dg-panel__section">

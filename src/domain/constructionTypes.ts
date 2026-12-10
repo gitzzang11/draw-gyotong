@@ -71,11 +71,20 @@ export interface ManualTransferEndpoint {
   id: string;
 }
 
+/** 큰 기획(작은 기획안 묶음, 예: "지하철 2기") */
+export interface ConstructionPlanGroup {
+  id: string;
+  name: string;
+  cityId: ConstructionPlan["cityId"];
+}
+
 export interface ConstructionPlan {
   id: string;
   name: string;
   /** 참이면 이름을 노선명으로 자동으로 맞춘다(사용자가 이름을 바꾸면 거짓). */
   autoName?: boolean;
+  /** 담긴 큰 기획 id(없으면 묶이지 않은 기획) */
+  groupId?: string;
   cityId: "seoul" | "busan" | "daejeon" | "gwangju";
   routes: PlannedRoute[];
   stations: PlannedStation[];

@@ -144,6 +144,14 @@ describe("shared bundle validation", () => {
   it("accepts the valid reference fixture", () => {
     expect(applicationContext(["validateShareBundle"]).validateShareBundle(bundle()).ok).toBe(true);
   });
+  it("accepts the plan fields the share export writes (auto name, big plan id)", () => {
+    const value = bundle();
+    Object.assign(value.routeDesign.plans[0], { autoName: true, groupId: "plan-group-subway-2" });
+    expect(applicationContext(["validateShareBundle"]).validateShareBundle(value).ok).toBe(true);
+
+    Object.assign(value.routeDesign.plans[0], { unknownPlanField: true });
+    expect(applicationContext(["validateShareBundle"]).validateShareBundle(value).ok).toBe(false);
+  });
   it("accepts planned-route fields the game writes (train type, extension geometry, branch kind)", () => {
     const value = bundle();
     const route = value.routeDesign.plans[0].routes[0] as Record<string, unknown>;

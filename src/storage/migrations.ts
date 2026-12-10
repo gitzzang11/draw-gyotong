@@ -162,6 +162,7 @@ export function migrateSaveStateRecord<T>(input: unknown, options: SaveMigration
       };
     }),
     plans: migratePlansWithStableIds(source.plans, slotId),
+    planGroups: migratePlanGroups(source.planGroups),
     analysisState,
     statisticsState: normalizeStatisticsState(source.statisticsState),
     constructionProjects: arrayValue(source.constructionProjects).map((value, index) => {
@@ -333,6 +334,14 @@ function migrateVersion3To4(source: AnyRecord): AnyRecord {
       };
     }),
   };
+}
+
+/** 큰 기획은 schema 7에 선택 항목으로 들어왔다. 없는 예전 세이브는 묶음 없이 시작한다. */
+function migratePlanGroups(value: unknown) {
+  return arrayValue(value)
+    .map(asRecord)
+    .filter((group) => typeof group.id === "string" && group.id.length > 0 && typeof group.cityId === "string")
+    .map((group) => ({ id: group.id as string, name: stringValue(group.name, "큰 기획"), cityId: group.cityId as string }));
 }
 
 function migratePlansWithStableIds(value: unknown, slotId: string) {
