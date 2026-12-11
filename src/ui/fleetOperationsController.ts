@@ -12,7 +12,7 @@ import { calculateDepotCapacity, calculateDepotMaintenance, getDepotExpansionQuo
 import type { EconomyState } from "../domain/financeStateTypes.ts";
 import type { Depot, RouteLine } from "../domain/networkTypes.ts";
 import type { NetworkState } from "../domain/networkState.ts";
-import { replaceExpressConfigForRoute } from "../domain/operationsMutations.ts";
+import { replaceExpressConfigForRoute, replaceOperatingService } from "../domain/operationsMutations.ts";
 import type { ExpressConfig, OperationsState, TrainFleet } from "../domain/operationsState.ts";
 import {
   checkAllocation,
@@ -35,7 +35,7 @@ import type { UpdateDomain, UpdateReason } from "../updateScheduler.ts";
 import type { SoundKind } from "../audio/soundFeedback.ts";
 import type { DepotPanel, DepotPanelView } from "./depotPanel.ts";
 import { formatCost, formatSignedCost } from "./displayFormatters.ts";
-import { escapeHtml } from "./inspectorMarkup.ts";
+import { autoServiceName, deriveServiceKind, renderStopStrip, renderStopVerticalList, type StripStation } from "./serviceManagement.ts";
 import { renderCurveSvg, setsFromChartRatio, type CurvePoint } from "./trainAllocationChart.ts";
 import type { TrainPanel, TrainPanelHandlers, TrainPanelPreset, TrainPanelRow, TrainPanelView } from "./trainPanel.ts";
 
@@ -79,6 +79,9 @@ export type FleetOperationsDependencies<TSnapshot> = {
     getDepotId: () => string | null;
     setDepotId: (depotId: string | null) => void;
     getEditingServiceId: () => string | null;
+    setEditingServiceId: (serviceId: string | null) => void;
+    setServiceId: (serviceId: string | null) => void;
+    clearFleetSelection: () => void;
     getSelectedRouteId: () => string | null;
   };
   /** 게임 계산·규칙 */
@@ -93,6 +96,8 @@ export type FleetOperationsDependencies<TSnapshot> = {
     getForecastVersion: () => string;
     getExpressConfig: (routeId: string) => ExpressConfig;
     getPathOption: () => OperatingServicePathOption | undefined;
+    /** 역의 하루 승하차(세로 정차 패턴 줄에 보인다) */
+    getStationBoardings: (stationId: string) => number;
   };
   /** 패널·DOM·지도 표시 */
   ui: {
@@ -108,6 +113,8 @@ export type FleetOperationsDependencies<TSnapshot> = {
     isStopMapEditActive: () => boolean;
     renderStopMapOverlay: (service?: OperatingService, changedStationId?: string) => void;
     renderStopMapEditChrome: (stopIds: string[]) => void;
+    /** 계통을 저장한 뒤 목록·편집기·지도 표시를 저장된 계통으로 다시 맞춘다 */
+    afterServiceSaved: (service: OperatingService) => void;
     setTool: (tool: FleetTool) => void;
     getActiveTool: () => string;
     updateExpressButton: () => void;
@@ -137,6 +144,10 @@ export type FleetOperationsDependencies<TSnapshot> = {
     createId: (prefix: string) => string;
   };
 };
+
+function roundCoordinate(value: number) {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
 
 function clampInteger(value: number, min: number, max: number) {
   if (!Number.isFinite(value)) return min;
@@ -183,6 +194,10 @@ type AllocationCache = { key: string; evaluations: Map<number, AllocationEvaluat
 export class FleetOperationsController<TSnapshot = unknown> {
   /** 편집 중인 운행 계통의 정차 프리셋(정차역을 하나라도 직접 바꾸면 custom) */
   private preset: StopPreset = "all";
+  /** 편집기의 정차역 초안(기점·종점 포함, 경로 순서) */
+  private draftStops: string[] = [];
+  /** 새 계통의 이름이 「행선지 + 종류」로 자동 채워지는 중인가(사용자가 이름을 고치면 끈다) */
+  private autoName = false;
   private installed = false;
   private draft: AllocationDraft | null = null;
   private cache: AllocationCache = { key: "", evaluations: new Map() };
@@ -197,11 +212,12 @@ export class FleetOperationsController<TSnapshot = unknown> {
   install() {
     if (this.installed) return;
     this.installed = true;
-    this.deps.ui.getServiceStopList()?.addEventListener("change", () => {
-      this.preset = "custom";
-      this.deps.ui.getServiceEditor()?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => button.classList.remove("active"));
-      this.renderStopChoices(this.draftStopIds());
+    this.deps.ui.getServiceStopList()?.addEventListener("click", (event) => {
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-stop-station]");
+      if (target?.dataset.stopStation) this.toggleStop(target.dataset.stopStation);
     });
+    // 이름을 직접 고치면 그 뒤로는 자동 이름이 덮어쓰지 않는다.
+    this.deps.ui.getServiceNameInput()?.addEventListener("input", () => { this.autoName = false; });
     this.deps.ui.getServiceEditor()?.querySelectorAll<HTMLButtonElement>("[data-service-preset]").forEach((button) => {
       button.addEventListener("click", () => this.applyPreset(button.dataset.servicePreset as StopPreset));
     });
@@ -211,37 +227,45 @@ export class FleetOperationsController<TSnapshot = unknown> {
     return this.preset;
   }
 
-  /** 편집기를 열 때 프리셋 버튼만 현재 값에 맞춘다(정차역 목록은 부르는 쪽이 그린다). */
+  /** 편집기를 열 때 프리셋과 이름 규칙을 맞춘다(정차역 목록은 부르는 쪽이 그린다). 새 계통만 이름이 자동으로 채워진다. */
+  beginDraft(preset: StopPreset, isNew: boolean) {
+    this.autoName = isNew;
+    this.selectPreset(preset);
+  }
+
   selectPreset(preset: StopPreset) {
     this.preset = preset;
-    this.deps.ui.getServiceEditor()?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => {
-      button.classList.toggle("active", button.dataset.servicePreset === preset);
-    });
+    this.syncPresetButtons();
   }
 
   /** 게임을 새로 시작할 때처럼 프리셋만 초기화한다. */
   resetPreset() {
     this.preset = "all";
+    this.autoName = false;
+    this.draftStops = [];
   }
 
-  /** 프리셋 버튼을 눌렀을 때: 프리셋을 적용해 정차역 목록을 다시 그린다. */
+  private syncPresetButtons() {
+    this.deps.ui.getServiceEditor()?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => {
+      const on = button.dataset.servicePreset === this.preset;
+      button.classList.toggle("active", on);
+      button.setAttribute("aria-pressed", String(on));
+    });
+  }
+
+  /** 프리셋 버튼을 눌렀을 때: 프리셋을 적용해 정차 패턴을 다시 그린다. 「직접 고름」은 지금 정차역을 그대로 둔다. */
   applyPreset(preset: StopPreset) {
     this.preset = preset;
-    this.deps.ui.getServiceEditor()?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => {
-      button.classList.toggle("active", button.dataset.servicePreset === preset);
-      button.setAttribute("aria-pressed", String(button.dataset.servicePreset === preset));
-    });
-    this.renderStopChoices();
+    this.syncPresetButtons();
+    this.renderStopChoices(preset === "custom" ? this.draftStops : undefined);
   }
 
-  /** 편집기 정차역 목록에서 체크된 역(초안). */
+  /** 편집기의 정차역(초안). */
   draftStopIds(): string[] {
-    return Array.from(this.deps.ui.getServiceStopList()?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])
-      .filter((input) => input.checked)
-      .map((input) => input.value);
+    return [...this.draftStops];
   }
 
-  /** 정차역 목록을 경로의 역 순서로 그리고, 같은 내용을 지도 미리보기에도 넘긴다. */
+  /** 정차 패턴(가로 띠·세로 줄)을 다시 그리고, 이름·지도 미리보기·요약을 같은 정차역으로 맞춘다. */
   renderStopChoices(selectedStopIds?: string[], changedStationId?: string) {
     const stopList = this.deps.ui.getServiceStopList();
     const option = this.deps.rules.getPathOption();
@@ -253,35 +277,59 @@ export class FleetOperationsController<TSnapshot = unknown> {
     const transferIds = new Set(network.transfers.flatMap((transfer) => transfer.stationIds));
     const selectedStops = selectedStopIds ?? applyStopPreset(this.preset, option.stationIds, transferIds);
     const stops = option.stationIds.filter((id, index) => selectedStops.includes(id) || index === 0 || index === option.stationIds.length - 1);
-    stopList.innerHTML = option.stationIds.map((stationId, index) => {
-      const station = network.stations.find((item) => item.id === stationId);
-      const terminal = index === 0 || index === option.stationIds.length - 1;
-      return `<label class="game-check game-stop-item"><input type="checkbox" value="${stationId}" ${stops.includes(stationId) || terminal ? "checked" : ""} ${terminal ? "disabled" : ""}/><span>${escapeHtml(station?.name ?? stationId)}</span><small>${terminal ? "기점·종점 (필수)" : transferIds.has(stationId) ? "환승역" : "통과 가능"}</small></label>`;
-    }).join("");
+    this.draftStops = stops;
+    const stations: StripStation[] = option.stationIds.map((id) => ({ id, name: network.stations.find((item) => item.id === id)?.name ?? id, transfer: transferIds.has(id) }));
+    const stopSet = new Set(stops);
+    const saved = this.deps.state.getOperations().services.find((item) => item.id === this.deps.selection.getEditingServiceId());
+    const changed = new Set(saved && saved.pathOptionId === option.id ? option.stationIds.filter((id) => saved.stopStationIds.includes(id) !== stopSet.has(id)) : []);
+    const color = network.routes.find((item) => item.id === this.deps.selection.getSelectedRouteId())?.color ?? "";
+    const boardings = Object.fromEntries(option.stationIds.map((id) => [id, this.deps.rules.getStationBoardings(id)]));
+    stopList.innerHTML = `<div class="game-stop-strip-wrap">${renderStopStrip(stations, stopSet, changed, color)}</div><div class="game-stop-vlist-wrap">${renderStopVerticalList(stations, stopSet, changed, boardings, color)}</div>`;
+    const nameInput = this.deps.ui.getServiceNameInput();
+    if (this.autoName && nameInput) {
+      nameInput.value = autoServiceName(stations[stations.length - 1].name, deriveServiceKind(option.stationIds, stops));
+    }
     this.deps.ui.renderStopMapEditChrome(stops);
-    const preview: OperatingService = {
-      id: this.deps.selection.getEditingServiceId() ?? "preview",
-      name: this.deps.ui.getServiceNameInput()?.value ?? "preview",
-      ownerRouteId: this.deps.selection.getSelectedRouteId() ?? "",
+    this.deps.ui.renderStopMapOverlay(this.draftService() ?? undefined, changedStationId);
+  }
+
+  /**
+   * 지금 편집기 내용으로 저장하게 될 계통(저장 전 미리보기와 같은 모양). 저장과 같은 경로 좌표를 써서
+   * 「바꾼 뒤」 계산이 저장 결과와 어긋나지 않는다. 새 계통의 id는 저장할 때 새로 정한다.
+   */
+  draftService(stopIds: readonly string[] = this.draftStops): OperatingService | null {
+    const route = this.deps.state.getNetwork().routes.find((item) => item.id === this.deps.selection.getSelectedRouteId());
+    const option = this.deps.rules.getPathOption();
+    if (!route || !option) return null;
+    const last = option.stationIds.length - 1;
+    const existing = this.deps.state.getOperations().services.find((item) => item.id === this.deps.selection.getEditingServiceId());
+    return {
+      id: existing?.id ?? "service-draft",
+      name: this.deps.ui.getServiceNameInput()?.value.trim() || `${route.name} 운행계통`,
+      ownerRouteId: route.id,
       routeIds: option.routeIds,
       branchIds: option.branchIds,
       pathOptionId: option.id,
-      pathCoordinates: option.points.map((point) => [point.lat, point.lng]),
+      pathCoordinates: option.points.map((point) => [roundCoordinate(point.lat), roundCoordinate(point.lng)]),
       stationIds: option.stationIds,
-      stopStationIds: stops,
+      stopStationIds: option.stationIds.filter((id, index) => stopIds.includes(id) || index === 0 || index === last),
       preset: this.preset,
-      createdAt: Date.now(),
+      createdAt: existing?.createdAt ?? Date.now(),
     };
-    this.deps.ui.renderStopMapOverlay(preview, changedStationId);
   }
 
   /** 지도에서 역을 눌러 정차·통과를 바꾼다(기점·종점은 필수 정차역). */
   toggleStopOnMap(stationId: string) {
     if (!this.deps.ui.isStopMapEditActive()) return;
+    this.toggleStop(stationId, true);
+  }
+
+  /** 정차 패턴의 역 하나를 정차↔통과로 바꾼다. 하나라도 직접 바꾸면 프리셋은 「직접 고름」이 된다. */
+  toggleStop(stationId: string, announce = false) {
     const option = this.deps.rules.getPathOption();
     if (!option) return;
     const station = this.deps.state.getNetwork().stations.find((item) => item.id === stationId);
-    const result = toggleOperatingServiceStop(option.stationIds, this.draftStopIds(), stationId);
+    const result = toggleOperatingServiceStop(option.stationIds, this.draftStops, stationId);
     if (result.locked) {
       this.deps.runtime.showToast(`${station?.name ?? "기점·종점"}은 필수 정차역입니다.`);
       this.deps.runtime.playFeedback("select");
@@ -289,11 +337,52 @@ export class FleetOperationsController<TSnapshot = unknown> {
     }
     if (!result.changed) return;
     this.preset = "custom";
-    this.deps.ui.getServiceEditor()?.querySelectorAll<HTMLElement>("[data-service-preset]").forEach((button) => button.classList.remove("active"));
+    this.syncPresetButtons();
     this.renderStopChoices(result.stopStationIds, stationId);
-    const isStop = result.stopStationIds.includes(stationId);
-    this.deps.runtime.showToast(`${station?.name ?? stationId} · ${isStop ? "정차" : "통과"}`);
+    if (announce) {
+      const isStop = result.stopStationIds.includes(stationId);
+      this.deps.runtime.showToast(`${station?.name ?? stationId} · ${isStop ? "정차" : "통과"}`);
+    }
     this.deps.runtime.playFeedback("select");
+  }
+
+  /**
+   * 편집 중인 계통을 저장한다(새 계통이면 만든다). 되돌리기 기록·저장·갱신은 기존과 같다.
+   * allocate가 true면 저장한 계통의 열차 배치 패널을 연다.
+   */
+  saveServiceDraft(options: { allocate?: boolean } = {}): OperatingService | null {
+    const draft = this.draftService();
+    if (!draft || draft.stationIds.length < 2) {
+      this.deps.runtime.showToast("운행 가능한 역이 두 개 이상인 경로를 선택하세요.");
+      return null;
+    }
+    const operations = this.deps.state.getOperations();
+    const isNew = !operations.services.some((item) => item.id === draft.id);
+    const service: OperatingService = { ...draft, id: isNew ? this.deps.runtime.createId("service") : draft.id };
+    this.deps.runtime.pushHistory();
+    operations.services = replaceOperatingService(operations.services, service);
+    this.deps.selection.setServiceId(service.id);
+    this.deps.selection.setEditingServiceId(service.id);
+    this.deps.runtime.clearRedo();
+    this.deps.runtime.requestStateSave("immediate");
+    this.deps.ui.afterServiceSaved(service);
+    this.deps.runtime.requestUpdate("fleet-service", service.ownerRouteId);
+    this.deps.runtime.showToast(`${service.name} 운행계통을 저장했습니다.`);
+    this.deps.runtime.playFeedback("confirm");
+    if (options.allocate) this.showTrainManagerForService(service.id);
+    return service;
+  }
+
+  /** 계통을 골라 열차 배치 패널을 연다. */
+  openTrainManagerForService(serviceId: string) {
+    this.showTrainManagerForService(serviceId);
+    this.deps.runtime.playFeedback("select");
+  }
+
+  private showTrainManagerForService(serviceId: string) {
+    this.deps.selection.setServiceId(serviceId);
+    this.deps.selection.clearFleetSelection();
+    this.openTrainManager();
   }
 
   /** 편성 관리 패널을 열 때: 고르던 목표를 버리고 지금 편성 수에서 시작한다. */

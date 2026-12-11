@@ -4,6 +4,8 @@ export interface PanelRegistration {
   id: string;
   element: HTMLElement;
   content?: HTMLElement | null;
+  /** 이 패널이 닫힐 때마다(다른 패널이 열려 밀려나는 경우 포함) 부른다 */
+  onClose?: () => void;
 }
 
 export interface ActivePanel {
@@ -40,8 +42,10 @@ export class PanelManager {
     if (!kind) return;
     this.listeners.clearScope(this.scope(kind));
     const panel = this.panels.get(kind);
+    const wasOpen = panel !== undefined && !panel.element.hidden;
     if (panel) panel.element.hidden = true;
     if (this.active?.kind === kind) this.active = null;
+    if (wasOpen) panel?.onClose?.();
   }
 
   render(kind: string, entityId: string | null, html: string) {

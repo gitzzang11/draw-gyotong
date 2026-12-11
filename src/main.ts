@@ -101,7 +101,7 @@ import type { Branch, ConstructionMode, Depot, RouteLine, RouteNode, RouteNodeKi
 import { NetworkState } from "./domain/networkState.ts";
 import { ConstructionState } from "./domain/constructionState.ts";
 import { OperationsState, type ExpressConfig, type TrainFleet } from "./domain/operationsState.ts";
-import { removeOperatingService, replaceOperatingService } from "./domain/operationsMutations.ts";
+import { removeOperatingService } from "./domain/operationsMutations.ts";
 import { updateConstructionPlan } from "./domain/constructionMutations.ts";
 import { calculatePlanConversionCost, filterValidPlanConnections, resolvePlanConnectionEndpoint, resolvePlanConnectionRouteId } from "./domain/planConversion.ts";
 import { buildTransferGroupMutation } from "./domain/transferMutations.ts";
@@ -160,11 +160,22 @@ import {
   normalizeServiceStops,
 } from "./simulation/expressService.ts";
 import {
+  applyStopPreset,
   calculateOperatingServiceOperation,
   circularTrainProgress,
   normalizeOperatingService,
   type OperatingService,
 } from "./operatingService.ts";
+import {
+  buildServiceDraftSummary,
+  deriveServiceKind,
+  lineTabOnOpen,
+  renderCompareTable,
+  renderServiceRow,
+  serviceKindLabel,
+  type DraftOperation,
+  type LineTab,
+} from "./ui/serviceManagement.ts";
 import { mergeOdPassengerGroup } from "./simulation/passengerAssignment.ts";
 import { measureTask } from "./dev/performanceMonitor.ts";
 import {
@@ -1832,15 +1843,24 @@ const localServiceToggle = document.querySelector<HTMLInputElement>("#localServi
 const expressServiceToggle = document.querySelector<HTMLInputElement>("#expressServiceToggle");
 const operationPausedToggle = document.querySelector<HTMLInputElement>("#operationPausedToggle");
 const lineManagerSummary = byId("lineManagerSummary");
-const lineManagerTitle = byId("lineManagerTitle");
-const operatingServiceSection = document.querySelector<HTMLDetailsElement>("#operatingServiceSection");
+const lineTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-line-tab]"));
+const lineTabPanels = Array.from(document.querySelectorAll<HTMLElement>("[data-line-tab-panel]"));
 const operatingServiceCount = byId("operatingServiceCount");
+const operatingServiceListView = byId("operatingServiceListView");
 const operatingServiceList = byId("operatingServiceList");
+const operatingServiceListHint = byId("operatingServiceListHint");
 const addOperatingServiceButton = document.querySelector<HTMLButtonElement>("#addOperatingServiceButton");
 const operatingServiceEditor = document.querySelector<HTMLFormElement>("#operatingServiceEditor");
 const operatingServiceEditorTitle = byId("operatingServiceEditorTitle");
+const operatingServiceEditorSub = byId("operatingServiceEditorSub");
+const operatingServiceEditorMark = byId("operatingServiceEditorMark");
+const operatingServiceEditorWhy = byId("operatingServiceEditorWhy");
+const operatingServiceMore = byId("operatingServiceMore");
+const operatingServiceMoreButton = document.querySelector<HTMLButtonElement>("#operatingServiceMoreButton");
+const closeServiceEditorButton = document.querySelector<HTMLButtonElement>("#closeServiceEditorButton");
 const operatingServiceNameInput = document.querySelector<HTMLInputElement>("#operatingServiceNameInput");
-const operatingServicePathSelect = document.querySelector<HTMLSelectElement>("#operatingServicePathSelect");
+const operatingServicePathChoices = byId("operatingServicePathChoices");
+const operatingServiceSummary = byId("operatingServiceSummary");
 const operatingServiceStopList = byId("operatingServiceStopList");
 const editOperatingServiceStopsOnMapButton = document.querySelector<HTMLButtonElement>("#editOperatingServiceStopsOnMapButton");
 const operatingServiceMapEditBar = byId("operatingServiceMapEditBar");
@@ -1849,7 +1869,6 @@ const cancelOperatingServiceMapEditButton = document.querySelector<HTMLButtonEle
 const applyOperatingServiceMapEditButton = document.querySelector<HTMLButtonElement>("#applyOperatingServiceMapEditButton");
 const cancelOperatingServiceButton = document.querySelector<HTMLButtonElement>("#cancelOperatingServiceButton");
 const deleteOperatingServiceButton = document.querySelector<HTMLButtonElement>("#deleteOperatingServiceButton");
-const operatingServiceTrainAction = byId("operatingServiceTrainAction");
 const decisionDialog = byId("decisionDialog");
 const decisionMessage = byId("decisionMessage");
 const decisionWarning = byId("decisionWarning");
@@ -1876,7 +1895,7 @@ if (depotManagerDialog) panelManager.register({ id: "depot", element: depotManag
 const trainInfoCard = byId("trainInfoCard");
 const trainInfoContent = byId("trainInfoContent");
 if (trainInfoCard) panelManager.register({ id: "train-info", element: trainInfoCard, content: trainInfoContent });
-if (rightLineControlCard) panelManager.register({ id: "line", element: rightLineControlCard });
+if (rightLineControlCard) panelManager.register({ id: "line", element: rightLineControlCard, onClose: () => closeOperatingServiceEditor() });
 if (leftRouteWindow) panelManager.register({ id: "route-list", element: leftRouteWindow, content: leftRouteList });
 if (trainManagerDialog) panelManager.register({ id: "train", element: trainManagerDialog, content: trainManagerContent });
 if (statisticsScreen) panelManager.register({ id: "operations", element: statisticsScreen, content: statisticsContent });
@@ -2092,6 +2111,10 @@ let selectedTrainFleetId: string | null = null;
 let selectedTrainSetNumber: number | null = null;
 let selectedOperatingServiceId: string | null = null;
 let editingOperatingServiceId: string | null = null;
+let lineTab: LineTab = "overview";
+let lineTabRouteId: string | null = null;
+/** 편집기에서 고른 운행 경로(분기 방향 포함) */
+let operatingServicePathOptionId = "";
 let operatingServiceMapEditActive = false;
 let operatingServiceMapEditInitialStops: string[] = [];
 let selectedColor = routeColors[0];
@@ -2189,6 +2212,9 @@ const fleetOperations = new FleetOperationsController<SaveState>({
     getDepotId: () => selectedDepotManagerId,
     setDepotId: (depotId) => { selectedDepotManagerId = depotId; },
     getEditingServiceId: () => editingOperatingServiceId,
+    setEditingServiceId: (serviceId) => { editingOperatingServiceId = serviceId; },
+    setServiceId: (serviceId) => { selectedOperatingServiceId = serviceId; },
+    clearFleetSelection: () => { selectedTrainFleetId = null; selectedTrainSetNumber = null; },
     getSelectedRouteId: () => selectedRouteId,
   },
   rules: {
@@ -2206,6 +2232,7 @@ const fleetOperations = new FleetOperationsController<SaveState>({
     getForecastVersion: () => trainAllocationForecastVersion(),
     getExpressConfig: (routeId) => getExpressConfig(routeId),
     getPathOption: () => currentOperatingServicePathOption(),
+    getStationBoardings: (stationId) => stationDailyBoardings(stationId),
   },
   ui: {
     getTrainPanel: () => trainPanel,
@@ -2220,6 +2247,12 @@ const fleetOperations = new FleetOperationsController<SaveState>({
     isStopMapEditActive: () => operatingServiceMapEditActive,
     renderStopMapOverlay: (service, changedStationId) => renderOperatingServiceMapOverlay(service, changedStationId),
     renderStopMapEditChrome: (stopIds) => updateOperatingServiceMapEditChrome(stopIds),
+    afterServiceSaved: (service) => {
+      renderOperatingServiceList(service.ownerRouteId);
+      openOperatingServiceEditor(service.id);
+      renderOperatingServiceMapOverlay(service);
+      operatingServiceNameInput?.blur();
+    },
     setTool: (tool) => setTool(tool),
     getActiveTool: () => activeTool,
     updateExpressButton: () => updateExpressButton(),
@@ -2728,16 +2761,46 @@ cancelLineManagerButton?.addEventListener("click", () => {
   closeLineManager();
   selectRoute(null);
 });
-openTrainManagerFromLineCardButton?.addEventListener("click", openTrainManagerModal);
+openTrainManagerFromLineCardButton?.addEventListener("click", () => {
+  if (!selectedOperatingServiceId || !operationsState.services.some((service) => service.id === selectedOperatingServiceId)) {
+    showToast("먼저 관리할 운행 계통을 선택하세요.");
+    return;
+  }
+  fleetOperations.openTrainManagerForService(selectedOperatingServiceId);
+});
+lineTabButtons.forEach((button) => {
+  button.addEventListener("click", () => setLineTab(button.dataset.lineTab as LineTab));
+  button.addEventListener("keydown", (event) => {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = lineTabButtons[(lineTabButtons.indexOf(button) + step + lineTabButtons.length) % lineTabButtons.length];
+    setLineTab(next.dataset.lineTab as LineTab);
+    next.focus();
+  });
+});
 addOperatingServiceButton?.addEventListener("click", () => openOperatingServiceEditor());
 cancelOperatingServiceButton?.addEventListener("click", closeOperatingServiceEditor);
-operatingServicePathSelect?.addEventListener("change", () => fleetOperations.renderStopChoices());
+closeServiceEditorButton?.addEventListener("click", () => {
+  closeLineManager();
+  selectRoute(null);
+});
+operatingServiceMoreButton?.addEventListener("click", () => setOperatingServiceMoreOpen(operatingServiceMore?.hidden ?? false));
+operatingServiceNameInput?.addEventListener("input", () => setText(operatingServiceEditorTitle, operatingServiceNameInput.value.trim() || "계통 이름"));
+operatingServicePathChoices?.addEventListener("click", (event) => {
+  const choice = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-path-option]");
+  if (!choice || choice.disabled || choice.dataset.pathOption === operatingServicePathOptionId) return;
+  operatingServicePathOptionId = choice.dataset.pathOption ?? "";
+  syncOperatingServicePathChoices();
+  fleetOperations.renderStopChoices();
+  playFeedback("select");
+});
 editOperatingServiceStopsOnMapButton?.addEventListener("click", beginOperatingServiceMapEdit);
 cancelOperatingServiceMapEditButton?.addEventListener("click", cancelOperatingServiceMapEdit);
 applyOperatingServiceMapEditButton?.addEventListener("click", applyOperatingServiceMapEdit);
 operatingServiceEditor?.addEventListener("submit", (event) => {
   event.preventDefault();
-  saveOperatingServiceEditor();
+  fleetOperations.saveServiceDraft({ allocate: editingOperatingServiceId === null });
 });
 operatingServiceList?.addEventListener("click", handleOperatingServiceListClick);
 // 정차역 목록·정차 프리셋 버튼은 편성/운행 컨트롤러가 한 번만 연결한다.
@@ -3635,11 +3698,13 @@ const mapSelectionApplicationController = new MapSelectionApplicationController<
     closeRegionPurchaseSheet();
     activateMapSelection(selection.data as MapSelectionData);
   },
+  // 지도에서 정차역을 고르는 동안 역을 빗맞힌 탭이 노선 선택을 풀면 편집이 닫히며 고른 정차역이 사라진다.
+  isSuspended: () => operatingServiceMapEditActive,
 });
 
 function handleUnifiedMapSelection(point: L.Point, pointerType: string) {
   const result = resolveMapTarget(collectMapHitCandidates(point, pointerType), pointerType, 7, workspaceMode);
-  mapSelectionApplicationController.apply(result);
+  if (!mapSelectionApplicationController.apply(result)) return;
   if (!result.selected && activeTool === "pan" && workspaceMode === "management" && !planningMode && startScreen?.hidden !== false) {
     openRegionPurchaseAt(map.containerPointToLatLng(point));
   }
@@ -9726,6 +9791,8 @@ function resetWorld() {
   closeRegionPurchaseSheet(true);
   cancelActiveDrawing();
   constructionDraft = null;
+  lineTab = "overview";
+  lineTabRouteId = null;
   demolitionReview = null;
   routePlanningController.reset();
   pendingBranchJunction = null;
@@ -11850,9 +11917,18 @@ function calculateRouteStatistics(route: RouteLine) {
   };
 }
 
+function stationRelatedGroups(stationId: string) {
+  return demandState.passengerGroups.filter((group) => group.originStationId === stationId || group.destinationStationId === stationId);
+}
+
+/** 역의 하루 승하차: 역 통계의 「일일 승하차」와 같은 값 */
+function stationDailyBoardings(stationId: string) {
+  return stationRelatedGroups(stationId).reduce((sum, group) => sum + group.activeDemand, 0);
+}
+
 function calculateStationStatistics(station: Station) {
   const stationDemandState = demandState.stationDemandStates.find((state) => state.stationId === station.id);
-  const relatedGroups = demandState.passengerGroups.filter((group) => group.originStationId === station.id || group.destinationStationId === station.id);
+  const relatedGroups = stationRelatedGroups(station.id);
   const boardings = relatedGroups.reduce((sum, group) => sum + group.activeDemand, 0);
   const transferPassengers = relatedGroups.filter((group) => group.routeIds.length > 1).reduce((sum, group) => sum + group.activeDemand, 0);
   const operations = station.connectedRouteIds.map((routeId) => calculateRouteOperation(routeId));
@@ -14026,16 +14102,17 @@ function renderOperatingServiceMapOverlay(service?: OperatingService, changedSta
     if (operatingServiceMapEditActive) {
       marker.on("click", () => fleetOperations.toggleStopOnMap(stationId));
     }
-    if (!stop) continue;
     const stationIndex = service.stationIds.indexOf(stationId);
     const direction = stationIndex % 2 === 0 ? "top" : "bottom";
     marker.bindTooltip(
-      `<span class="operating-service-stop-label-kind">${terminal ? "시·종착" : "정차"}</span><strong>${escapeHtml(station.name)}</strong>`,
+      stop
+        ? `<span class="operating-service-stop-label-kind">${terminal ? "시·종착" : "정차"}</span><strong>${escapeHtml(station.name)}</strong>`
+        : `<span class="operating-service-stop-label-kind">통과</span><strong>${escapeHtml(station.name)}</strong>`,
       {
         permanent: true,
         direction,
-        offset: direction === "top" ? [0, -12] : [0, 12],
-        className: `operating-service-stop-label${terminal ? " terminal" : ""}`,
+        offset: direction === "top" ? [0, stop ? -12 : -8] : [0, stop ? 12 : 8],
+        className: `operating-service-stop-label${terminal ? " terminal" : ""}${stop ? "" : " is-pass"}`,
         interactive: false,
         opacity: 1,
       },
@@ -14043,31 +14120,127 @@ function renderOperatingServiceMapOverlay(service?: OperatingService, changedSta
   }
 }
 
+function setLineTab(tab: LineTab) {
+  lineTab = tab;
+  lineTabButtons.forEach((button) => {
+    const on = button.dataset.lineTab === tab;
+    button.setAttribute("aria-selected", String(on));
+    button.tabIndex = on ? 0 : -1;
+  });
+  lineTabPanels.forEach((panel) => { panel.hidden = panel.dataset.lineTabPanel !== tab; });
+  rightLineControlCard?.setAttribute("data-line-tab", tab);
+}
+
+/** 열차 편성이 없는 계통은 1편성 기준의 왕복 시간만 낸다(같은 게임 규칙). */
+function getServiceDisplayOperation(service: OperatingService, fleetSource = operationsState.fleets): DraftOperation {
+  const operation = getOperatingServiceOperation(service, fleetSource);
+  if (operation.trainSets > 0) return { trainSets: operation.trainSets, roundTripMin: operation.roundTripMin, headwayMin: operation.headwayMin };
+  const route = networkState.routes.find((item) => item.id === service.ownerRouteId);
+  const trainType = routeTrainType(route);
+  const spec = trainCatalog[trainType];
+  const reference = calculateOperatingServiceOperation({
+    serviceId: service.id,
+    routeLengthKm: servicePathLengthKm(service),
+    stopStationIds: service.stopStationIds,
+    fleets: [{ sets: 1, capacityPerSet: spec.capacityPerCar * defaultCars(trainType), speedKph: spec.speedKmh }],
+  });
+  return { trainSets: 0, roundTripMin: reference.roundTripMin, headwayMin: 0 };
+}
+
 function renderOperatingServiceList(routeId: string) {
   const services = operationsState.services.filter((service) => service.ownerRouteId === routeId);
-  setText(operatingServiceCount, `${services.length}개`);
+  setText(operatingServiceCount, String(services.length));
   if (!operatingServiceList) return;
+  if (services.length > 0 && !services.some((service) => service.id === selectedOperatingServiceId)) selectedOperatingServiceId = services[0].id;
+  const color = networkState.routes.find((route) => route.id === routeId)?.color ?? "";
+  const stationName = (id: string | undefined) => networkState.stations.find((station) => station.id === id)?.name ?? "";
   operatingServiceList.innerHTML = services.length === 0
-    ? `<p class="game-inspector__note">등록된 운행 계통이 없습니다. 경로와 정차역을 선택해 첫 계통을 추가하세요.</p>`
+    ? `<p class="game-inspector__note">등록된 운행 계통이 없습니다. 「＋ 계통 추가」로 경로와 정차 패턴을 정해 첫 계통을 만드세요.</p>`
     : services.map((service) => {
-      const operation = getOperatingServiceOperation(service);
-      const routeNames = service.routeIds.map((id) => networkState.routes.find((route) => route.id === id)?.name).filter(Boolean).join(" → ");
-      return `<button type="button" class="game-service-item" data-operating-service-id="${service.id}" aria-pressed="${service.id === selectedOperatingServiceId}">
-        <span class="game-service-item__main"><strong>${escapeHtml(service.name)}</strong><small>${escapeHtml(routeNames)}</small></span>
-        <span class="game-service-item__meta"><b>${operation.trainSets}편성</b><small>${service.stopStationIds.length}개 정차 · ${operation.enabled ? `${operation.headwayMin.toFixed(1)}분` : "열차 없음"}</small></span>
-      </button>`;
+      const operation = getServiceDisplayOperation(service);
+      return renderServiceRow({
+        id: service.id,
+        name: service.name,
+        kind: deriveServiceKind(service.stationIds, service.stopStationIds),
+        color,
+        selected: service.id === selectedOperatingServiceId,
+        sets: operation.trainSets,
+        headwayMin: operation.headwayMin,
+        stopFlags: service.stationIds.map((id) => service.stopStationIds.includes(id)),
+        fromName: stationName(service.stationIds[0]),
+        toName: stationName(service.stationIds[service.stationIds.length - 1]),
+        roundTripMin: operation.roundTripMin,
+      });
     }).join("");
-  if (operatingServiceTrainAction) operatingServiceTrainAction.hidden = !selectedOperatingServiceId;
+  const selected = services.find((service) => service.id === selectedOperatingServiceId);
+  const trainButton = openTrainManagerFromLineCardButton as HTMLButtonElement | null;
+  if (trainButton) {
+    trainButton.disabled = !selected;
+    trainButton.innerHTML = selected
+      ? `<span class="game-svc-actions__label">${escapeHtml(selected.name)} · 열차 배치</span><span class="game-svc-actions__sets">${getOperatingServiceOperation(selected).trainSets}편성</span>`
+      : "열차 배치";
+  }
+  setText(operatingServiceListHint, services.length === 0 ? "계통이 있어야 열차를 배치할 수 있습니다." : "계통을 누르면 정차 패턴을 고칩니다.");
+}
+
+function syncOperatingServicePathChoices() {
+  operatingServicePathChoices?.querySelectorAll<HTMLButtonElement>("[data-path-option]").forEach((choice) => {
+    choice.setAttribute("aria-checked", String(choice.dataset.pathOption === operatingServicePathOptionId));
+  });
+}
+
+function setOperatingServiceMoreOpen(open: boolean) {
+  if (operatingServiceMore) operatingServiceMore.hidden = !open;
+  operatingServiceMoreButton?.setAttribute("aria-expanded", String(open));
 }
 
 function updateOperatingServiceMapEditChrome(stopIds = fleetOperations.draftStopIds()) {
-  const option = currentOperatingServicePathOption();
-  const stopCount = option ? option.stationIds.filter((id) => stopIds.includes(id)).length : 0;
-  setText(operatingServiceMapEditCount, `정차 ${stopCount} · 통과 ${Math.max(0, (option?.stationIds.length ?? 0) - stopCount)}`);
   if (editOperatingServiceStopsOnMapButton) {
     editOperatingServiceStopsOnMapButton.setAttribute("aria-pressed", String(operatingServiceMapEditActive));
-    editOperatingServiceStopsOnMapButton.textContent = operatingServiceMapEditActive ? "⌖ 지도 편집 중" : "⌖ 지도에서 정차역 설정";
+    editOperatingServiceStopsOnMapButton.textContent = operatingServiceMapEditActive ? "지도 편집 중" : "지도에서 고르기";
   }
+  const option = currentOperatingServicePathOption();
+  const draft = fleetOperations.draftService(stopIds);
+  if (!option || !draft) return;
+  const existing = editingOperatingServiceId ? operationsState.services.find((item) => item.id === editingOperatingServiceId) : undefined;
+  const savedStopIds = existing && existing.pathOptionId === option.id ? existing.stopStationIds : undefined;
+  const draftOperation = getServiceDisplayOperation(draft);
+  const transferIds = new Set(networkState.transfers.flatMap((transfer) => transfer.stationIds));
+  const summary = buildServiceDraftSummary({
+    isNew: !existing,
+    stationIds: option.stationIds,
+    stationNames: Object.fromEntries(option.stationIds.map((id) => [id, networkState.stations.find((station) => station.id === id)?.name ?? id])),
+    transferIds,
+    savedStopIds,
+    draftStopIds: draft.stopStationIds,
+    savedOperation: existing ? getServiceDisplayOperation(existing) : undefined,
+    draftOperation,
+    boardings: Object.fromEntries(option.stationIds.map((id) => [id, stationDailyBoardings(id)])),
+    otherServiceStops: operationsState.services.filter((item) => item.id !== existing?.id).map((item) => item.stopStationIds),
+  });
+  setText(operatingServiceMapEditCount, `정차 ${summary.stops} · 통과 ${summary.passes} · ${summary.roundTripLabel}`);
+  if (!existing) setText(operatingServiceEditorTitle, operatingServiceNameInput?.value.trim() || "새 계통");
+  setText(operatingServiceEditorSub, `${networkState.routes.find((route) => route.id === selectedRouteId)?.name ?? ""} 운행 계통 · ${serviceKindLabel[summary.kind]}`);
+  const hints = summary.hints.slice(0, 3).map((hint) => `<p class="game-svc-hint"><i aria-hidden="true">!</i><span>${escapeHtml(hint)}</span></p>`);
+  if (summary.hints.length > 3) hints.push(`<p class="game-svc-hint"><i aria-hidden="true">!</i><span>그 밖에 ${summary.hints.length - 3}건</span></p>`);
+  if (operatingServiceSummary) {
+    operatingServiceSummary.innerHTML = `<div class="game-svc-summary__tables">${renderCompareTable(summary.timing, "운행 시간 비교")}${renderCompareTable(summary.reach, "이용객 영향 비교")}</div>${hints.join("")}`;
+  }
+  const changedNames = summary.changedIds.map((id) => networkState.stations.find((station) => station.id === id)?.name ?? id);
+  setText(
+    operatingServiceEditorWhy,
+    !existing
+      ? `${summary.line}${draftOperation.trainSets === 0 ? " · 열차를 배치해야 운행을 시작합니다." : ""}`
+      : changedNames.length === 0
+        ? "정차 패턴을 바꾸면 소요 시간과 영향이 바로 보입니다."
+        : changedNames.length === 1
+          ? `${changedNames[0]}을(를) ${draft.stopStationIds.includes(summary.changedIds[0]) ? "정차" : "통과"}로 바꿨습니다.`
+          : `${changedNames.length}개 역을 바꿨습니다.`,
+  );
+  const presetCounts = { all: option.stationIds.length, transfer: applyStopPreset("transfer", option.stationIds, transferIds).length, terminal: applyStopPreset("terminal", option.stationIds, transferIds).length };
+  document.querySelectorAll<HTMLElement>("[data-preset-count]").forEach((element) => {
+    element.textContent = `${presetCounts[element.dataset.presetCount as keyof typeof presetCounts]}역 정차`;
+  });
 }
 
 function finishOperatingServiceMapEdit() {
@@ -14075,7 +14248,7 @@ function finishOperatingServiceMapEdit() {
   operatingServiceMapEditInitialStops = [];
   document.body.classList.remove("operating-service-map-editing");
   if (operatingServiceMapEditBar) operatingServiceMapEditBar.hidden = true;
-  if (operatingServicePathSelect) operatingServicePathSelect.disabled = false;
+  setOperatingServicePathChoicesDisabled(false);
   updateOperatingServiceMapEditChrome();
   hudRenderer.update("tool", "지도 탐색");
   setHint(["한 손가락 이동", "핀치 줌"]);
@@ -14098,7 +14271,7 @@ function beginOperatingServiceMapEdit() {
   operatingServiceMapEditInitialStops = fleetOperations.draftStopIds();
   document.body.classList.add("operating-service-map-editing");
   if (operatingServiceMapEditBar) operatingServiceMapEditBar.hidden = false;
-  if (operatingServicePathSelect) operatingServicePathSelect.disabled = true;
+  setOperatingServicePathChoicesDisabled(true);
   updateOperatingServiceMapEditChrome(operatingServiceMapEditInitialStops);
   hudRenderer.update("tool", `${operatingServiceNameInput?.value.trim() || "운행 계통"} · 정차역 편집`);
   setHint(["역을 터치해 정차·통과 전환", "빈 지도를 드래그해 이동"]);
@@ -14123,87 +14296,61 @@ function applyOperatingServiceMapEdit() {
   playFeedback("confirm");
 }
 
+function setOperatingServicePathChoicesDisabled(disabled: boolean) {
+  operatingServicePathChoices?.querySelectorAll<HTMLButtonElement>("[data-path-option]").forEach((choice) => { choice.disabled = disabled; });
+}
+
 function closeOperatingServiceEditor() {
   if (operatingServiceMapEditActive) finishOperatingServiceMapEdit();
   editingOperatingServiceId = null;
   if (operatingServiceEditor) operatingServiceEditor.hidden = true;
+  if (operatingServiceListView) operatingServiceListView.hidden = false;
+  rightLineControlCard?.classList.remove("is-editing-service");
   renderOperatingServiceMapOverlay();
-  rightLineControlCard?.classList.remove("service-mode");
-  setText(lineManagerTitle, "노선 관리");
   updateSelectedLinePanel();
+  if (selectedRouteId) renderOperatingServiceList(selectedRouteId);
 }
 
 function openOperatingServiceEditor(serviceId?: string) {
   const route = networkState.routes.find((item) => item.id === selectedRouteId);
-  if (!route || !operatingServiceEditor || !operatingServicePathSelect) return;
+  if (!route || !operatingServiceEditor) return;
   if (operatingServiceMapEditActive) finishOperatingServiceMapEdit();
-  operatingServiceSection?.setAttribute("open", "");
+  setLineTab("services");
+  const keepMoreOpen = serviceId !== undefined && editingOperatingServiceId === serviceId && operatingServiceMore?.hidden === false;
   editingOperatingServiceId = serviceId ?? null;
   const service = serviceId ? operationsState.services.find((item) => item.id === serviceId) : undefined;
   const options = getOperatingServicePathOptions(route.id);
-  operatingServicePathSelect.innerHTML = options.map((option) =>
-    `<option value="${escapeHtml(option.id)}">${escapeHtml(option.label)} · ${option.stationIds.length}개 역</option>`
-  ).join("");
-  const selectedOptionId = service?.pathOptionId && options.some((option) => option.id === service.pathOptionId)
+  const stationName = (id: string | undefined) => networkState.stations.find((station) => station.id === id)?.name ?? "";
+  operatingServicePathOptionId = service?.pathOptionId && options.some((option) => option.id === service.pathOptionId)
     ? service.pathOptionId
     : options[0]?.id ?? "";
-  operatingServicePathSelect.value = selectedOptionId;
+  if (operatingServicePathChoices) {
+    operatingServicePathChoices.innerHTML = options.map((option) =>
+      `<button type="button" class="dg-seg__item" role="radio" aria-checked="false" data-path-option="${escapeHtml(option.id)}"><span>${escapeHtml(option.label)}</span><small>${escapeHtml(stationName(option.stationIds[0]))} – ${escapeHtml(stationName(option.stationIds[option.stationIds.length - 1]))}</small></button>`
+    ).join("");
+  }
+  syncOperatingServicePathChoices();
   setEditableValue(operatingServiceNameInput, service?.name ?? `${route.name} 계통 ${operationsState.services.filter((item) => item.ownerRouteId === route.id).length + 1}`);
-  fleetOperations.selectPreset(service?.preset ?? "all");
-  rightLineControlCard?.classList.add("service-mode");
-  setText(lineManagerTitle, service ? "운행 계통 관리" : "운행 계통 추가");
-  if (selectedLineTitle) selectedLineTitle.textContent = service?.name ?? "새 운행 계통";
-  if (selectedLineMeta) selectedLineMeta.textContent = service ? `${service.stopStationIds.length}개 역 정차 · ${service.routeIds.length}개 노선 경유` : "경로와 정차역을 설정하세요";
-  setText(operatingServiceEditorTitle, service ? `${service.name} 관리` : "새 운행 계통");
+  fleetOperations.beginDraft(service?.preset ?? "all", !service);
+  operatingServiceEditor.classList.toggle("is-new", !service);
+  setText(operatingServiceEditorTitle, service?.name ?? "새 계통");
+  setText(operatingServiceEditorSub, `${route.name} 운행 계통`);
+  if (operatingServiceEditorMark) operatingServiceEditorMark.innerHTML = lineMarkHtml(route, "sm");
+  setText(document.querySelector("#saveOperatingServiceButton"), service ? "계통 저장" : "계통 만들고 열차 배치 ›");
+  if (operatingServiceMoreButton) operatingServiceMoreButton.hidden = !service;
+  setOperatingServiceMoreOpen(!service || keepMoreOpen);
   if (deleteOperatingServiceButton) deleteOperatingServiceButton.hidden = !service;
+  rightLineControlCard?.classList.add("is-editing-service");
+  if (operatingServiceListView) operatingServiceListView.hidden = true;
   operatingServiceEditor.hidden = false;
+  operatingServiceEditor.querySelector<HTMLElement>(".game-svc-editor__body")?.scrollTo({ top: 0 });
   fleetOperations.renderStopChoices(service?.stopStationIds);
 }
 
 function currentOperatingServicePathOption() {
   const routeId = selectedRouteId;
   if (!routeId) return undefined;
-  return getOperatingServicePathOptions(routeId).find((option) => option.id === operatingServicePathSelect?.value);
-}
-
-function saveOperatingServiceEditor() {
-  const route = networkState.routes.find((item) => item.id === selectedRouteId);
-  const option = currentOperatingServicePathOption();
-  if (!route || !option || option.stationIds.length < 2) {
-    showToast("운행 가능한 역이 두 개 이상인 경로를 선택하세요.");
-    return;
-  }
-  const checkedStops = Array.from(operatingServiceStopList?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])
-    .filter((input) => input.checked)
-    .map((input) => input.value);
-  const stopStationIds = option.stationIds.filter((id, index) => checkedStops.includes(id) || index === 0 || index === option.stationIds.length - 1);
-  const existing = editingOperatingServiceId ? operationsState.services.find((item) => item.id === editingOperatingServiceId) : undefined;
-  const service: OperatingService = {
-    id: existing?.id ?? createId("service"),
-    name: operatingServiceNameInput?.value.trim() || `${route.name} 운행계통`,
-    ownerRouteId: route.id,
-    routeIds: option.routeIds,
-    branchIds: option.branchIds,
-    pathOptionId: option.id,
-    pathCoordinates: option.points.map((point) => [roundCoord(point.lat), roundCoord(point.lng)]),
-    stationIds: option.stationIds,
-    stopStationIds,
-    preset: fleetOperations.draftPreset,
-    createdAt: existing?.createdAt ?? Date.now(),
-  };
-  pushHistory();
-  operationsState.services = replaceOperatingService(operationsState.services, service);
-  selectedOperatingServiceId = service.id;
-  editingOperatingServiceId = service.id;
-  redoStack = [];
-  requestStateSave("immediate");
-  renderOperatingServiceList(route.id);
-  openOperatingServiceEditor(service.id);
-  renderOperatingServiceMapOverlay(service);
-  requestUpdate("fleet-service", route.id);
-  showToast(`${service.name} 운행계통을 저장했습니다.`);
-  operatingServiceNameInput?.blur();
-  playFeedback("confirm");
+  return getOperatingServicePathOptions(routeId).find((option) => option.id === operatingServicePathOptionId);
 }
 
 function handleOperatingServiceListClick(event: Event) {
@@ -14212,10 +14359,8 @@ function handleOperatingServiceListClick(event: Event) {
   if (!serviceId) return;
   selectedOperatingServiceId = serviceId;
   const service = operationsState.services.find((item) => item.id === serviceId);
-  renderOperatingServiceList(service?.ownerRouteId ?? selectedRouteId ?? "");
   openOperatingServiceEditor(serviceId);
   renderOperatingServiceMapOverlay(service);
-  if (operatingServiceTrainAction) operatingServiceTrainAction.hidden = false;
   playFeedback("select");
 }
 
@@ -14249,6 +14394,8 @@ function openLineManager() {
     closeOperatingServiceEditor();
     renderOperatingServiceMapOverlay();
   }
+  setLineTab(lineTabOnOpen({ tab: lineTab, routeId: lineTabRouteId }, route.id));
+  lineTabRouteId = route.id;
   updateExpressButton();
   const status = route.operationPaused ? "운행 중지" : route.visibility === "planning" ? "계획 공개" : "운행 중";
   const branchLabel = (route.branches?.length ?? 0) > 0 ? ` · 분기 ${route.branches!.length}` : "";

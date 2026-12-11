@@ -258,10 +258,10 @@ export function getGameShellHtml() {
     <section id="operatingServiceMapEditBar" class="dg-hud dg-plate game-bottom-bar" aria-label="지도 정차역 편집" hidden>
       <div class="dg-plate__cell dg-plate__cell--stack game-bottom-bar__summary">
         <strong id="operatingServiceMapEditCount" class="dg-plate__metric">정차 0 · 통과 0</strong>
-        <span class="dg-plate__sub">역을 탭해 정차·통과 전환 · 기점·종점은 필수</span>
+        <span class="dg-plate__sub">역을 눌러 정차/통과 · 기점·종점은 필수</span>
       </div>
       <button id="cancelOperatingServiceMapEditButton" class="dg-plate__cell" type="button">취소</button>
-      <button id="applyOperatingServiceMapEditButton" class="dg-plate__cell dg-plate__cell--on" type="button">적용</button>
+      <button id="applyOperatingServiceMapEditButton" class="dg-plate__cell dg-plate__cell--on" type="button">완료</button>
     </section>
 
     <!-- 노선 목록: 레일 오른쪽 보조 패널 -->
@@ -827,46 +827,78 @@ export function getGameShellHtml() {
     <aside id="rightLineControlCard" class="dg-hud dg-panel game-inspector game-inspector--tall game-line-inspector" hidden aria-labelledby="selectedLineTitle">
       <header class="dg-panel__header">
         <span id="selectedLineColor" class="game-color-swatch game-line-inspector__swatch" aria-hidden="true"></span>
-        <h2 id="selectedLineTitle" class="dg-panel__title">노선 선택</h2>
+        <div class="game-line-inspector__title"><h2 id="selectedLineTitle" class="dg-panel__title">노선 선택</h2><p id="selectedLineMeta" class="game-line-inspector__sub">지도를 눌러 노선을 선택하세요</p></div>
         <div class="dg-panel__header-end"><button id="closeLineManagerButton" class="dg-icon-btn" type="button" aria-label="노선 정보 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15"/></svg></button></div>
       </header>
+      <div class="game-line-tabs" role="tablist" aria-label="노선 관리">
+        <button id="lineTabOverview" class="game-line-tabs__tab" type="button" role="tab" aria-selected="true" aria-controls="lineTabPanelOverview" data-line-tab="overview">개요</button>
+        <button id="lineTabServices" class="game-line-tabs__tab" type="button" role="tab" aria-selected="false" aria-controls="lineTabPanelServices" tabindex="-1" data-line-tab="services">운행 계통 <span id="operatingServiceCount" class="game-line-tabs__count">0</span></button>
+        <button id="lineTabSettings" class="game-line-tabs__tab" type="button" role="tab" aria-selected="false" aria-controls="lineTabPanelSettings" tabindex="-1" data-line-tab="settings">노선 설정</button>
+      </div>
       <div class="game-inspector__content">
+        <section id="lineTabPanelOverview" class="game-line-tabpanel" role="tabpanel" aria-labelledby="lineTabOverview" data-line-tab-panel="overview">
         <div class="dg-panel__body">
           <section id="selectedLineBadgeHeader" class="dg-panel__section">
             <p id="lineManagerTitle" class="dg-panel__section-label">노선 관리</p>
-            <p id="selectedLineMeta" class="game-inspector__note">지도를 눌러 노선을 선택하세요</p>
             <div class="dg-row"><span class="dg-row__label">배차 간격</span><span id="headwayReadout" class="dg-row__value">-</span></div>
             <div class="dg-row"><span class="dg-row__label">혼잡</span><span id="crowdingReadout" class="dg-row__value">-</span></div>
             <div class="dg-row"><span class="dg-row__label">평균 대기</span><span id="waitReadout" class="dg-row__value">-</span></div>
             <p id="lineManagerSummary" class="game-inspector__note"></p>
           </section>
 
-          <details id="operatingServiceSection" class="dg-panel__section game-fold" open>
-            <summary class="game-fold__summary"><span class="dg-panel__section-label">운행 계통</span><span id="operatingServiceCount" class="game-inspector__section-meta">0개</span></summary>
-            <div id="operatingServiceList" class="game-service-list"></div>
-            <button id="addOperatingServiceButton" class="dg-btn dg-btn--secondary dg-btn--compact game-fold__action" type="button">＋ 운행 계통 추가</button>
-            <form id="operatingServiceEditor" class="game-service-editor" hidden>
-              <div class="game-service-editor__head"><strong id="operatingServiceEditorTitle">새 운행 계통</strong><button id="cancelOperatingServiceButton" class="dg-icon-btn" type="button" aria-label="계통 편집 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15"/></svg></button></div>
-              <label class="dg-field"><span class="dg-field__label">계통 이름</span><input id="operatingServiceNameInput" class="dg-input" maxlength="28" required enterkeyhint="done" /></label>
-              <label class="dg-field"><span class="dg-field__label">운행 경로 · 분기 방향</span><select id="operatingServicePathSelect" class="dg-input"></select></label>
-              <div class="dg-field"><span class="dg-field__label">정차 방식</span>
-                <div class="dg-seg game-service-presets" role="group" aria-label="정차 프리셋">
-                  <button class="dg-seg__item" type="button" data-service-preset="all" aria-pressed="false">일반 · 전 역</button>
-                  <button class="dg-seg__item" type="button" data-service-preset="transfer" aria-pressed="false">급행 · 환승역</button>
-                  <button class="dg-seg__item" type="button" data-service-preset="terminal" aria-pressed="false">직행 · 양 끝역</button>
+        </div>
+        </section>
+
+        <section id="lineTabPanelServices" class="game-line-tabpanel" role="tabpanel" aria-labelledby="lineTabServices" data-line-tab-panel="services" hidden>
+          <div id="operatingServiceListView" class="game-line-tabpanel__view">
+            <div class="dg-panel__body game-svc-body"><div id="operatingServiceList" class="game-svc-list"></div></div>
+            <div class="dg-panel__actions game-svc-actions">
+              <span id="operatingServiceListHint" class="game-svc-actions__why">계통을 누르면 정차 패턴을 고칩니다.</span>
+              <button id="addOperatingServiceButton" class="dg-btn dg-btn--secondary game-svc-actions__add" type="button">＋ 계통 추가</button>
+              <button id="openTrainManagerFromLineCardButton" class="dg-btn dg-btn--primary game-svc-actions__main" type="button" disabled>열차 배치</button>
+            </div>
+          </div>
+          <form id="operatingServiceEditor" class="game-svc-editor" hidden>
+            <div class="game-svc-editor__head">
+              <button id="cancelOperatingServiceButton" class="dg-btn dg-btn--quiet" type="button">‹ 계통</button>
+              <span id="operatingServiceEditorMark" class="game-svc-editor__mark"></span>
+              <div class="game-svc-editor__title"><strong id="operatingServiceEditorTitle">새 계통</strong><span id="operatingServiceEditorSub" class="game-svc-editor__sub">운행 계통</span></div>
+              <button id="operatingServiceMoreButton" class="dg-icon-btn" type="button" aria-label="계통 더보기" aria-expanded="false" aria-controls="operatingServiceMore"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.8"/><circle cx="10" cy="10" r="1.8"/><circle cx="16" cy="10" r="1.8"/></svg></button>
+              <button id="closeServiceEditorButton" class="dg-icon-btn" type="button" aria-label="노선 정보 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15"/></svg></button>
+            </div>
+            <div class="dg-panel__body game-svc-editor__body">
+              <div class="game-svc-editor__fields">
+                <div class="dg-field game-svc-editor__path"><span id="operatingServicePathLabel" class="dg-field__label">운행 경로</span><div id="operatingServicePathChoices" class="dg-seg game-svc-seg" role="radiogroup" aria-labelledby="operatingServicePathLabel"></div></div>
+                <div class="dg-field game-svc-editor__preset"><span class="dg-field__label">정차 방식</span>
+                  <div class="dg-seg game-svc-seg" role="group" aria-label="정차 프리셋">
+                    <button class="dg-seg__item" type="button" data-service-preset="all" aria-pressed="false"><span>전 역</span><small data-preset-count="all"></small></button>
+                    <button class="dg-seg__item" type="button" data-service-preset="transfer" aria-pressed="false"><span>환승역</span><small data-preset-count="transfer"></small></button>
+                    <button class="dg-seg__item" type="button" data-service-preset="terminal" aria-pressed="false"><span>양 끝역</span><small data-preset-count="terminal"></small></button>
+                    <button class="dg-seg__item" type="button" data-service-preset="custom" aria-pressed="false"><span>직접 고름</span></button>
+                  </div>
+                </div>
+                <div id="operatingServiceMore" class="game-svc-editor__more" hidden>
+                  <label class="dg-field"><span class="dg-field__label" id="operatingServiceNameLabel">계통 이름</span><input id="operatingServiceNameInput" class="dg-input" maxlength="28" required enterkeyhint="done" /></label>
+                  <button id="deleteOperatingServiceButton" class="dg-btn dg-btn--danger-quiet" type="button" hidden>계통 삭제…</button>
                 </div>
               </div>
-              <button id="editOperatingServiceStopsOnMapButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button" aria-pressed="false">⌖ 지도에서 정차역 설정</button>
-              <div class="dg-field"><span class="dg-field__label">정차역</span><div id="operatingServiceStopList" class="game-stop-list"></div></div>
-              <div class="game-service-editor__actions"><button id="deleteOperatingServiceButton" class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button" hidden>계통 삭제</button><button class="dg-btn dg-btn--primary dg-btn--compact" type="submit">계통 저장</button></div>
-            </form>
-            <div id="operatingServiceTrainAction" class="game-fold__action" hidden>
-              <button id="openTrainManagerFromLineCardButton" class="dg-btn dg-btn--secondary dg-btn--compact" type="button">열차 운행·편성 관리</button>
+              <div class="game-svc-editor__pattern">
+                <div class="game-svc-sec"><span>정차 패턴 · 역을 눌러 정차/통과</span><span class="game-svc-legend"><span><i class="game-svc-legend__stop" aria-hidden="true"></i>정차</span><span><i class="game-svc-legend__pass" aria-hidden="true"></i>통과</span></span></div>
+                <div id="operatingServiceStopList" class="game-stop-list"></div>
+              </div>
+              <div id="operatingServiceSummary" class="game-svc-summary" aria-live="polite"></div>
             </div>
-          </details>
+            <div class="dg-panel__actions game-svc-actions">
+              <span id="operatingServiceEditorWhy" class="game-svc-actions__why"></span>
+              <button id="editOperatingServiceStopsOnMapButton" class="dg-btn dg-btn--secondary" type="button" aria-pressed="false">지도에서 고르기</button>
+              <button id="saveOperatingServiceButton" class="dg-btn dg-btn--primary game-svc-actions__main" type="submit">계통 저장</button>
+            </div>
+          </form>
+        </section>
 
-          <details class="dg-panel__section game-fold">
-            <summary class="game-fold__summary"><span class="dg-panel__section-label">노선 설정</span></summary>
+        <section id="lineTabPanelSettings" class="game-line-tabpanel" role="tabpanel" aria-labelledby="lineTabSettings" data-line-tab-panel="settings" hidden>
+          <div class="dg-panel__body">
+          <div class="dg-panel__section">
             <div class="game-fold__fields">
               <label class="dg-field"><span class="dg-field__label">노선 이름</span><input id="lineNameInput" class="dg-input" maxlength="28" enterkeyhint="done" /></label>
               <div class="dg-field game-color-field" data-color-input="lineColorInput">
@@ -881,12 +913,13 @@ export function getGameShellHtml() {
               <label class="game-check"><input id="operationPausedToggle" type="checkbox" /><span>운행 일시중지</span></label>
               <span class="dg-hook" hidden><input id="localServiceToggle" type="checkbox" /><input id="expressServiceToggle" type="checkbox" /></span>
             </div>
-          </details>
-        </div>
-        <div class="dg-panel__actions">
-          <button id="deleteLineManagerButton" class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button">노선·역 철거…</button>
-          <button id="saveLineManagerButton" class="dg-btn dg-btn--primary dg-panel__actions-push" type="button">변경 저장</button>
-        </div>
+          </div>
+          </div>
+          <div class="dg-panel__actions">
+            <button id="deleteLineManagerButton" class="dg-btn dg-btn--danger-quiet dg-btn--compact" type="button">노선·역 철거…</button>
+            <button id="saveLineManagerButton" class="dg-btn dg-btn--primary dg-panel__actions-push" type="button">변경 저장</button>
+          </div>
+        </section>
       </div>
     </aside>
 

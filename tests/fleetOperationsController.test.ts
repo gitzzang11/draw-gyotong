@@ -203,7 +203,7 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; demand?: n
   };
 
   const serviceEditor = new FakeElement();
-  const presetButtons = ["all", "transfer", "terminal"].map((preset) => {
+  const presetButtons = ["all", "transfer", "terminal", "custom"].map((preset) => {
     const button = new FakeElement();
     button.dataset.servicePreset = preset;
     return button;
@@ -227,6 +227,8 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; demand?: n
   const undoSnapshots: unknown[] = [];
   const createdIds: string[] = [];
   const stopOverlays: Array<{ service?: OperatingService; changedStationId?: string }> = [];
+  const savedServices: OperatingService[] = [];
+  const boardings: Record<string, number> = { s1: 1000, s2: 400, s3: 700 };
   const mapEditChrome: string[][] = [];
   const forecastInputs: Array<readonly { sets: number; cars: number; trainType: string }[] | undefined> = [];
   let saved = 0;
@@ -285,6 +287,9 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; demand?: n
       getDepotId: () => selection.depotId,
       setDepotId: (depotId) => { selection.depotId = depotId; },
       getEditingServiceId: () => selection.editingServiceId,
+      setEditingServiceId: (serviceId) => { selection.editingServiceId = serviceId; },
+      setServiceId: (serviceId) => { selection.serviceId = serviceId; },
+      clearFleetSelection: () => { selection.fleetId = null; selection.setNumber = null; },
       getSelectedRouteId: () => selection.selectedRouteId,
     },
     rules: {
@@ -325,6 +330,7 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; demand?: n
         extraOperatingCost: 650,
       },
       getPathOption: () => pathOption,
+      getStationBoardings: (stationId) => boardings[stationId] ?? 0,
     },
     ui: {
       getTrainPanel: () => trainPanel,
@@ -339,6 +345,7 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; demand?: n
       isStopMapEditActive: () => mapEditActive,
       renderStopMapOverlay: (target, changedStationId) => stopOverlays.push({ service: target, changedStationId }),
       renderStopMapEditChrome: (stopIds) => mapEditChrome.push([...stopIds]),
+      afterServiceSaved: (saved) => { savedServices.push(saved); },
       setTool: (tool) => { activeTool = tool; tools.push(tool); },
       getActiveTool: () => activeTool,
       updateExpressButton: () => { expressButtonUpdates += 1; },
@@ -386,15 +393,22 @@ function mount(options: { mode?: "career" | "sandbox"; cash?: number; demand?: n
     trainPanel, trainContent, depotPanel, depotContent, trainViews, depotViews,
     serviceEditor, presetButtons, serviceStopList, serviceNameInput, facilityReadout, carCountInput, setCountInput,
     toasts, errors, feedback, decisions, updates, domainUpdates, undoSnapshots, createdIds,
-    stopOverlays, mapEditChrome, forecastInputs, model,
+    stopOverlays, mapEditChrome, forecastInputs, model, savedServices,
     clickPanel, clickDepot,
+    tapStop: (stationId: string) => {
+      const target = new FakeElement();
+      target.dataset.stopStation = stationId;
+      serviceStopList.closestAction = target;
+      serviceStopList.dispatchEvent(new Event("click"));
+    },
+    typeName: (value: string) => {
+      serviceNameInput.value = value;
+      serviceNameInput.dispatchEvent(new Event("input"));
+    },
     inFlight,
     setFlush: (next: () => Promise<unknown>) => { flush = next; },
     setMapEditActive: (value: boolean) => { mapEditActive = value; },
     setPathOption: (option: OperatingServicePathOption | undefined) => { pathOption = option; },
-    setStopChoices: (values: string[]) => {
-      serviceStopList.queryAll.set('input[type="checkbox"]', values.map((value) => ({ checked: true, value, classList: new FakeClassList(), dataset: {}, setAttribute: () => undefined })));
-    },
     counters: {
       get saved() { return saved; },
       get histories() { return histories; },
@@ -875,49 +889,198 @@ describe("FleetOperationsController express service", () => {
 });
 
 describe("FleetOperationsController stop choices", () => {
-  it("keeps terminals checked and disabled and marks directly edited presets custom", () => {
+  const stopsOf = (harness: ReturnType<typeof mount>) => harness.controller.draftStopIds();
+  const startDraft = (harness: ReturnType<typeof mount>, isNew: boolean, stops?: string[]) => {
+    harness.controller.install();
+    harness.controller.beginDraft(isNew ? "all" : "custom", isNew);
+    harness.controller.renderStopChoices(stops);
+  };
+
+  it("toggles a station between stop and pass by tapping the pattern, with terminals locked", () => {
     const harness = mount();
-    harness.setMapEditActive(true);
-    harness.setStopChoices(["s1", "s2", "s3"]);
+    startDraft(harness, false, ["s1", "s2", "s3"]);
 
-    harness.controller.toggleStopOnMap("s1");
+    harness.tapStop("s1");
     expect(harness.toasts).toEqual(["가은 필수 정차역입니다."]);
-    expect(harness.mapEditChrome).toEqual([]);
+    expect(stopsOf(harness)).toEqual(["s1", "s2", "s3"]);
 
-    harness.controller.toggleStopOnMap("s2");
-
-    expect(harness.operations.services[0].stopStationIds).toEqual(["s1", "s2", "s3"]);
-    expect(harness.serviceStopList.innerHTML).toContain('value="s1" checked disabled');
-    expect(harness.serviceStopList.innerHTML).toContain('value="s2"  ');
-    expect(harness.serviceStopList.innerHTML).toContain('value="s3" checked disabled');
+    harness.tapStop("s2");
+    expect(stopsOf(harness)).toEqual(["s1", "s3"]);
+    expect(harness.serviceStopList.innerHTML).toContain('data-stop-station="s2" aria-label="나 통과"');
+    expect(harness.serviceStopList.innerHTML).toContain('aria-checked="false" data-stop-station="s2"');
     expect(harness.mapEditChrome.at(-1)).toEqual(["s1", "s3"]);
     expect(harness.stopOverlays.at(-1)).toMatchObject({ changedStationId: "s2", service: { stopStationIds: ["s1", "s3"] } });
     expect(harness.controller.draftPreset).toBe("custom");
-    expect(harness.presetButtons.every((button) => !button.classList.contains("active"))).toBe(true);
-    expect(harness.toasts.at(-1)).toBe("나 · 통과");
-    expect(harness.feedback).toEqual(["select", "select"]);
+    expect(harness.presetButtons.filter((button) => button.classList.contains("active")).map((button) => button.dataset.servicePreset)).toEqual(["custom"]);
+    expect(harness.operations.services[0].stopStationIds).toEqual(["s1", "s2", "s3"]);
+
+    harness.tapStop("s2");
+    expect(stopsOf(harness)).toEqual(["s1", "s2", "s3"]);
   });
 
-  it("applies presets to the stop list and ignores toggles outside map editing", () => {
+  it("marks the stations that differ from the saved service so the change stays visible", () => {
     const harness = mount();
+    harness.selection.editingServiceId = "svc-1";
+    startDraft(harness, false, ["s1", "s2", "s3"]);
 
-    harness.controller.applyPreset("terminal");
+    harness.tapStop("s2");
 
-    expect(harness.controller.draftPreset).toBe("terminal");
-    expect(harness.mapEditChrome.at(-1)).toEqual(["s1", "s3"]);
-    expect(harness.presetButtons.find((button) => button.dataset.servicePreset === "terminal")?.getAttribute("aria-pressed")).toBe("true");
+    expect(harness.serviceStopList.innerHTML).toMatch(/class="game-stop-strip__st is-pass[^"]*is-changed" role="switch" aria-checked="false" data-stop-station="s2"/);
+  });
+
+  it("toggles on the map only while map editing and announces the new state", () => {
+    const harness = mount();
+    startDraft(harness, false, ["s1", "s2", "s3"]);
 
     harness.controller.toggleStopOnMap("s2");
+    expect(stopsOf(harness)).toEqual(["s1", "s2", "s3"]);
     expect(harness.toasts).toEqual([]);
+
+    harness.setMapEditActive(true);
+    harness.controller.toggleStopOnMap("s2");
+
+    expect(stopsOf(harness)).toEqual(["s1", "s3"]);
+    expect(harness.toasts.at(-1)).toBe("나 · 통과");
+    expect(harness.feedback).toEqual(["select"]);
   });
 
-  it("wires the stop list and preset buttons once, even when installed twice", () => {
+  it("applies the all, transfer and terminal presets and keeps the stops for 직접 고름", () => {
+    const harness = mount();
+    harness.world.transfers.push({ id: "t1", stationIds: ["s2"] } as unknown as TransferGroup);
+    startDraft(harness, true);
+
+    harness.controller.applyPreset("terminal");
+    expect(harness.controller.draftPreset).toBe("terminal");
+    expect(stopsOf(harness)).toEqual(["s1", "s3"]);
+    expect(harness.presetButtons.find((button) => button.dataset.servicePreset === "terminal")?.getAttribute("aria-pressed")).toBe("true");
+
+    harness.controller.applyPreset("transfer");
+    expect(stopsOf(harness)).toEqual(["s1", "s2", "s3"]);
+
+    harness.controller.applyPreset("terminal");
+    harness.controller.applyPreset("custom");
+    expect(harness.controller.draftPreset).toBe("custom");
+    expect(stopsOf(harness)).toEqual(["s1", "s3"]);
+
+    harness.controller.applyPreset("all");
+    expect(stopsOf(harness)).toEqual(["s1", "s2", "s3"]);
+  });
+
+  it("names a new service 「destination + kind」 until the user edits the name", () => {
+    const harness = mount();
+    startDraft(harness, true);
+    expect(harness.serviceNameInput.value).toBe("다행 완행");
+
+    harness.tapStop("s2");
+    expect(harness.serviceNameInput.value).toBe("다행 급행");
+
+    harness.controller.applyPreset("all");
+    expect(harness.serviceNameInput.value).toBe("다행 완행");
+
+    harness.typeName("내 계통");
+    harness.tapStop("s2");
+    expect(harness.serviceNameInput.value).toBe("내 계통");
+  });
+
+  it("never renames a saved service when its stops change", () => {
+    const harness = mount();
+    startDraft(harness, false, ["s1", "s2", "s3"]);
+    harness.serviceNameInput.value = "1호선 계통";
+
+    harness.tapStop("s2");
+
+    expect(harness.serviceNameInput.value).toBe("1호선 계통");
+  });
+
+  it("creates a service and opens the train allocation panel for it", () => {
+    const harness = mount();
+    harness.selection.serviceId = null;
+    startDraft(harness, true);
+    harness.tapStop("s2");
+    const soundsBefore = harness.feedback.length;
+
+    const created = harness.controller.saveServiceDraft({ allocate: true });
+
+    expect(harness.feedback.slice(soundsBefore)).toEqual(["confirm"]);
+
+    expect(created).toMatchObject({ id: "service-new-1", name: "다행 급행", ownerRouteId: "r1", stopStationIds: ["s1", "s3"], preset: "custom", pathOptionId: "r1:trunk" });
+    expect(harness.operations.services.map((item) => item.id)).toEqual(["svc-1", "service-new-1"]);
+    expect(harness.counters.histories).toBe(1);
+    expect(harness.counters.saved).toBe(1);
+    expect(harness.counters.redoClears).toBe(1);
+    expect(harness.updates.at(-1)).toEqual({ reason: "fleet-service", selectedId: "r1" });
+    expect(harness.savedServices).toEqual([created]);
+    expect(harness.selection).toMatchObject({ serviceId: "service-new-1", editingServiceId: "service-new-1", fleetId: null });
+    expect(harness.trainViews.at(-1)).toMatchObject({ entityId: "service-new-1", serviceName: "다행 급행", totalSets: 0 });
+  });
+
+  it("saves an existing service in place without opening the train panel", () => {
+    const harness = mount();
+    harness.selection.editingServiceId = "svc-1";
+    startDraft(harness, false, ["s1", "s2", "s3"]);
+    harness.tapStop("s2");
+
+    const saved = harness.controller.saveServiceDraft();
+
+    expect(saved).toMatchObject({ id: "svc-1", createdAt: 0, stopStationIds: ["s1", "s3"] });
+    expect(harness.operations.services).toHaveLength(1);
+    expect(harness.operations.services[0].stopStationIds).toEqual(["s1", "s3"]);
+    expect(harness.trainViews).toHaveLength(0);
+    expect(harness.createdIds).toEqual([]);
+  });
+
+  it("previews the changed service with the same path points that saving writes", () => {
+    const harness = mount();
+    harness.selection.editingServiceId = "svc-1";
+    harness.operations.services[0] = { ...harness.operations.services[0], pathCoordinates: [[1, 1], [2, 2]] };
+    harness.setPathOption({
+      id: "r1:trunk",
+      label: "본선 전체",
+      routeIds: ["r1"],
+      branchIds: [],
+      points: [{ lat: 37.12345678, lng: 127.98765432 }, { lat: 37.2, lng: 127.9 }] as unknown as OperatingServicePathOption["points"],
+      stationIds: ["s1", "s2", "s3"],
+    });
+    startDraft(harness, false, ["s1", "s2", "s3"]);
+
+    const preview = harness.controller.draftService(["s1", "s3"]);
+    const saved = harness.controller.saveServiceDraft();
+
+    expect(preview?.pathCoordinates).toEqual([[37.123457, 127.987654], [37.2, 127.9]]);
+    expect(saved?.pathCoordinates).toEqual(preview?.pathCoordinates);
+    expect(harness.stopOverlays.at(-1)?.service?.pathCoordinates).toEqual(preview?.pathCoordinates);
+  });
+
+  it("offers every preset for a saved service and keeps the chosen one on save", () => {
+    const harness = mount();
+    harness.selection.editingServiceId = "svc-1";
+    startDraft(harness, false, ["s1", "s2", "s3"]);
+
+    harness.controller.applyPreset("terminal");
+    const saved = harness.controller.saveServiceDraft();
+
+    expect(saved).toMatchObject({ id: "svc-1", preset: "terminal", stopStationIds: ["s1", "s3"] });
+  });
+
+  it("opens the train allocation panel for a chosen service and drops the old train selection", () => {
+    const harness = mount();
+    harness.selection.fleetId = "f1";
+    harness.selection.setNumber = 2;
+
+    harness.controller.openTrainManagerForService("svc-1");
+
+    expect(harness.selection).toMatchObject({ serviceId: "svc-1", fleetId: null, setNumber: null });
+    expect(harness.trainViews.at(-1)).toMatchObject({ entityId: "svc-1", totalSets: 2 });
+  });
+
+  it("wires the stop pattern, name input and preset buttons once, even when installed twice", () => {
     const harness = mount();
 
     harness.controller.install();
     harness.controller.install();
 
-    expect(harness.serviceStopList.listeners.get("change")).toBe(1);
+    expect(harness.serviceStopList.listeners.get("click")).toBe(1);
+    expect(harness.serviceNameInput.listeners.get("input")).toBe(1);
     for (const button of harness.presetButtons) expect(button.listeners.get("click")).toBe(1);
   });
 });

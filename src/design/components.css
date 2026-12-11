@@ -694,7 +694,7 @@ body.reduced-motion { --dur-exit: 0ms; }
   .dg-btn--quiet:not(:disabled):hover,
   .dg-btn--danger-quiet:not(:disabled):hover,
   .game-route-item:not([aria-pressed="true"]):not(:disabled):hover,
-  .game-service-item:not([aria-pressed="true"]):hover,
+  .game-svc:not([aria-pressed="true"]):hover,
   .game-slot__main:hover,
   .game-title__item:not(.game-title__item--primary):not(:disabled):hover { background-color: var(--surface-2); }
   /* 반전(검은) 바탕 버튼은 바탕을 조금 밝게 */
@@ -712,7 +712,7 @@ body.reduced-motion { --dur-exit: 0ms; }
 .dg-plate__cell,
 .dg-icon-btn,
 .game-route-item,
-.game-service-item,
+.game-svc,
 .game-title__item,
 .game-slot__main {
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
