@@ -4,7 +4,7 @@ import type { ConstructionProject } from "../domain/constructionTypes.ts";
 export type CoordinatedConstructionProject = Pick<
   ConstructionProject,
   "id" | "kind" | "status" | "elapsedDays" | "durationDays" | "delayDays" | "dependsOnProjectId"
->;
+> & Partial<Pick<ConstructionProject, "depotIds">>;
 
 export interface ConstructionCompletion {
   projectId: string;
@@ -40,6 +40,7 @@ export class ConstructionCoordinator<T extends CoordinatedConstructionProject> {
     try {
       const completed: ConstructionCompletion[] = [];
       const changedProjectIds: string[] = [];
+      let depotProgressed = false;
       const operatingIds = new Set(projects.filter((project) => project.status === "operating").map((project) => project.id));
       const next = projects.map((project) => {
         if (!["scheduled", "building"].includes(project.status)) return project;
@@ -55,6 +56,7 @@ export class ConstructionCoordinator<T extends CoordinatedConstructionProject> {
           : "building";
         const updated = { ...prepared, elapsedDays, status } as T;
         changedProjectIds.push(project.id);
+        if (project.kind === "depot" || project.depotIds?.length) depotProgressed = true;
         if (status === "operating" || status === "opening-ready") {
           options.applyCompletion?.(updated);
           completed.push({
@@ -69,6 +71,7 @@ export class ConstructionCoordinator<T extends CoordinatedConstructionProject> {
       const updateDomains: UpdateDomain[] = networkChanged
         ? ["network", "routes", "demand", "capacity", "congestion", "map-lines", "map-stations", "map-construction", "active-panel", "storage"]
         : ["map-construction", "active-panel", "workflow", "storage"];
+      if (depotProgressed) updateDomains.push("map-depots");
       return { projects: next, completed, changedProjectIds, updateDomains, immediateSave: completed.length > 0 };
     } finally {
       this.commitInProgress = false;

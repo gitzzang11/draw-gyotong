@@ -51,8 +51,8 @@ const orderedDomains: UpdateDomain[] = [
 const dependencies: Record<UpdateReason, readonly UpdateDomain[]> = {
   full: orderedDomains,
   "station-label": ["map-stations", "active-panel", "storage"],
-  "route-style": ["map-lines", "map-stations", "map-trains", "map-selection", "hud-status", "active-panel", "storage"],
-  "fleet-service": ["capacity", "congestion", "finance", "map-trains", "hud-status", "active-panel", "storage"],
+  "route-style": ["map-lines", "map-stations", "map-trains", "map-depots", "map-selection", "hud-status", "active-panel", "storage"],
+  "fleet-service": ["capacity", "congestion", "finance", "map-trains", "map-depots", "hud-status", "active-panel", "storage"],
   fare: ["demand", "congestion", "finance", "hud-finance", "hud-status", "active-panel", "storage"],
   // 노선 연결·철거처럼 망 구조가 바뀌면 건설비·환급으로 자금도 바뀌므로 자금 정보판도 다시 그린다.
   "network-structure": [
@@ -65,7 +65,7 @@ const dependencies: Record<UpdateReason, readonly UpdateDomain[]> = {
   selection: ["map-selection", "active-panel", "hud-status"],
   mode: ["map-selection", "hud-status", "workflow", "active-panel"],
   clock: ["hud-clock", "map-trains"],
-  "construction-progress": ["map-construction", "workflow", "notifications", "active-panel", "storage"],
+  "construction-progress": ["map-construction", "map-depots", "workflow", "notifications", "active-panel", "storage"],
   "plan-conversion": [
     "network", "routes", "demand", "capacity", "congestion", "finance",
     "map-lines", "map-stations", "map-trains", "map-depots", "map-blueprints",

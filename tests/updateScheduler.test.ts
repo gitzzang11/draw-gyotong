@@ -17,6 +17,12 @@ describe("partial update dependencies", () => {
     expect(domains).not.toContain("routes");
   });
 
+  it("redraws depots when a route colour changes or a fleet is assigned", () => {
+    expect(domainsForUpdate("route-style")).toContain("map-depots");
+    expect(domainsForUpdate("fleet-service")).toContain("map-depots");
+    expect(domainsForUpdate("construction-progress")).toContain("map-depots");
+  });
+
   it("refreshes station markers when express stops change", () => {
     const domains = domainsForUpdate("express-stops");
     expect(domains).toContain("map-stations");
@@ -30,7 +36,7 @@ describe("partial update dependencies", () => {
 
   it("limits a route style change to line, station, train, and UI rendering", () => {
     const domains = domainsForUpdate("route-style");
-    expect(domains).toEqual(["map-lines", "map-stations", "map-trains", "map-selection", "hud-status", "active-panel", "storage"]);
+    expect(domains).toEqual(["map-lines", "map-stations", "map-trains", "map-depots", "map-selection", "hud-status", "active-panel", "storage"]);
     expect(domains).not.toContain("demand");
     expect(domains).not.toContain("finance");
   });

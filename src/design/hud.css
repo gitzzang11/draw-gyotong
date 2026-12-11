@@ -1653,3 +1653,25 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
 }
 
 @keyframes game-rail-modes-open-up { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+/* 차량기지 지도 표시 (DESIGN_SYSTEM §11): 이름표·표지·상태 칩. 색은 토큰에서만 가져와 테마가 바뀌면 같이 바뀐다. */
+.depot-map-marker { pointer-events: none; }
+.depot-map-label { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap; font: 800 12px/16px var(--font-ui); color: var(--text-1); font-variant-numeric: tabular-nums; }
+.depot-map-label--above { transform: translate(-50%, calc(-100% - 4px)); }
+.depot-map-label--below { transform: translate(-50%, 4px); }
+.depot-map-label--sign { transform: translate(-50%, -14px); }
+.depot-map-label--shed { transform: translate(-50%, -50%); }
+.depot-map-label__row, .depot-map-label__states { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.depot-tag { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 6px; border: 1.5px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
+.depot-tag svg { width: 18px; height: 18px; flex: none; margin-left: -4px; }
+.depot-tag__text { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.depot-tag--selected { border-width: 3px; }
+.depot-tag--muted { border-color: var(--text-3); color: var(--text-2); }
+.depot-tag--full { background: var(--signal-caution); border-color: var(--text-1); color: #15171A; }
+.depot-tag--hazard { border-color: var(--signal-caution-text); padding-left: 2px; }
+.depot-hazard { flex: none; width: 18px; height: 18px; margin-right: 4px; border-radius: 2px; background: var(--hazard-pattern); }
+.depot-sign { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
+.depot-sign svg { width: 20px; height: 20px; }
+.depot-sign--selected { border-width: 4px; }
+.depot-sign--muted { border-color: var(--text-3); border-style: dashed; color: var(--text-3); }
+.depot-shed-label { padding: 0 4px; border: 1px solid var(--text-1); border-radius: 2px; background: var(--surface-0); font: 800 11px/16px var(--font-ui); }

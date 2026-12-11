@@ -9,6 +9,16 @@ import type { ConstructionProject } from "./constructionTypes.ts";
 /** 기지 운영 여부를 판정하는 데 필요한 공사 정보만 받는다. */
 export type DepotStatusProject = Pick<ConstructionProject, "depotIds" | "status">;
 
+/** 연결 노선에 배정된 편성 수(기지 패널·지도 표시가 같은 값을 쓴다). 열차 대수가 아니다. */
+export function assignedDepotSets(
+  depot: { connectedRouteIds: readonly string[] },
+  fleets: ReadonlyArray<{ routeId: string; sets: number }>,
+) {
+  return fleets
+    .filter((fleet) => depot.connectedRouteIds.includes(fleet.routeId))
+    .reduce((sum, fleet) => sum + fleet.sets, 0);
+}
+
 export function isDepotOperational(depotId: string, projects: readonly DepotStatusProject[]) {
   return !projects.some((project) => project.depotIds.includes(depotId) && project.status !== "operating");
 }

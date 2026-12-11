@@ -1095,7 +1095,7 @@ const trainRenderer = new TrainRenderer(mapLayers.get("trains"), "trainInteracti
   boundsProvider: () => map.getBounds(),
   viewportSizeProvider: () => map.getSize(),
 });
-const depotRenderer = new DepotRenderer(mapLayers.get("depots"));
+const depotRenderer = new DepotRenderer(mapLayers.get("depots"), map);
 const blueprintRenderer = new BlueprintRenderer(mapLayers.get("blueprints"));
 const constructionRenderer = new ConstructionRenderer(
   map,
@@ -1891,7 +1891,7 @@ const closeMergeButton = document.querySelector<HTMLButtonElement>("#closeMergeB
 const uiListeners = new ListenerRegistry();
 const panelManager = new PanelManager(uiListeners);
 if (stationManagerDialog) panelManager.register({ id: "station", element: stationManagerDialog, content: stationManagerContent });
-if (depotManagerDialog) panelManager.register({ id: "depot", element: depotManagerDialog, content: depotManagerContent });
+if (depotManagerDialog) panelManager.register({ id: "depot", element: depotManagerDialog, content: depotManagerContent, onClose: clearMapDepotSelection });
 const trainInfoCard = byId("trainInfoCard");
 const trainInfoContent = byId("trainInfoContent");
 if (trainInfoCard) panelManager.register({ id: "train-info", element: trainInfoCard, content: trainInfoContent });
@@ -3635,6 +3635,13 @@ function collectMapHitCandidates(point: L.Point, pointerType: string): MapHitCan
   return candidates;
 }
 
+/** 기지 패널이 닫히거나 빈 지도를 누르면 지도의 기지 선택 표시도 푼다. */
+function clearMapDepotSelection() {
+  if (selectedDepotId === null) return;
+  selectedDepotId = null;
+  requestUpdateDomains(["map-depots"]);
+}
+
 function activateMapSelection(data: MapSelectionData) {
   playFeedback("select");
   if (data.kind === "train") {
@@ -3643,8 +3650,9 @@ function activateMapSelection(data: MapSelectionData) {
   } else if (data.kind === "station") {
     openStationManager(data.stationId);
   } else if (data.kind === "depot") {
-    selectedDepotId = data.depotId;
     fleetOperations.openDepotManager(data.depotId);
+    selectedDepotId = data.depotId;
+    requestUpdateDomains(["map-depots"]);
   } else if (data.kind === "route") {
     selectRoute(data.routeId);
     openLineManager();
@@ -3691,6 +3699,7 @@ const mapSelectionApplicationController = new MapSelectionApplicationController<
     selectRoute(null);
     closeStationManager();
     fleetOperations.closeDepotManager();
+    clearMapDepotSelection();
   },
   openAlternatives: (candidates) => openMapTargetChoice(candidates),
   activateSelection: (selection) => {
@@ -10238,6 +10247,9 @@ function reconcileMapDepots(selectedId?: string) {
     selectedId,
     selectedDepotId,
     isOperational: (depotId: string) => isDepotOperational(depotId, constructionState.projects),
+    routes: networkState.routes,
+    fleets: operationsState.fleets,
+    projects: constructionState.projects,
   }));
 }
 
@@ -17526,6 +17538,7 @@ function applyDocumentTheme() {
   adminLayer.resetStyle();
   landuseLayer.resetStyle();
   renderRegionLayer();
+  depotRenderer.restyle();
   syncThemeColorMeta(document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'), () => getComputedStyle(document.documentElement).getPropertyValue("--surface-0"));
 }
 

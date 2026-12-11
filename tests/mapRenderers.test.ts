@@ -253,10 +253,16 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
     const renderer = new DepotRenderer(group);
     const depot = {
       id: "depot-1",
+      name: "Main 차량기지",
       polygon: [[37.5, 127], [37.5, 127.01], [37.51, 127.01]] as Array<[number, number]>,
       selected: false,
       operational: true,
       connected: true,
+      capacity: 4,
+      assigned: 2,
+      routeColor: "#17A88B",
+      routePoint: null,
+      progress: null,
     };
     renderer.reconcileEntities([depot]);
     const polygon = group.getLayers()[0];
@@ -265,7 +271,64 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
       polygon: [[37.5, 127], [37.5, 127.02], [37.52, 127.02]],
       selected: true,
     }]);
-    expect(group.getLayers()).toEqual([polygon]);
+    expect(group.getLayers()[0]).toBe(polygon);
+    expect(group.getLayers()).toHaveLength(2);
+    renderer.reconcileEntities([]);
+    expect(group.getLayers()).toEqual([]);
+  });
+
+  it("redraws the depot parts for a new assignment and theme restyle without recreating the polygon", () => {
+    const group = L.layerGroup();
+    const renderer = new DepotRenderer(group);
+    const depot = {
+      id: "depot-1",
+      name: "Main 차량기지",
+      polygon: [[37.5, 127], [37.5, 127.004], [37.5015, 127.004], [37.5015, 127]] as Array<[number, number]>,
+      selected: false,
+      operational: true,
+      connected: true,
+      capacity: 4,
+      assigned: 1,
+      routeColor: "#17A88B",
+      routePoint: [37.499, 127.002] as [number, number],
+      progress: null,
+    };
+    renderer.reconcileEntities([depot]);
+    const [polygon, parts] = group.getLayers() as unknown as Array<{ getLayers(): Array<{ style?: { fillColor?: string }; options?: { icon?: { html?: string } } }> }>;
+    const html = () => parts.getLayers().map((layer) => layer.options?.icon?.html ?? "").join("");
+    expect(parts.getLayers().filter((layer) => layer.style?.fillColor === "#17A88B")).toHaveLength(1);
+    expect(html()).toContain("Main 차량기지 · 1/4편성");
+    renderer.reconcileEntities([{ ...depot, assigned: 4 }]);
+    expect(group.getLayers()[0]).toBe(polygon);
+    expect(parts.getLayers().filter((layer) => layer.style?.fillColor === "#17A88B")).toHaveLength(4);
+    expect(html()).toContain("가득");
+    renderer.restyle();
+    expect(parts.getLayers().filter((layer) => layer.style?.fillColor === "#17A88B")).toHaveLength(4);
+  });
+
+  it("shows a sign with the assignment and state tags when the depot renders too small", () => {
+    const group = L.layerGroup();
+    const zoom = { getZoom: () => 13, on: vi.fn() };
+    const renderer = new DepotRenderer(group, zoom);
+    renderer.reconcileEntities([{
+      id: "depot-1",
+      name: "Main 차량기지",
+      polygon: [[37.5, 127], [37.5, 127.004], [37.5015, 127.004], [37.5015, 127]],
+      selected: false,
+      operational: false,
+      connected: false,
+      capacity: 8,
+      assigned: 0,
+      routeColor: null,
+      routePoint: null,
+      progress: 0.45,
+    }]);
+    const parts = group.getLayers()[1] as unknown as { getLayers(): Array<{ style?: unknown; options?: { icon?: { html?: string } } }> };
+    const html = parts.getLayers().map((layer) => layer.options?.icon?.html ?? "").join("");
+    expect(html).toContain("0/8");
+    expect(html).toContain("노선 미연결");
+    expect(html).toContain("공사 중 · 45%");
+    expect(html).not.toContain("편성");
   });
 
   it("updates construction progress without rebuilding unrelated layers", () => {

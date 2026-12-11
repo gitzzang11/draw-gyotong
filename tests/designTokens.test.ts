@@ -44,7 +44,7 @@ describe("design tokens", () => {
     const fallback: Record<string, string> = {
       "--surface-0": PAPER_MAP_PALETTE.surface, "--map-ground": PAPER_MAP_PALETTE.ground, "--text-1": PAPER_MAP_PALETTE.ink,
       "--text-2": PAPER_MAP_PALETTE.inkMuted, "--text-3": PAPER_MAP_PALETTE.inkFaint, "--signal-info": PAPER_MAP_PALETTE.info,
-      "--signal-caution": PAPER_MAP_PALETTE.caution, "--signal-danger": PAPER_MAP_PALETTE.danger, "--signal-ok": PAPER_MAP_PALETTE.ok,
+      "--signal-caution": PAPER_MAP_PALETTE.caution, "--signal-caution-text": PAPER_MAP_PALETTE.cautionText, "--signal-danger": PAPER_MAP_PALETTE.danger, "--signal-ok": PAPER_MAP_PALETTE.ok,
     };
     for (const [token, value] of Object.entries(fallback)) expect(value.toUpperCase(), token).toBe(paper.get(token));
   });

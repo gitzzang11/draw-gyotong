@@ -12,6 +12,7 @@ export interface MapPalette {
   inkFaint: string;
   info: string;
   caution: string;
+  cautionText: string;
   danger: string;
   ok: string;
 }
@@ -25,6 +26,7 @@ export const PAPER_MAP_PALETTE: MapPalette = {
   inkFaint: "#6B7076",
   info: "#1D5FC2",
   caution: "#F2BE00",
+  cautionText: "#7A5C00",
   danger: "#C8242C",
   ok: "#1D7F47",
 };
@@ -37,6 +39,7 @@ const tokens: Record<keyof MapPalette, string> = {
   inkFaint: "--text-3",
   info: "--signal-info",
   caution: "--signal-caution",
+  cautionText: "--signal-caution-text",
   danger: "--signal-danger",
   ok: "--signal-ok",
 };

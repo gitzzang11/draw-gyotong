@@ -8,6 +8,7 @@
  */
 import type { LatLng } from "leaflet";
 import { constructionSubsidy, payableConstructionCost } from "../domain/constructionSubsidy.ts";
+import { assignedDepotSets } from "../domain/depotStatus.ts";
 import { calculateDepotCapacity, calculateDepotMaintenance, getDepotExpansionQuote, maxDepotLevel } from "../domain/depotExpansion.ts";
 import type { EconomyState } from "../domain/financeStateTypes.ts";
 import type { Depot, RouteLine } from "../domain/networkTypes.ts";
@@ -936,9 +937,7 @@ export class FleetOperationsController<TSnapshot = unknown> {
       return;
     }
     const connectedRoutes = depot.connectedRouteIds.map((id) => network.routes.find((route) => route.id === id)).filter(Boolean) as RouteLine[];
-    const assignedSets = operations.fleets
-      .filter((fleet) => depot.connectedRouteIds.includes(fleet.routeId))
-      .reduce((sum, fleet) => sum + fleet.sets, 0);
+    const assignedSets = assignedDepotSets(depot, operations.fleets);
     const operational = this.deps.state.isDepotOperational(depot.id);
     const expansion = this.getExpansionQuote(depot);
     const availableSets = Math.max(0, depot.capacity - assignedSets);

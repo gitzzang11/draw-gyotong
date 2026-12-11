@@ -132,6 +132,19 @@ describe("ConstructionCoordinator", () => {
     const second = coordinator.advanceDay(first.projects);
     expect(second.completed).toHaveLength(0);
   });
+
+  it("refreshes depots on daily progress and completion of a depot project only", () => {
+    const coordinator = new ConstructionCoordinator();
+    const depot = { id: "d1", kind: "depot", status: "building" as const, elapsedDays: 0, durationDays: 3, delayDays: 0, depotIds: ["depot-1"] };
+    const crossing = { id: "p2", kind: "non-connected-crossing", status: "building" as const, elapsedDays: 0, durationDays: 3, delayDays: 0 };
+    const progress = coordinator.advanceDay([depot]);
+    expect(progress.completed).toHaveLength(0);
+    expect(progress.updateDomains).toContain("map-depots");
+    const done = coordinator.advanceDay([{ ...progress.projects[0], elapsedDays: 2 }]);
+    expect(done.projects[0].status).toBe("operating");
+    expect(done.updateDomains).toContain("map-depots");
+    expect(coordinator.advanceDay([crossing]).updateDomains).not.toContain("map-depots");
+  });
 });
 
 describe("EventCoordinator and NewsService", () => {
