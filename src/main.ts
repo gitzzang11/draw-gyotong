@@ -12302,6 +12302,8 @@ function demolishDepots(depotIdsToRemove: string[]) {
     .filter((project) => project.routeIds.length > 0 || project.stationIds.length > 0 || project.depotIds.length > 0));
   redoStack = [];
   requestStateSave("immediate");
+  // 지도 위 기지 면과, 그 기지 수용량에 기대던 노선 운행·수송력을 다시 그린다.
+  requestUpdate("network-structure", selectedRouteId ?? undefined);
   requestUpdate("blueprint-preview", selectedRouteId ?? undefined);
   showToast(`${removedIds.size}개 차량기지를 철거했습니다.`);
   playFeedback("demolish");
