@@ -262,6 +262,9 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
       assigned: 2,
       routeColor: "#17A88B",
       routePoint: null,
+      routePaths: [],
+      stationPoints: [],
+      geometryKey: "",
       progress: null,
     };
     renderer.reconcileEntities([depot]);
@@ -291,6 +294,9 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
       assigned: 1,
       routeColor: "#17A88B",
       routePoint: [37.499, 127.002] as [number, number],
+      routePaths: [],
+      stationPoints: [],
+      geometryKey: "",
       progress: null,
     };
     renderer.reconcileEntities([depot]);
@@ -306,7 +312,35 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
     expect(parts.getLayers().filter((layer) => layer.style?.fillColor === "#17A88B")).toHaveLength(4);
   });
 
-  it("shows a sign with the assignment and state tags when the depot renders too small", () => {
+  it("shows the assignment and state tags in a compact yard tag at build zoom", () => {
+    const group = L.layerGroup();
+    const zoom = { getZoom: () => 15, on: vi.fn() };
+    const renderer = new DepotRenderer(group, zoom);
+    renderer.reconcileEntities([{
+      id: "depot-1",
+      name: "Main 차량기지",
+      polygon: [[37.5, 127], [37.5, 127.004], [37.5015, 127.004], [37.5015, 127]],
+      selected: false,
+      operational: false,
+      connected: false,
+      capacity: 8,
+      assigned: 0,
+      routeColor: null,
+      routePoint: null,
+      routePaths: [],
+      stationPoints: [],
+      geometryKey: "",
+      progress: 0.45,
+    }]);
+    const parts = group.getLayers()[1] as unknown as { getLayers(): Array<{ style?: unknown; options?: { icon?: { html?: string } } }> };
+    const html = parts.getLayers().map((layer) => layer.options?.icon?.html ?? "").join("");
+    expect(html).toContain("0/8");
+    expect(html).toContain("미연결");
+    expect(html).toContain("공사 중 · 45%");
+    expect(html).not.toContain("편성");
+  });
+
+  it("shows only a glyph with short state tags at district zoom", () => {
     const group = L.layerGroup();
     const zoom = { getZoom: () => 13, on: vi.fn() };
     const renderer = new DepotRenderer(group, zoom);
@@ -321,16 +355,125 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
       assigned: 0,
       routeColor: null,
       routePoint: null,
+      routePaths: [],
+      stationPoints: [],
+      geometryKey: "",
       progress: 0.45,
     }]);
     const parts = group.getLayers()[1] as unknown as { getLayers(): Array<{ style?: unknown; options?: { icon?: { html?: string } } }> };
     const html = parts.getLayers().map((layer) => layer.options?.icon?.html ?? "").join("");
-    expect(html).toContain("0/8");
-    expect(html).toContain("노선 미연결");
+    expect(html).not.toContain("0/8");
+    expect(html).toContain("미연결");
     expect(html).toContain("공사 중 · 45%");
     expect(html).not.toContain("편성");
   });
 
+  it("draws nothing for a depot without a layout at overview zoom, and a glyph at district zoom", () => {
+    const entity = {
+      id: "depot-x",
+      name: "Broken",
+      polygon: [[37.5, 127], [37.5, 127.004]] as Array<[number, number]>,
+      selected: false,
+      operational: true,
+      connected: true,
+      capacity: 4,
+      assigned: 0,
+      routeColor: null,
+      routePoint: null,
+      routePaths: [],
+      stationPoints: [],
+      geometryKey: "",
+      progress: null,
+    };
+    const overviewGroup = L.layerGroup();
+    new DepotRenderer(overviewGroup, { getZoom: () => 9, on: vi.fn() }).reconcileEntities([entity]);
+    const overviewParts = overviewGroup.getLayers()[1] as unknown as { getLayers(): unknown[] };
+    expect(overviewParts.getLayers()).toHaveLength(0);
+
+    const districtGroup = L.layerGroup();
+    new DepotRenderer(districtGroup, { getZoom: () => 12, on: vi.fn() }).reconcileEntities([entity]);
+    const districtParts = districtGroup.getLayers()[1] as unknown as { getLayers(): unknown[] };
+    expect(districtParts.getLayers()).toHaveLength(1);
+  });
+
+  it("exposes the drawn glyph or tag as a tap target only while something is drawn", () => {
+    const entity = {
+      id: "depot-1",
+      name: "D",
+      polygon: [[37.5, 127], [37.5, 127.004], [37.5015, 127.004], [37.5015, 127]] as Array<[number, number]>,
+      selected: false,
+      operational: true,
+      connected: true,
+      capacity: 8,
+      assigned: 1,
+      routeColor: null,
+      routePoint: null,
+      routePaths: [],
+      stationPoints: [],
+      geometryKey: "",
+      progress: null,
+    };
+    let zoom = 9;
+    const listeners: Array<() => void> = [];
+    const renderer = new DepotRenderer(L.layerGroup(), { getZoom: () => zoom, on: (_type, listener) => listeners.push(listener) });
+    renderer.reconcileEntities([entity]);
+    expect(renderer.labelTarget("depot-1")).toBeNull();
+    zoom = 13;
+    listeners.forEach((listener) => listener());
+    expect(renderer.labelTarget("depot-1")?.size).toEqual({ w: 16, h: 16 });
+    zoom = 15;
+    listeners.forEach((listener) => listener());
+    const yard = renderer.labelTarget("depot-1");
+    expect(yard?.size.h).toBe(16);
+    expect(yard?.size.w).toBeGreaterThan(16);
+  });
+  describe("depot label cost", () => {
+    const base = {
+      name: "D",
+      polygon: [[37.5, 127], [37.5, 127.004], [37.5015, 127.004], [37.5015, 127]] as Array<[number, number]>,
+      selected: false,
+      operational: true,
+      connected: true,
+      capacity: 8,
+      assigned: 1,
+      routeColor: null,
+      routePoint: null,
+      stationPoints: [] as Array<[number, number]>,
+      progress: null,
+    };
+    const lengthwise = [[37.50075, 126.99], [37.50075, 127.014]] as Array<[number, number]>;
+
+    it("does not redraw a depot when only the route geometry reference changes", () => {
+      const renderer = new DepotRenderer(L.layerGroup(), { getZoom: () => 15, on: vi.fn() });
+      renderer.reconcileEntities([{ ...base, id: "a", routePaths: [lengthwise], geometryKey: "k1" }]);
+      const first = renderer.labelTarget("a");
+      renderer.reconcileEntities([{ ...base, id: "a", routePaths: [[...lengthwise]], geometryKey: "k1" }]);
+      expect(renderer.labelTarget("a")).toBe(first);
+      renderer.reconcileEntities([{ ...base, id: "a", routePaths: [[...lengthwise]], geometryKey: "k2" }]);
+      expect(renderer.labelTarget("a")).not.toBe(first);
+    });
+
+    it("only avoids the route for depots near the viewport, then plans a depot once it scrolls into view", () => {
+      const alongNorthEdge = [[37.50165, 126.99], [37.50165, 127.014]] as Array<[number, number]>;
+      const shift = (points: Array<[number, number]>) => points.map(([lat, lng]) => [lat + 3, lng + 3] as [number, number]);
+      let bounds = { getSouth: () => 37.4, getNorth: () => 37.6, getWest: () => 126.9, getEast: () => 127.1 };
+      const listeners: Array<() => void> = [];
+      const renderer = new DepotRenderer(L.layerGroup(), { getZoom: () => 15, on: (_t, l) => listeners.push(l), getBounds: () => bounds });
+      const near = { ...base, id: "near", routePaths: [alongNorthEdge], geometryKey: "n" };
+      const far = { ...base, id: "far", polygon: shift(base.polygon), routePaths: [shift(alongNorthEdge)], geometryKey: "f" };
+      renderer.reconcileEntities([near, far]);
+      const isNorthmostAbove = (id: string, polygon: Array<[number, number]>) => {
+        const placement = renderer.labelTarget(id)!.placement;
+        return placement.side === "above" && placement.point[0] === Math.max(...polygon.map((p) => p[0]));
+      };
+      expect(isNorthmostAbove("near", base.polygon)).toBe(false);
+      expect(isNorthmostAbove("far", far.polygon)).toBe(true);
+
+      bounds = { getSouth: () => 40.4, getNorth: () => 40.6, getWest: () => 129.9, getEast: () => 130.1 };
+      listeners.forEach((listener) => listener());
+      expect(isNorthmostAbove("far", far.polygon)).toBe(false);
+    });
+  });
   it("updates construction progress without rebuilding unrelated layers", () => {
     const projectGroup = L.layerGroup();
     const draftGroup = L.layerGroup();

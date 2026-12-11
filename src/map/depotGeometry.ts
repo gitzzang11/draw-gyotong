@@ -4,6 +4,8 @@
  * 기준: docs/design/DESIGN_SYSTEM.md §11 차량기지, 시안 design/mockups/depot-map/index.html.
  * 계산은 기지 중심 기준 미터 평면에서 하고 결과만 위경도로 되돌린다.
  */
+import { getLodMode } from "./lod";
+
 export type LatLng = [number, number];
 
 interface Point {
@@ -27,7 +29,30 @@ export const DEPOT_DETAIL_SLOT_PX = 8;
 /** 검수고 글씨가 들어갈 최소 너비(px). */
 export const DEPOT_SHED_LABEL_MIN_PX = 44;
 
-export type DepotLod = "detail" | "sign";
+/** 이 폭(px)보다 작은 기지는 줌이 커도 다각형·유치선을 그리지 않고 차고 기호만 둔다. */
+export const DEPOT_YARD_MIN_LONG_PX = 40;
+
+/** none: 그리지 않음(전체 보기) · glyph: 작은 차고 기호(지역) · yard: 면 + 단순 유치선 + 배정/수용 · detail: 칸·검수고·이름표까지. */
+export type DepotLod = "none" | "glyph" | "yard" | "detail";
+
+export type DepotLabelSide = "above" | "below" | "left" | "right";
+
+export interface DepotLabelSize {
+  w: number;
+  h: number;
+}
+
+export interface DepotLabelPlacement {
+  /** 꼬리표가 붙는 다각형 꼭짓점. */
+  point: LatLng;
+  side: DepotLabelSide;
+}
+
+/** 꼬리표와 앵커 사이 간격(px). */
+export const DEPOT_LABEL_GAP_PX = 4;
+/** 기호·꼬리표를 탭 대상으로 칠 때 화면 상자의 최소 변(px). */
+export const DEPOT_LABEL_MIN_TOUCH_PX = 44;
+const STATION_CLEARANCE_PX = 8;
 
 export interface DepotSlotShape {
   corners: LatLng[];
@@ -47,8 +72,8 @@ export interface DepotLayout {
   /** 유치선 분기점 → 사각형 끝 → 본선의 가장 가까운 점(마지막 구간만 사각형 밖). 연결 노선이 없으면 빈 배열. */
   throat: LatLng[];
   center: LatLng;
-  tagAnchor: LatLng;
-  bottomAnchor: LatLng;
+  /** 다각형을 감싸는 긴 축 방향 사각형의 긴 변(m). 확대 표시 가능 여부와 무관하다. */
+  extentLongM: number;
   longM: number;
   shortM: number;
 }
@@ -91,15 +116,160 @@ export function metersPerPixel(zoom: number, latitude: number) {
   return (EARTH_PIXEL_METERS_AT_ZOOM_0 * Math.cos((latitude * Math.PI) / 180)) / 2 ** zoom;
 }
 
-/** 화면에서 보이는 크기로 확대 표시(`detail`)와 표지(`sign`)를 고른다. */
-export function chooseDepotLod(size: { longM: number; shortM: number; trackCount: number; slotsPerTrack: number }, metersPerPx: number): DepotLod {
+/** 지도 공통 LOD(`getLodMode`)와 화면 크기로 기지 표시 단계를 고른다. */
+export function chooseDepotLod(
+  size: { longM: number; shortM: number; trackCount: number; slotsPerTrack: number; extentLongM: number },
+  metersPerPx: number,
+  zoom: number,
+): DepotLod {
+  const mode = getLodMode(zoom);
+  if (mode === "overview") return "none";
+  if (mode === "district") return "glyph";
+  if (size.extentLongM / metersPerPx < DEPOT_YARD_MIN_LONG_PX) return "glyph";
   const longPx = size.longM / metersPerPx;
   const shortPx = size.shortM / metersPerPx;
   const needLong = Math.max(DEPOT_DETAIL_MIN_LONG_PX, (size.slotsPerTrack * DEPOT_DETAIL_SLOT_PX) / 0.4);
   const needShort = Math.max(DEPOT_DETAIL_MIN_SHORT_PX, size.trackCount * DEPOT_DETAIL_TRACK_PITCH_PX);
-  return longPx >= needLong && shortPx >= needShort ? "detail" : "sign";
+  return longPx >= needLong && shortPx >= needShort ? "detail" : "yard";
 }
 
+/** 태그 한 줄의 화면 너비 추정(px): 글자는 한글 한 칸 = 글꼴 크기, 영문·숫자 = 0.62배, 여기에 안쪽 여백·테두리·앞 아이콘을 더한다. */
+export function estimateTagWidthPx(text: string, options: { compact: boolean; leadPx: number }) {
+  const font = options.compact ? 10 : 12;
+  let glyphs = 0;
+  for (const ch of text) glyphs += ch.charCodeAt(0) < 128 ? 0.62 * font : font;
+  return Math.ceil(glyphs + (options.compact ? 11 : 15) + options.leadPx);
+}
+export interface PixelBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** 앵커(화면 px, y 아래로) 기준 꼬리표 상자. */
+export function depotLabelBox(anchor: Point, side: DepotLabelSide, size: DepotLabelSize, gap = DEPOT_LABEL_GAP_PX): PixelBox {
+  switch (side) {
+    case "above": return { x0: anchor.x - size.w / 2, x1: anchor.x + size.w / 2, y0: anchor.y - gap - size.h, y1: anchor.y - gap };
+    case "below": return { x0: anchor.x - size.w / 2, x1: anchor.x + size.w / 2, y0: anchor.y + gap, y1: anchor.y + gap + size.h };
+    case "left": return { x0: anchor.x - gap - size.w, x1: anchor.x - gap, y0: anchor.y - size.h / 2, y1: anchor.y + size.h / 2 };
+    case "right": return { x0: anchor.x + gap, x1: anchor.x + gap + size.w, y0: anchor.y - size.h / 2, y1: anchor.y + size.h / 2 };
+  }
+}
+
+/** 탭 대상으로 쓸 상자: 꼬리표 상자를 가운데 기준으로 `minPx` 이상이 되게 넓힌다. */
+export function depotLabelTouchBox(anchor: Point, side: DepotLabelSide, size: DepotLabelSize, minPx = DEPOT_LABEL_MIN_TOUCH_PX): PixelBox {
+  const box = depotLabelBox(anchor, side, size);
+  const cx = (box.x0 + box.x1) / 2;
+  const cy = (box.y0 + box.y1) / 2;
+  const halfW = Math.max(size.w, minPx) / 2;
+  const halfH = Math.max(size.h, minPx) / 2;
+  return { x0: cx - halfW, x1: cx + halfW, y0: cy - halfH, y1: cy + halfH };
+}
+
+/**
+ * 화면 한 점이 기지 기호·꼬리표의 어디에 닿았나: 그려진 상자 안(`drawn`), 44px까지 덧댄 탭 여백(`padding`), 밖(`null`).
+ * 그려진 곳은 기지로 고르고, 여백만 닿았을 때는 그 자리의 노선·역·열차에 양보한다.
+ */
+export function depotLabelHit(tap: Point, anchor: Point, side: DepotLabelSide, size: DepotLabelSize): "drawn" | "padding" | null {
+  const inside = (box: PixelBox) => tap.x >= box.x0 && tap.x <= box.x1 && tap.y >= box.y0 && tap.y <= box.y1;
+  if (inside(depotLabelBox(anchor, side, size))) return "drawn";
+  return inside(depotLabelTouchBox(anchor, side, size)) ? "padding" : null;
+}
+
+function pointBoxDistance(p: Point, b: PixelBox) {
+  return Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
+}
+
+function pointSegmentDistance(p: Point, a: Point, b: Point) {
+  const n = nearestOnSegment(a, b, p);
+  return Math.hypot(n.x - p.x, n.y - p.y);
+}
+
+function segmentsCross(a: Point, b: Point, c: Point, d: Point) {
+  const side = (p: Point, q: Point, r: Point) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+}
+
+function segmentBoxDistance(a: Point, b: Point, box: PixelBox) {
+  if (pointBoxDistance(a, box) === 0 || pointBoxDistance(b, box) === 0) return 0;
+  const corners: Point[] = [{ x: box.x0, y: box.y0 }, { x: box.x1, y: box.y0 }, { x: box.x1, y: box.y1 }, { x: box.x0, y: box.y1 }];
+  for (let i = 0; i < 4; i += 1) if (segmentsCross(a, b, corners[i], corners[(i + 1) % 4])) return 0;
+  return Math.min(pointBoxDistance(a, box), pointBoxDistance(b, box), ...corners.map((corner) => pointSegmentDistance(corner, a, b)));
+}
+
+/** 꼬리표 상자와 노선·역의 거리가 이만큼 넘으면 더 멀어도 같은 점수로 본다(px). 먼 노선은 계산에서 뺄 수 있게 한다. */
+const LABEL_CLEARANCE_CAP_PX = 80;
+
+/**
+ * 꼬리표(기호) 자리: 다각형 꼭짓점 × 위·아래·왼·오른쪽 가운데, 꼬리표 상자가 연결 노선 전체와 그 역에서
+ * 화면에서 가장 멀리 떨어지는 곳(80px 넘게 떨어지면 모두 같은 점수). 상자가 기지 안쪽에 놓이는 후보는 뺀다.
+ * 동점이면 더 북쪽 꼭짓점의 위쪽을 먼저 쓴다. 후보 근처(다각형 상자 + 꼬리표 크기 + 80px)에 노선·역이 없으면 그 자리.
+ */
+export function chooseDepotLabelPlacement(input: {
+  polygon: readonly LatLng[];
+  routePaths: ReadonlyArray<readonly LatLng[]>;
+  stationPoints: readonly LatLng[];
+  size: DepotLabelSize;
+  metersPerPx: number;
+}): DepotLabelPlacement {
+  const { polygon, size, metersPerPx } = input;
+  const order = polygon.map((_, index) => index).sort((i, j) => polygon[j][0] - polygon[i][0]);
+  const fallback: DepotLabelPlacement = { point: polygon[order[0]], side: "above" };
+
+  const center = polygonCenter(polygon);
+  const reachM = (Math.max(size.w, size.h) + DEPOT_LABEL_GAP_PX + LABEL_CLEARANCE_CAP_PX) * metersPerPx;
+  const padLat = reachM / METERS_PER_DEGREE_LAT;
+  const padLng = reachM / (METERS_PER_DEGREE_LNG * Math.cos((center[0] * Math.PI) / 180));
+  let south = Infinity;
+  let north = -Infinity;
+  let west = Infinity;
+  let east = -Infinity;
+  for (const [lat, lng] of polygon) {
+    south = Math.min(south, lat);
+    north = Math.max(north, lat);
+    west = Math.min(west, lng);
+    east = Math.max(east, lng);
+  }
+  south -= padLat;
+  north += padLat;
+  west -= padLng;
+  east += padLng;
+  const near = (p: LatLng, q: LatLng = p) =>
+    Math.max(p[0], q[0]) >= south && Math.min(p[0], q[0]) <= north && Math.max(p[1], q[1]) >= west && Math.min(p[1], q[1]) <= east;
+
+  const projector = makeProjector(center);
+  const toPx = (p: LatLng): Point => {
+    const m = projector.toPoint(p);
+    return { x: m.x / metersPerPx, y: -m.y / metersPerPx };
+  };
+  const segments: Array<[Point, Point]> = [];
+  for (const path of input.routePaths) {
+    if (path.length === 1 && near(path[0])) segments.push([toPx(path[0]), toPx(path[0])]);
+    for (let i = 0; i + 1 < path.length; i += 1) if (near(path[i], path[i + 1])) segments.push([toPx(path[i]), toPx(path[i + 1])]);
+  }
+  const stations = input.stationPoints.filter((p) => near(p)).map(toPx);
+  if (segments.length === 0 && stations.length === 0) return fallback;
+
+  const poly = polygon.map(toPx);
+  const sides: DepotLabelSide[] = ["above", "below", "right", "left"];
+  let best = fallback;
+  let bestScore = -Infinity;
+  for (const index of order) {
+    for (const side of sides) {
+      const box = depotLabelBox(poly[index], side, size);
+      if (pointInPolygon(poly, { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 })) continue;
+      let score = LABEL_CLEARANCE_CAP_PX;
+      for (const [a, b] of segments) score = Math.min(score, segmentBoxDistance(a, b, box));
+      for (const station of stations) score = Math.min(score, pointBoxDistance(station, box) - STATION_CLEARANCE_PX);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { point: polygon[index], side };
+      }
+    }
+  }
+  return best;
+}
 function makeProjector(origin: LatLng) {
   const k = Math.cos((origin[0] * Math.PI) / 180);
   return {
@@ -280,9 +450,8 @@ export function layoutDepot(input: { polygon: readonly LatLng[]; capacity: numbe
     v0: Math.min(...poly.map((p) => p.y)),
     v1: Math.max(...poly.map((p) => p.y)),
   };
-  const top = input.polygon.reduce((best, p) => (p[0] > best[0] ? p : best), input.polygon[0]);
-  const bottom = input.polygon.reduce((best, p) => (p[0] < best[0] ? p : best), input.polygon[0]);
-  const base = { trackCount: 0, slotsPerTrack: 0, tracks: [], slots: [], shed: [], shedCenter: origin, shedLengthM: 0, throat: [], center: origin, tagAnchor: top, bottomAnchor: bottom };
+  const extentLongM = bounds.u1 - bounds.u0;
+  const base = { trackCount: 0, slotsPerTrack: 0, tracks: [], slots: [], shed: [], shedCenter: origin, shedLengthM: 0, throat: [], center: origin, extentLongM };
   let rect = largestInscribedRect(poly, bounds);
   if (!rect) return { ...base, usable: false, longM: 0, shortM: 0 };
 
@@ -369,8 +538,7 @@ export function layoutDepot(input: { polygon: readonly LatLng[]; capacity: numbe
     shedLengthM: rect.u1 - shedStart,
     throat,
     center: fromUv({ x: (rect.u0 + rect.u1) / 2, y: vMid }),
-    tagAnchor: top,
-    bottomAnchor: bottom,
+    extentLongM,
     longM: length,
     shortM: height,
   };

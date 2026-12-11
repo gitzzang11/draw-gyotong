@@ -20,6 +20,7 @@ describe("map render entity builders", () => {
       selectedDepotId: "depot-1",
       isOperational,
       routes: [{ id: "line-1", color: "#17A88B", coordinates: [[37.49, 127], [37.49, 127.02]] }],
+      stations: [{ position: [37.49, 127.02], connectedRouteIds: ["line-1"] }, { position: [37.6, 127.5], connectedRouteIds: ["other-line"] }],
       fleets: [{ routeId: "line-1", sets: 3 }, { routeId: "other-line", sets: 9 }],
       projects: [],
     })).toEqual([{
@@ -33,6 +34,9 @@ describe("map render entity builders", () => {
       assigned: 3,
       routeColor: "#17A88B",
       routePoint: [37.49, 127.005],
+      routePaths: [[[37.49, 127], [37.49, 127.02]]],
+      stationPoints: [[37.49, 127.02]],
+      geometryKey: expect.any(String),
       progress: null,
     }]);
     expect(depots[0].connectedRouteIds).toEqual(["line-1"]);

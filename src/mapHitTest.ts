@@ -7,6 +7,8 @@ export type MapHitCandidate = {
   label: string;
   distancePx: number;
   hit: boolean;
+  /** 눈에 보이는 대상 가까이의 넓힌 탭 영역에 든 약한 적중. 다른 어떤 적중도 없을 때만 고른다. */
+  weak?: boolean;
   data?: unknown;
 };
 
@@ -22,6 +24,9 @@ const priorities: Record<MapTargetKind, number> = {
   blueprint: 5,
   route: 6,
 };
+
+/** 약한 적중은 어떤 강한 후보(우선순위 6 × 100 + 반경)보다도 뒤로 민다. */
+const WEAK_HIT_PENALTY = 10_000;
 
 const allowedKinds: Record<MapWorkspaceMode, ReadonlySet<MapTargetKind>> = {
   management: new Set(["train", "station", "transfer", "depot", "route"]),
@@ -81,7 +86,7 @@ export function rankMapTargets(candidates: MapHitCandidate[], pointerType: strin
     .filter((candidate) => candidate.hit && (!mode || isTargetAllowedInMode(candidate.kind, mode)))
     .map((candidate): RankedMapTarget => ({
       ...candidate,
-      score: priorities[candidate.kind] * 100 + Math.max(0, candidate.distancePx - touchAdjustment),
+      score: (candidate.weak ? WEAK_HIT_PENALTY : 0) + priorities[candidate.kind] * 100 + Math.max(0, candidate.distancePx - touchAdjustment),
     }))
     .sort((a, b) => a.score - b.score);
 }

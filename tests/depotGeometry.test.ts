@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   chooseDepotLod,
   clampAssignedSets,
+  chooseDepotLabelPlacement,
+  depotLabelBox,
+  depotLabelHit,
+  depotLabelTouchBox,
   depotTrackCount,
   depotVisualState,
   layoutDepot,
@@ -103,28 +107,116 @@ describe("depot display state", () => {
 });
 
 describe("depot level of detail", () => {
-  const size = { longM: 400, shortM: 120, trackCount: 4, slotsPerTrack: 2 };
+  const size = { longM: 400, shortM: 120, trackCount: 4, slotsPerTrack: 2, extentLongM: 460 };
+  const lat = ORIGIN[0];
+  const lodAt = (s: typeof size, zoom: number) => chooseDepotLod(s, metersPerPixel(zoom, lat), zoom);
 
-  it("switches from detail to sign as the rendered size shrinks", () => {
-    expect(chooseDepotLod(size, 1)).toBe("detail");
-    expect(chooseDepotLod(size, 4)).toBe("sign");
+  it("draws nothing in overview and only a glyph at district zoom, whatever the screen size", () => {
+    expect(chooseDepotLod(size, 0.1, 10)).toBe("none");
+    expect(chooseDepotLod(size, 0.1, 11)).toBe("glyph");
+    expect(chooseDepotLod(size, 0.1, 14)).toBe("glyph");
+  });
+
+  it("shows a yard at build zoom while the usable rectangle is too small for slots, then detail", () => {
+    expect(lodAt(size, 15)).toBe("yard");
+    expect(lodAt(size, 16)).toBe("detail");
+    expect(lodAt(size, 18)).toBe("detail");
+  });
+
+  it("falls back to a glyph at build zoom when the polygon is tiny on screen", () => {
+    const tiny = { ...size, extentLongM: 40 };
+    expect(lodAt(tiny, 15)).toBe("glyph");
+    expect(lodAt({ ...tiny, extentLongM: 400 }, 15)).toBe("yard");
+  });
+
+  it("needs room for every track row before detail", () => {
+    const thin = { longM: 600, shortM: 30, trackCount: 3, slotsPerTrack: 2, extentLongM: 600 };
+    expect(chooseDepotLod(thin, 1, 17)).toBe("yard");
+  });
+
+  it("switches detail to yard at the long-edge threshold", () => {
     const roomy = { ...size, shortM: 200 };
-    expect(chooseDepotLod(roomy, 3.3)).toBe("detail");
-    expect(chooseDepotLod(roomy, 3.4)).toBe("sign");
-  });
-
-  it("needs room for every track row, not only a long enough polygon", () => {
-    const thin = { longM: 600, shortM: 30, trackCount: 3, slotsPerTrack: 2 };
-    expect(chooseDepotLod(thin, 1)).toBe("sign");
-  });
-
-  it("turns a city-scale zoom into a sign and a street-scale zoom into detail for a typical depot", () => {
-    const lat = ORIGIN[0];
-    expect(chooseDepotLod(size, metersPerPixel(14, lat))).toBe("sign");
-    expect(chooseDepotLod(size, metersPerPixel(17, lat))).toBe("detail");
+    expect(chooseDepotLod(roomy, 3.3, 16)).toBe("detail");
+    expect(chooseDepotLod(roomy, 3.4, 16)).toBe("yard");
   });
 });
 
+describe("depot label placement", () => {
+  const at = (dx: number, dy: number): LatLng => [ORIGIN[0] + dy / M_LAT, ORIGIN[1] + dx / M_LNG];
+  const polygon = rotatedRect(200, 100, 0);
+  const size = { w: 40, h: 16 };
+  const mpp = 1;
+
+  function boxOf(placement: ReturnType<typeof chooseDepotLabelPlacement>) {
+    const p = placement.point;
+    return depotLabelBox({ x: (p[1] - ORIGIN[1]) * M_LNG / mpp, y: -((p[0] - ORIGIN[0]) * M_LAT) / mpp }, placement.side, size);
+  }
+
+  it("keeps the label box off a route that runs lengthwise through the depot", () => {
+    const route = [at(-300, 0), at(300, 0)];
+    const placement = chooseDepotLabelPlacement({ polygon, routePaths: [route], stationPoints: [], size, metersPerPx: mpp });
+    const box = boxOf(placement);
+    const lineY = 0;
+    expect(box.y0 > lineY || box.y1 < lineY).toBe(true);
+    expect(Math.min(Math.abs(box.y0 - lineY), Math.abs(box.y1 - lineY))).toBeGreaterThan(20);
+  });
+
+  it("moves the label away from a station sitting at the polygon edge", () => {
+    const station = at(-100, 50);
+    const placement = chooseDepotLabelPlacement({ polygon, routePaths: [[at(-300, 50), station]], stationPoints: [station], size, metersPerPx: mpp });
+    const box = boxOf(placement);
+    const stationPx = { x: -100, y: -50 };
+    const dist = Math.hypot(Math.max(box.x0 - stationPx.x, 0, stationPx.x - box.x1), Math.max(box.y0 - stationPx.y, 0, stationPx.y - box.y1));
+    expect(dist).toBeGreaterThan(60);
+  });
+
+  it("never puts the label box over the depot itself", () => {
+    for (const side of ["west", "east"] as const) {
+      const route = [at(side === "west" ? -300 : 300, 0), at(side === "west" ? -100 : 100, 0)];
+      const placement = chooseDepotLabelPlacement({ polygon, routePaths: [route], stationPoints: [], size, metersPerPx: mpp });
+      const box = boxOf(placement);
+      expect(box.x1 <= -100 || box.x0 >= 100 || box.y1 <= -50 || box.y0 >= 50).toBe(true);
+    }
+  });
+
+  it("falls back to the northmost vertex above the depot when no route is known", () => {
+    const placement = chooseDepotLabelPlacement({ polygon, routePaths: [], stationPoints: [], size, metersPerPx: mpp });
+    expect(placement.side).toBe("above");
+    expect(placement.point[0]).toBeGreaterThan(ORIGIN[0]);
+  });
+
+  it("works for freehand L shapes", () => {
+    const l: LatLng[] = [at(0, 0), at(200, 0), at(200, 60), at(60, 60), at(60, 200), at(0, 200)];
+    const route = [at(-100, 100), at(300, 100)];
+    const placement = chooseDepotLabelPlacement({ polygon: l, routePaths: [route], stationPoints: [], size, metersPerPx: mpp });
+    expect(l).toContainEqual(placement.point);
+  });
+});
+
+describe("depot label tap target", () => {
+  const anchor = { x: 100, y: 100 };
+
+  it("tells the drawn glyph apart from the padding up to a 44px touch target", () => {
+    // 위쪽 기호: 간격 4px → 그려진 상자 x 92–108, y 80–96, 탭 상자 x 78–122, y 66–110
+    const glyph = { w: 16, h: 16 };
+    expect(depotLabelHit({ x: 100, y: 88 }, anchor, "above", glyph)).toBe("drawn");
+    expect(depotLabelHit({ x: 100 + 21, y: 88 }, anchor, "above", glyph)).toBe("padding");
+    expect(depotLabelHit({ x: 100 + 23, y: 88 }, anchor, "above", glyph)).toBeNull();
+    expect(depotLabelHit({ x: 100, y: 88 - 23 }, anchor, "above", glyph)).toBeNull();
+  });
+
+  it("covers a wide tag fully and pads only the short side", () => {
+    const tag = { w: 80, h: 16 };
+    const box = depotLabelTouchBox(anchor, "below", tag);
+    expect(box.x1 - box.x0).toBe(80);
+    expect(box.y1 - box.y0).toBe(44);
+    expect(depotLabelHit({ x: 139, y: 112 }, anchor, "below", tag)).toBe("drawn");
+  });
+
+  it("does not hit away from the label", () => {
+    expect(depotLabelHit({ x: 300, y: 300 }, anchor, "right", { w: 30, h: 16 })).toBeNull();
+  });
+});
 type Shape = { name: string; points: Array<[number, number]>; usable: boolean };
 const shapes: Shape[] = [
   { name: "rectangle", points: [[-100, -40], [100, -40], [100, 40], [-100, 40]], usable: true },

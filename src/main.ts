@@ -231,6 +231,7 @@ import {
 } from "./map/stationRenderer.ts";
 import { TRAIN_SYMBOL_STYLES, TrainRenderer, type TrainRenderEntity, type TrainSymbolStyle } from "./map/trainRenderer.ts";
 import { DepotRenderer } from "./map/depotRenderer.ts";
+import { depotLabelHit } from "./map/depotGeometry.ts";
 import {
   buildConstructionRenderEntities,
   buildDepotRenderEntities,
@@ -3564,15 +3565,20 @@ function collectMapHitCandidates(point: L.Point, pointerType: string): MapHitCan
     }
   }
   for (const depot of networkState.depots) {
-    if (!coordinatesMeetTapBounds(depot.polygon, tapBounds)) continue;
+    const label = depotRenderer.labelTarget(depot.id);
+    const labelHit = label === null ? null : depotLabelHit(point, map.latLngToContainerPoint(L.latLng(...label.placement.point)), label.placement.side, label.size);
+    if (labelHit === null && !coordinatesMeetTapBounds(depot.polygon, tapBounds)) continue;
     const polygon = depot.polygon.map((coordinate) => map.latLngToContainerPoint(L.latLng(...coordinate)));
-    const inside = hitPointInPolygon(point, polygon);
+    const insidePolygon = hitPointInPolygon(point, polygon);
+    const inside = labelHit !== null || insidePolygon;
     candidates.push({
       id: depot.id,
       kind: "depot",
       label: depot.name,
       distancePx: inside ? 0 : Number.POSITIVE_INFINITY,
       hit: inside,
+      // 그려진 기호·꼬리표나 부지를 누르면 기지, 덧댄 여백만 닿았으면 그 자리의 노선·역·열차가 먼저다.
+      weak: labelHit === "padding" && !insidePolygon,
       data: { kind: "depot", depotId: depot.id } satisfies MapSelectionData,
     });
   }
@@ -10248,6 +10254,7 @@ function reconcileMapDepots(selectedId?: string) {
     selectedDepotId,
     isOperational: (depotId: string) => isDepotOperational(depotId, constructionState.projects),
     routes: networkState.routes,
+    stations: networkState.stations,
     fleets: operationsState.fleets,
     projects: constructionState.projects,
   }));

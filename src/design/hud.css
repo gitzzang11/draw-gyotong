@@ -1659,7 +1659,8 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
 .depot-map-label { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap; font: 800 12px/16px var(--font-ui); color: var(--text-1); font-variant-numeric: tabular-nums; }
 .depot-map-label--above { transform: translate(-50%, calc(-100% - 4px)); }
 .depot-map-label--below { transform: translate(-50%, 4px); }
-.depot-map-label--sign { transform: translate(-50%, -14px); }
+.depot-map-label--left { transform: translate(calc(-100% - 4px), -50%); }
+.depot-map-label--right { transform: translate(4px, -50%); }
 .depot-map-label--shed { transform: translate(-50%, -50%); }
 .depot-map-label__row, .depot-map-label__states { display: flex; align-items: center; justify-content: center; gap: 3px; }
 .depot-tag { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 6px; border: 1.5px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
@@ -1670,8 +1671,12 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
 .depot-tag--full { background: var(--signal-caution); border-color: var(--text-1); color: #15171A; }
 .depot-tag--hazard { border-color: var(--signal-caution-text); padding-left: 2px; }
 .depot-hazard { flex: none; width: 18px; height: 18px; margin-right: 4px; border-radius: 2px; background: var(--hazard-pattern); }
-.depot-sign { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
-.depot-sign svg { width: 20px; height: 20px; }
-.depot-sign--selected { border-width: 4px; }
-.depot-sign--muted { border-color: var(--text-3); border-style: dashed; color: var(--text-3); }
+.depot-tag--compact { height: 16px; padding: 0 4px; font: 800 10px/12px var(--font-ui); }
+.depot-tag--compact svg { width: 12px; height: 12px; margin-left: -2px; }
+.depot-tag--compact .depot-hazard { width: 10px; height: 10px; margin-right: 2px; }
+.depot-glyph { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
+.depot-glyph svg { width: 11px; height: 11px; }
+.depot-glyph--selected { border-width: 3px; }
+.depot-glyph--muted { border-color: var(--text-3); border-style: dashed; color: var(--text-3); }
+.depot-glyph--building { border-color: var(--signal-caution-text); border-style: dashed; }
 .depot-shed-label { padding: 0 4px; border: 1px solid var(--text-1); border-radius: 2px; background: var(--surface-0); font: 800 11px/16px var(--font-ui); }

@@ -42,13 +42,26 @@ export function buildDepotRenderEntities(
     selectedDepotId?: string | null;
     isOperational(id: string): boolean;
     routes: readonly DepotRouteSource[];
+    stations?: ReadonlyArray<{ position: [number, number]; connectedRouteIds: readonly string[] }>;
     fleets: ReadonlyArray<{ routeId: string; sets: number }>;
     projects: readonly DepotProjectSource[];
   },
 ): DepotRenderEntity[] {
+  const pathKeys = new Map<string, number>();
+  const pathKey = (route: DepotRouteSource) => {
+    let key = pathKeys.get(route.id);
+    if (key === undefined) {
+      key = route.coordinates.length;
+      for (const c of route.coordinates) key = (key * 31 + c[0] * 1e5 + c[1] * 1e5) % 1e12;
+      pathKeys.set(route.id, key);
+    }
+    return key;
+  };
   return depots.map((depot) => {
     const operational = options.isOperational(depot.id);
     const link = nearestConnectedRoute(depot, options.routes);
+    const routePaths = options.routes.filter((route) => depot.connectedRouteIds.includes(route.id));
+    const stationPoints = (options.stations ?? []).filter((station) => station.connectedRouteIds.some((id) => depot.connectedRouteIds.includes(id))).map((station) => station.position);
     const project = operational ? undefined : options.projects.find((item) => item.depotIds.includes(depot.id) && item.status !== "operating");
     return {
       id: depot.id,
@@ -61,6 +74,9 @@ export function buildDepotRenderEntities(
       assigned: clampAssignedSets(assignedDepotSets(depot, options.fleets), depot.capacity),
       routeColor: link?.color ?? null,
       routePoint: link?.point ?? null,
+      routePaths: routePaths.map((route) => route.coordinates),
+      stationPoints,
+      geometryKey: `${routePaths.map(pathKey).join(",")}|${stationPoints.length}:${stationPoints.reduce((sum, p) => (sum * 31 + p[0] * 1e5 + p[1] * 1e5) % 1e12, 0)}`,
       progress: project ? constructionProgress(project) : null,
     };
   });
