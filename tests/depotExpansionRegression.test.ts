@@ -73,7 +73,6 @@ function depotContext(options: {
       getRouteTrainType: () => "heavy",
       getServiceOperation: () => { throw new Error("not used"); },
       calculateForecast: () => { throw new Error("not used"); },
-      getLatestDailyRecord: () => undefined,
       getExpressConfig: () => { throw new Error("not used"); },
       getPathOption: () => undefined,
     },

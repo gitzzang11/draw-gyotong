@@ -210,6 +210,7 @@ import {
 import { LoanStateOwner } from "./simulation/finance/loanStateOwner.ts";
 import { LayerManager } from "./map/layerManager.ts";
 import { checkTrainRules, trainConstructionRules, turnAngles } from "./domain/trainConstructionRules.ts";
+import { additionalSetsForCrowding, additionalSetsForWait, highCrowdingLevel, initialRecommendedSets, longWaitMin, peakForecastHour, routeWaitMin } from "./domain/trainAllocation.ts";
 import { defaultCars, DEFAULT_TRAIN_TYPE, normalizeTrainType, roundCost, trainCatalog, type TrainType } from "./domain/trainTypes.ts";
 import { LineRenderer, type LineRenderEntity } from "./map/lineRenderer.ts";
 import {
@@ -2192,9 +2193,17 @@ const fleetOperations = new FleetOperationsController<SaveState>({
   },
   rules: {
     getRouteTrainType: (route) => routeTrainType(route),
-    getServiceOperation: (service) => getOperatingServiceOperation(service),
-    calculateForecast: (fleetSource) => calculateDemandResponsiveForecast(fleetSource),
-    getLatestDailyRecord: () => financeState.statistics.dailyRecords.at(-1),
+    getServiceOperation: (service, fleetSource) => getOperatingServiceOperation(service, fleetSource),
+    getRouteBasis: (routeId) => {
+      const operation = calculateRouteOperation(routeId);
+      return {
+        sets: getFleetsServingRoute(routeId).reduce((sum, fleet) => sum + fleet.sets, 0),
+        crowding: operation.crowding,
+        waitMin: operation.waitMin,
+      };
+    },
+    calculatePeakForecast: (fleetSource) => calculateDemandResponsiveForecast(fleetSource, undefined, peakForecastHour),
+    getForecastVersion: () => trainAllocationForecastVersion(),
     getExpressConfig: (routeId) => getExpressConfig(routeId),
     getPathOption: () => currentOperatingServicePathOption(),
   },
@@ -2819,7 +2828,7 @@ statisticsButton?.addEventListener("click", openStatisticsScreen);
 closeStatisticsButton?.addEventListener("click", closeStatisticsScreen);
 
 closeStationManagerButton?.addEventListener("click", closeStationManager);
-closeDepotManagerButton?.addEventListener("click", () => fleetOperations.closeDepotManager());
+closeDepotManagerButton?.addEventListener("click", () => fleetOperations.dismissDepotManager());
 newsButton?.addEventListener("click", openNewsScreen);
 closeNewsButton?.addEventListener("click", closeNewsScreen);
 newsFilter?.addEventListener("change", renderNewsFeed);
@@ -10602,7 +10611,7 @@ function calculateLegacyRouteOperation(routeId: string, fleetSource = operations
   // 일 수요의 10.5%가 첨두 한 시간에 발생하고 그중 58%가 혼잡 방향에 몰린다고 본다.
   const hourlyDemand = dailyDemand * peakDirectionalDemandShare;
   const crowding = hourlyCapacity > 0 ? Math.round((hourlyDemand / hourlyCapacity) * 100) / 100 : 0;
-  const waitMin = headwayMin > 0 ? Math.round((headwayMin / 2) * Math.max(1, crowding * 0.75) * 10) / 10 : 0;
+  const waitMin = routeWaitMin(headwayMin, crowding);
   const fleetMaintenance = routeFleets.reduce((sum, fleet) => sum + getFleetMaintenanceCost(fleet), 0);
   const operatingCost = fleetMaintenance;
   return { routeId, headwayMin, crowding, waitMin, dailyDemand, hourlyCapacity, operatingCost };
@@ -10637,9 +10646,7 @@ function calculateRouteOperation(routeId: string): RouteOperation {
   const summary = congestionRuntimeState.routeCongestionSummaries.find((item) => item.routeId === routeId);
   const hourlyCapacity = getRoutingServiceCapacities(routeId).reduce((sum, capacity) => sum + capacity.hourlyCapacity, 0);
   const crowding = summary?.representativeCrowding ?? 0;
-  const waitMin = base.headwayMin > 0
-    ? Math.round((base.headwayMin / 2) * Math.max(1, crowding * 0.75) * 10) / 10
-    : 0;
+  const waitMin = routeWaitMin(base.headwayMin, crowding);
   return { ...base, dailyDemand, hourlyCapacity, crowding, waitMin };
 }
 
@@ -10748,7 +10755,7 @@ function refreshOperationSuggestions(force = false) {
     const costPerSet = trainCatalog[trainType].pricePerCar * cars;
 
     if (operation.dailyDemand > 0 && sets === 0) {
-      const recommendedSets = Math.max(2, Math.ceil(Math.max(2, route.lengthKm / 4)));
+      const recommendedSets = initialRecommendedSets(route.lengthKm);
       add(
         "train-shortage",
         "critical",
@@ -10765,8 +10772,8 @@ function refreshOperationSuggestions(force = false) {
         connectedCapacity > 0 ? "구매 화면 열기" : "차량기지 건설",
         recommendedSets,
       );
-    } else if (sets > 0 && operation.crowding >= 1.12) {
-      const additionalSets = Math.max(1, Math.ceil(sets * (operation.crowding / 0.82 - 1)));
+    } else if (sets > 0 && operation.crowding >= highCrowdingLevel) {
+      const additionalSets = additionalSetsForCrowding(sets, operation.crowding);
       const projectedCrowding = Math.max(0.2, operation.crowding * (sets / (sets + additionalSets)));
       add(
         "high-crowding",
@@ -10784,8 +10791,8 @@ function refreshOperationSuggestions(force = false) {
         connectedCapacity >= sets + additionalSets ? "구매 화면 열기" : "기지 용량 확인",
         additionalSets,
       );
-    } else if (sets > 0 && operation.waitMin >= 8) {
-      const additionalSets = Math.max(1, Math.ceil(sets * (operation.waitMin / 6 - 1)));
+    } else if (sets > 0 && operation.waitMin >= longWaitMin) {
+      const additionalSets = additionalSetsForWait(sets, operation.waitMin);
       add(
         "long-wait",
         operation.waitMin >= 12 ? "critical" : "warning",
@@ -13019,8 +13026,8 @@ function calculateOperatingForecastForGroups(
   groups: PassengerGroup[],
   fleetSource = operationsState.fleets,
   fare = financeState.economy.fare,
+  hour = Math.floor(simulationRuntimeState.clockMinutes / 60) % 24,
 ): OperatingForecast {
-  const hour = Math.floor(simulationRuntimeState.clockMinutes / 60) % 24;
   const hourlyDemandShare = hour >= 7 && hour <= 9 ? 0.105 : hour >= 17 && hour <= 19 ? 0.095 : 0.045;
   const forecast = calculateOperatingForecast({
     groups,
@@ -13095,8 +13102,9 @@ function calculateStationServiceDemand(
 function calculateDemandResponsiveForecast(
   fleetSource = operationsState.fleets,
   fare = financeState.economy.fare,
+  hour?: number,
 ): DemandResponsiveForecast {
-  const capacityForecast = calculateOperatingForecastForGroups([...demandState.passengerGroups], fleetSource, fare);
+  const capacityForecast = calculateOperatingForecastForGroups([...demandState.passengerGroups], fleetSource, fare, hour);
   const measuredGroups = demandState.passengerGroups.map((group, index) => ({
     ...group,
     crowding: capacityForecast.groupMetrics[index]?.crowding ?? group.crowding,
@@ -13118,13 +13126,24 @@ function calculateDemandResponsiveForecast(
       : 1;
     return { ...group, activeDemand: Math.max(0, Math.round(group.activeDemand * ratio)) };
   });
-  const forecast = calculateOperatingForecastForGroups(projectedGroups, fleetSource, fare);
+  const forecast = calculateOperatingForecastForGroups(projectedGroups, fleetSource, fare, hour);
   const totalPotential = [...projectedByStation.values()].reduce((sum, state) => sum + state.potentialDemand, 0);
   const totalRealized = [...projectedByStation.values()].reduce((sum, state) => sum + state.realizedDemand, 0);
   return {
     ...forecast,
     captureRate: totalPotential > 0 ? totalRealized / totalPotential : 0,
   };
+}
+
+/** 편성 배치 패널의 예상 캐시를 무효로 만드는 입력(날짜·수요·요금·노선/계통 경로)의 지문. */
+function trainAllocationForecastVersion() {
+  let demand = 0;
+  for (const group of demandState.passengerGroups) demand += group.activeDemand + group.waitMin;
+  let realized = 0;
+  for (const state of demandState.stationDemandStates) realized += state.realizedDemand;
+  const routes = networkState.routes.map((route) => `${route.id}:${route.lengthKm}:${route.operationPaused ? 1 : 0}:${route.visibility}`).join(",");
+  const services = operationsState.services.map((service) => `${service.id}:${service.stopStationIds.join(".")}:${service.pathCoordinates.length}`).join(",");
+  return [analysisStateOwner.current.dayIndex, financeState.economy.fare, demandState.passengerGroups.length, Math.round(demand), Math.round(realized), networkState.stations.length, routes, services].join("|");
 }
 
 function advanceDemandForGameDay(gameDay: number, fare = financeState.economy.fare) {
@@ -14409,7 +14428,7 @@ function openTrainManagerForFleet(fleetId: string, setNumber: number) {
 
 function showTrainManagerModal() {
   if (!trainPanel) return;
-  fleetOperations.renderTrainManager();
+  fleetOperations.openTrainManager();
   playFeedback("select");
 }
 

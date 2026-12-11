@@ -8,7 +8,26 @@ export interface TrainPanelFleet {
   capacity: number;
   speedKmh: number;
   sets: number;
-  addCost: string;
+}
+
+export type TrainPanelTone = "good" | "bad" | "";
+
+export interface TrainPanelRow {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+  /** 좋아지면 good, 나빠지면 bad(색만으로 구분하지 않도록 ▲▼ 표시도 붙는다) */
+  tone: TrainPanelTone;
+  arrow: "" | "▲" | "▼";
+}
+
+export interface TrainPanelPreset {
+  id: "min" | "rec" | "roomy";
+  label: string;
+  sets: number;
+  note: string;
+  selected: boolean;
 }
 
 export interface TrainPanelView {
@@ -17,71 +36,109 @@ export interface TrainPanelView {
   color: string;
   selectedTrain?: string;
   operating: boolean;
+  /** 지금 배치된 편성 수 */
   totalSets: number;
   headway: string;
   hourlyCapacity: number;
   stopCount: number;
   depotCapacity: number;
-  forecastHtml: string;
   fleets: TrainPanelFleet[];
-  addCost: string;
   /** 노선 차종 (노선을 만들 때 정해져 바꿀 수 없다) */
   trainTypeLabel: string;
   trainTypeSummary: string;
   carOptions: number[];
-  defaultCars: number;
+  /** 새 편성의 차량 수 */
+  cars: number;
+  /** 고른 목표 */
+  targetSets: number;
+  targetHeadway: string;
+  pickMax: number;
+  /** ＋가 막혀 있을 때 그 이유 */
+  stepUpBlockedReason?: string;
+  curveHtml: string;
+  presets: TrainPanelPreset[];
+  rows: TrainPanelRow[];
+  /** 기지 수용 막대: 목표 편성 수(기지 수용량으로 자른다) */
+  depotUsed: number;
+  hint?: string;
+  canReviewDepot: boolean;
+  primary: { label: string; cost: string; disabled: boolean };
+  reason?: string;
+  canReset: boolean;
+}
+
+export interface TrainPanelHandlers {
+  onClick: (event: Event) => void;
+  onPointerDown: (event: Event) => void;
+  onPointerMove: (event: Event) => void;
+  onPointerEnd: (event: Event) => void;
+  onKeyDown: (event: Event) => void;
 }
 
 export class TrainPanel {
   readonly kind = "train";
   constructor(private readonly manager: PanelManager, private readonly content: HTMLElement) {}
 
-  render(entityId: string, html: string, onClick: (event: Event) => void, onChange: (event: Event) => void) {
+  render(entityId: string, html: string, handlers: TrainPanelHandlers) {
     this.manager.render(this.kind, entityId, html);
-    this.manager.bind(this.kind, "actions", this.content, "click", onClick);
-    this.manager.bind(this.kind, "fields", this.content, "change", onChange);
+    this.manager.bind(this.kind, "actions", this.content, "click", handlers.onClick);
+    this.manager.bind(this.kind, "pointerdown", this.content, "pointerdown", handlers.onPointerDown);
+    this.manager.bind(this.kind, "pointermove", this.content, "pointermove", handlers.onPointerMove);
+    this.manager.bind(this.kind, "pointerup", this.content, "pointerup", handlers.onPointerEnd);
+    this.manager.bind(this.kind, "pointercancel", this.content, "pointercancel", handlers.onPointerEnd);
+    this.manager.bind(this.kind, "keydown", this.content, "keydown", handlers.onKeyDown);
   }
 
-  renderView(view: TrainPanelView, onClick: (event: Event) => void, onChange: (event: Event) => void) {
-    const full = view.totalSets >= view.depotCapacity;
+  renderView(view: TrainPanelView, handlers: TrainPanelHandlers) {
+    const diff = view.targetSets - view.totalSets;
     const fleets = view.fleets.length === 0
-      ? `<p class="game-inspector__note">배치된 열차가 없습니다. 아래에서 새 편성을 들이세요.</p>`
-      : view.fleets.map((fleet) => `
-        <div class="game-fleet-row">
-          <span class="game-route-item__text"><strong>${escapeHtml(fleet.label)} · ${fleet.cars}량</strong><small>편성당 ${fleet.capacity.toLocaleString("ko-KR")}명 · 평균 ${fleet.speedKmh}km/h</small></span>
-          <span class="dg-seg game-fleet-row__stepper" role="group" aria-label="${escapeHtml(fleet.label)} 편성 수">
-            <button class="dg-seg__item" type="button" data-fleet-id="${escapeHtml(fleet.id)}" data-fleet-step="-1" aria-label="1편성 줄이기">−</button>
-            <span class="game-fleet-row__count">${fleet.sets}편성</span>
-            <button class="dg-seg__item" type="button" data-fleet-id="${escapeHtml(fleet.id)}" data-fleet-step="1" aria-label="1편성 추가, ${escapeHtml(fleet.addCost)}" ${full ? "disabled" : ""}>＋</button>
-          </span>
-          <small class="game-fleet-row__cost">추가 1편성 ${escapeHtml(fleet.addCost)}</small>
-        </div>`).join("");
+      ? `<p class="game-inspector__note">배치된 열차가 없습니다.</p>`
+      : `<ul class="game-train__fleets" aria-label="배치된 편성">${view.fleets.map((fleet) => `<li><strong>${escapeHtml(fleet.label)} ${fleet.cars}량</strong> × ${fleet.sets}편성<small>편성당 ${fleet.capacity.toLocaleString("ko-KR")}명 · ${fleet.speedKmh}km/h</small></li>`).join("")}</ul>`;
+    const rows = view.rows.map((row) => `<tr data-train-row="${row.key}"><th scope="row">${escapeHtml(row.label)}</th><td>${escapeHtml(row.from)}</td><td class="game-train__arrow" aria-hidden="true">→</td><td class="game-train__to${row.tone ? ` game-train__to--${row.tone}` : ""}">${row.arrow ? `<span aria-hidden="true">${row.arrow} </span>` : ""}${escapeHtml(row.to)}</td></tr>`).join("");
+    const depotPct = view.depotCapacity > 0 ? Math.min(100, view.depotUsed / view.depotCapacity * 100) : 0;
     this.render(view.entityId, `
-      <div class="dg-panel__body">
-        <section class="dg-panel__section">
-          <div class="game-inspector__route"><span class="game-color-swatch" style="--selected-route-color:${escapeHtml(view.color)}" aria-hidden="true"></span><strong class="dg-text-sign">${escapeHtml(view.serviceName)}</strong></div>
-          ${view.selectedTrain ? `<p class="game-inspector__note">선택한 열차 · ${escapeHtml(view.selectedTrain)}</p>` : ""}
-          <div class="dg-row"><span class="dg-row__label">운행</span><span class="dg-row__value${view.operating ? " dg-row__value--ok" : ""}">${view.operating ? "● 운행 중" : "열차 미배정"}</span></div>
-          <div class="dg-row"><span class="dg-row__label">배치 · 배차</span><span class="dg-row__value">${view.totalSets}편성 · ${escapeHtml(view.headway)}</span></div>
-          <div class="dg-row"><span class="dg-row__label">시간당 수송</span><span class="dg-row__value">${view.hourlyCapacity.toLocaleString("ko-KR")}명 · ${view.stopCount}개 정차</span></div>
-          <div class="dg-row"><span class="dg-row__label">기지 수용</span><span class="dg-row__value${full ? " dg-row__value--caution" : ""}">${full ? "△ " : ""}${view.totalSets} / ${view.depotCapacity}편성</span></div>
-        </section>
-        ${view.forecastHtml}
-        <section class="dg-panel__section">
-          <h3 class="dg-panel__section-label">배치된 편성</h3>
-          ${fleets}
-        </section>
-        <section class="dg-panel__section game-save-editor__pair">
-          <div class="dg-field"><span class="dg-field__label">노선 차종</span><span class="dg-input game-train__type"><strong>${escapeHtml(view.trainTypeLabel)}</strong><small>${escapeHtml(view.trainTypeSummary)}</small></span></div>
-          <label class="dg-field"><span class="dg-field__label">편성당 차량 수</span><select id="modalCarCountSelect" class="dg-input">
-            ${view.carOptions.map((cars) => `<option value="${cars}" ${cars === view.defaultCars ? "selected" : ""}>${cars}량</option>`).join("")}
-          </select></label>
-        </section>
-        ${full ? `<p class="game-inspector__note game-train__full">△ 차량기지 수용량이 가득 찼습니다. 기지를 확장하거나 연결을 확인하세요.</p>` : ""}
+      <div class="dg-panel__body game-train__body">
+        <div class="game-train__head">
+          <span class="game-color-swatch" style="--selected-route-color:${escapeHtml(view.color)}" aria-hidden="true"></span>
+          <div class="game-train__title"><strong class="dg-text-sign">${escapeHtml(view.serviceName)}</strong><small>${escapeHtml(view.trainTypeLabel)} · ${view.stopCount}개 정차 · 시간당 ${view.hourlyCapacity.toLocaleString("ko-KR")}명</small></div>
+          <span class="game-train__state${view.operating ? " game-train__state--ok" : ""}">${view.operating ? "● 운행 중" : "‖ 열차 없음"}</span>
+        </div>
+        ${view.selectedTrain ? `<p class="game-inspector__note game-train__selected">선택한 열차 · ${escapeHtml(view.selectedTrain)}</p>` : ""}
+        <div class="game-train__cols">
+          <div class="game-train__col">
+            <div class="game-train__pick">
+              <button class="dg-btn dg-btn--quiet game-train__step" type="button" data-train-step="-1" aria-label="1편성 줄이기" ${view.targetSets <= 0 ? "disabled" : ""}>−</button>
+              <div class="game-train__count"><small>지금 ${view.totalSets}편성 · 배차 ${escapeHtml(view.headway)}</small><strong>${view.targetSets}편성<small>배차 ${escapeHtml(view.targetHeadway)}</small></strong></div>
+              <button class="dg-btn dg-btn--quiet game-train__step" type="button" data-train-step="1" aria-label="${escapeHtml(view.stepUpBlockedReason ? `1편성 늘리기 불가 · ${view.stepUpBlockedReason}` : "1편성 늘리기")}" ${view.targetSets >= view.pickMax ? `disabled title="${escapeHtml(view.stepUpBlockedReason ?? "")}"` : ""}>＋</button>
+            </div>
+            <div class="dg-seg game-train__presets" role="radiogroup" aria-label="목표 편성 수">
+              ${view.presets.map((preset) => `<button class="dg-seg__item" type="button" role="radio" aria-checked="${preset.selected}" data-train-preset="${preset.id}" ${preset.sets <= 0 ? "disabled" : ""}><b>${escapeHtml(preset.label)} ${preset.sets}</b><span>${escapeHtml(preset.note)}</span></button>`).join("")}
+            </div>
+            <div class="game-train__chart"><h3 class="dg-panel__section-label">첨두 혼잡도 · 편성 수에 따라</h3>${view.curveHtml}</div>
+          </div>
+          <div class="game-train__col">
+            ${view.hint ? `<p class="game-train__hint"><span class="game-train__hint-mark" aria-hidden="true">△</span><span>${escapeHtml(view.hint)}</span></p>` : ""}
+            <table class="dg-table game-train__table" aria-label="지금과 바꾼 뒤 비교" aria-live="polite">
+              <thead><tr><th scope="col"><span class="dg-sr-only">지표</span></th><th scope="col">지금</th><th scope="col"></th><th scope="col">바꾼 뒤</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+            <div class="game-train__cars"><span id="trainCarsLabel">새 편성 량 수</span>
+              <div class="dg-seg game-train__carseg" role="radiogroup" aria-labelledby="trainCarsLabel">${view.carOptions.map((cars) => `<button class="dg-seg__item" type="button" role="radio" aria-checked="${cars === view.cars}" data-train-cars="${cars}" aria-label="${cars}량">${cars}</button>`).join("")}</div>
+            </div>
+            <div class="game-train__depot"><span>기지</span><span class="game-train__bar" role="img" aria-label="기지 ${Math.min(view.depotUsed, view.depotCapacity)} / ${view.depotCapacity}편성"><b style="width:${depotPct}%"></b></span><span>${Math.min(view.depotUsed, view.depotCapacity)} / ${view.depotCapacity}편성</span></div>
+            ${fleets}
+            <p class="game-train__type-note">${escapeHtml(view.trainTypeSummary)}</p>
+          </div>
+        </div>
       </div>
-      <div class="dg-panel__actions">
-        <button id="modalAddFleetButton" class="dg-btn dg-btn--primary dg-panel__actions-push" data-train-action="add" type="button" ${full ? "disabled" : ""}>새 편성 구입·배치<span class="dg-btn__cost" data-add-cost>${escapeHtml(view.addCost)}</span></button>
-      </div>`, onClick, onChange);
+      <div class="dg-panel__actions game-train__actions">
+        ${view.reason ? `<p class="game-train__reason" role="status">${escapeHtml(view.reason)}</p>` : ""}
+        <div class="game-train__buttons">
+          ${view.canReviewDepot ? `<button class="dg-btn dg-btn--secondary" type="button" data-train-action="depot">기지 확장 검토</button>` : ""}
+          <button class="dg-btn dg-btn--secondary" type="button" data-train-action="reset" ${view.canReset ? "" : "disabled"}>지금대로</button>
+          <button id="trainCommitButton" class="dg-btn dg-btn--primary game-train__commit" type="button" data-train-action="commit" data-train-delta="${diff}" ${view.primary.disabled ? "disabled" : ""}><span>${escapeHtml(view.primary.label)}</span>${view.primary.cost ? `<span class="dg-btn__cost">${escapeHtml(view.primary.cost)}</span>` : ""}</button>
+        </div>
+      </div>`, handlers);
   }
 
   close() { this.manager.close(this.kind); }
