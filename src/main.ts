@@ -232,7 +232,7 @@ import {
 import { TRAIN_SYMBOL_STYLES, TrainRenderer, type TrainRenderEntity, type TrainSymbolStyle } from "./map/trainRenderer.ts";
 import { DepotRenderer } from "./map/depotRenderer.ts";
 import { depotLabelHit } from "./map/depotGeometry.ts";
-import { setMaxBoundsIfChanged } from "./map/mapBounds.ts";
+import { fitZoomForSpan, setMaxBoundsIfChanged } from "./map/mapBounds.ts";
 import {
   buildConstructionRenderEntities,
   buildDepotRenderEntities,
@@ -959,12 +959,20 @@ function cityMapBounds(cityId: CityId) {
 
 /**
  * 이동 범위와 최대 축소를 보유 지역에 맞춘다. 지역을 사면 범위가 넓어지고, 넓어진 범위 전체를 볼 만큼 더 축소할 수 있다.
- * 시작 도시만 가졌을 때는 도시 설정값 그대로이고, 사들일수록 NATIONAL_MIN_ZOOM까지 넓어진다.
+ * 최대 축소는 도시 설정값과 이동 범위 전체가 화면에 들어가는 줌 중 더 먼 쪽이다(좁은 세로 화면은 시작 도시만으로도 더 축소한다).
+ * 사들일수록 NATIONAL_MIN_ZOOM까지 넓어진다.
  */
 function updateCityMapBounds(cityId: CityId) {
   const bounds = cityMapBounds(cityId);
-  const fitZoom = map.getSize().x > 0 ? map.getBoundsZoom(bounds, false) : cityConfigs[cityId].minZoom;
-  map.setMinZoom(regionMinZoom(cityConfigs[cityId].minZoom, Math.floor(fitZoom)));
+  const cityMinZoom = cityConfigs[cityId].minZoom;
+  const size = map.getSize();
+  let fitZoom = cityMinZoom;
+  if (size.x > 0) {
+    const northWest = map.project(bounds.getNorthWest(), 0);
+    const southEast = map.project(bounds.getSouthEast(), 0);
+    fitZoom = fitZoomForSpan(size, { x: southEast.x - northWest.x, y: southEast.y - northWest.y }, 0);
+  }
+  map.setMinZoom(regionMinZoom(cityMinZoom, fitZoom));
   setMaxBoundsIfChanged<L.LatLngBounds>(map, bounds);
 }
 

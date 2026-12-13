@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { setMaxBoundsIfChanged, type BoundsBox } from "../src/map/mapBounds.ts";
+import { fitZoomForSpan, setMaxBoundsIfChanged, type BoundsBox } from "../src/map/mapBounds.ts";
+
+describe("fitZoomForSpan", () => {
+  it("zooms out below the start city's zoom when owned land is four times wider than the screen", () => {
+    // 줌 10에서 1600×800px인 범위, 화면 400×800px: 가로가 4배라 두 단계 축소(줌 8)해야 다 보인다.
+    expect(fitZoomForSpan({ x: 400, y: 800 }, { x: 1600, y: 800 }, 10)).toBe(8);
+  });
+
+  it("keeps the zoom when the span just fits and steps out when it is a little too tall", () => {
+    expect(fitZoomForSpan({ x: 400, y: 800 }, { x: 400, y: 800 }, 10)).toBe(10);
+    expect(fitZoomForSpan({ x: 400, y: 800 }, { x: 400, y: 820 }, 10)).toBe(9);
+  });
+});
 
 const box = (south: number, west: number, north: number, east: number): BoundsBox => ({
   getSouth: () => south,
