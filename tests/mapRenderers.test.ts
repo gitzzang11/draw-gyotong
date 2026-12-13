@@ -72,7 +72,6 @@ import L from "leaflet";
 import { BlueprintRenderer } from "../src/map/blueprintRenderer";
 import { ConstructionRenderer } from "../src/map/constructionRenderer";
 import { DepotRenderer } from "../src/map/depotRenderer";
-import { chooseDepotLod, layoutDepot, metersPerPixel } from "../src/map/depotGeometry";
 import { LayerManager } from "../src/map/layerManager";
 import { LineRenderer, type LineRenderEntity } from "../src/map/lineRenderer";
 import { StationRenderer } from "../src/map/stationRenderer";
@@ -301,51 +300,19 @@ describe("incremental map renderers (mocked Leaflet; no DOM)", () => {
       progress: null,
     };
     renderer.reconcileEntities([depot]);
-    const [polygon, parts] = group.getLayers() as unknown as Array<{ getLayers(): Array<{ style?: { color?: string; className?: string }; options?: { icon?: { html?: string } } }> }>;
+    const [polygon, parts] = group.getLayers() as unknown as Array<{ getLayers(): Array<{ style?: { color?: string; fillColor?: string }; options?: { icon?: { html?: string } } }> }>;
     const html = () => parts.getLayers().map((layer) => layer.options?.icon?.html ?? "").join("");
-    const drawn = (kind: string) => parts.getLayers().filter((layer) => layer.style?.className === kind && layer.style?.color === "#17A88B");
-    expect(drawn("depot-train")).toHaveLength(1);
-    expect(drawn("depot-berth")).toHaveLength(3);
+    const routeColored = () => parts.getLayers().filter((layer) => layer.style?.color === "#17A88B" || layer.style?.fillColor === "#17A88B");
+    expect(routeColored()).toHaveLength(0);
     expect(html()).toContain("Main 차량기지");
     expect(html()).toContain("1/4");
     expect(html()).toContain("--depot-band: #17A88B");
     renderer.reconcileEntities([{ ...depot, assigned: 4 }]);
     expect(group.getLayers()[0]).toBe(polygon);
-    expect(drawn("depot-train")).toHaveLength(4);
-    expect(drawn("depot-berth")).toHaveLength(0);
+    expect(routeColored()).toHaveLength(0);
     expect(html()).toContain("가득 4/4");
     renderer.restyle();
-    expect(drawn("depot-train")).toHaveLength(4);
-  });
-
-  it("keeps every parked-train capsule inside its own berth on a large depot at the first detail zoom", () => {
-    const polygon = [[37.5, 127], [37.5, 127.0062], [37.5024, 127.0062], [37.5024, 127]] as Array<[number, number]>;
-    const routePoint = [37.4995, 126.9995] as [number, number];
-    const zoom = 17;
-    const layout = layoutDepot({ polygon, capacity: 100, assigned: 100, routePoint })!;
-    const metersPerPx = metersPerPixel(zoom, layout.center[0]);
-    expect(chooseDepotLod(layout, metersPerPx, zoom)).toBe("detail");
-    const group = L.layerGroup();
-    new DepotRenderer(group, { getZoom: () => zoom, on: vi.fn() }).reconcileEntities([{
-      id: "big", name: "Big", polygon, selected: false, operational: true, connected: true, capacity: 100, assigned: 100,
-      routeColor: "#17A88B", routePoint, routePaths: [], stationPoints: [], geometryKey: "", progress: null,
-    }]);
-    const parts = group.getLayers()[1] as unknown as { getLayers(): Array<{ latlngs?: Array<[number, number]>; style?: { className?: string; weight?: number } }> };
-    const meters = (p: [number, number], q: [number, number]) =>
-      Math.hypot((q[0] - p[0]) * 110574, (q[1] - p[1]) * 111320 * Math.cos((p[0] * Math.PI) / 180));
-    const mid = (p: [number, number], q: [number, number]): [number, number] => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    const berths = layout.slots.map(({ corners: [c0, c1, c2, c3] }) => ({ front: mid(c0, c3), back: mid(c1, c2) }));
-    const trains = parts.getLayers().filter((layer) => layer.style?.className === "depot-train");
-    expect(trains).toHaveLength(100);
-    for (const train of trains) {
-      const [a, b] = train.latlngs!;
-      const center = mid(a, b);
-      const berth = berths.reduce((best, slot) => (meters(mid(slot.front, slot.back), center) < meters(mid(best.front, best.back), center) ? slot : best));
-      // 같은 선분에 겹쳐 그린 선 중 가장 굵은 것(외곽선)의 둥근 끝이 양 끝에서 굵기 반만큼 더 나간다.
-      const outline = Math.max(...parts.getLayers().filter((layer) => layer.latlngs?.[0] === a && layer.latlngs?.[1] === b).map((layer) => layer.style!.weight!));
-      const drawnPx = meters(a, b) / metersPerPx + outline;
-      expect(drawnPx).toBeLessThanOrEqual(meters(berth.front, berth.back) / metersPerPx + 0.01);
-    }
+    expect(html()).toContain("가득 4/4");
   });
 
   it("shows construction progress in the compact yard plate and keeps the unconnected state beside it", () => {

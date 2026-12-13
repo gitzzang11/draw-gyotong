@@ -146,13 +146,6 @@ function plateSpec(entity: DepotRenderEntity, compact: boolean) {
   return { html, size, states };
 }
 
-/** 두 위경도 점 사이 거리(m). 기지 하나 크기에서는 평면 근사로 충분하다. */
-function distanceM(a: LatLng, b: LatLng) {
-  const dy = (b[0] - a[0]) * 110574;
-  const dx = (b[1] - a[1]) * 111320 * Math.cos((((a[0] + b[0]) / 2) * Math.PI) / 180);
-  return Math.hypot(dx, dy);
-}
-
 function lerp(a: LatLng, b: LatLng, t: number): LatLng {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
@@ -267,7 +260,7 @@ export class DepotRenderer {
     const { entity, layout } = view;
     const zoom = this.zoomSource?.getZoom() ?? 16;
     const mode = this.displayMode(layout, zoom);
-    if (mode.lod === "none") return { mode, zoom, key: mode.key, mainHtml: "", states: [] as TagSpec[], placement: null, size: null };
+    if (mode.lod === "none") return { mode, key: mode.key, mainHtml: "", states: [] as TagSpec[], placement: null, size: null };
     const state = depotVisualState(entity);
     let mainHtml: string;
     let mainSize: { w: number; h: number };
@@ -284,9 +277,7 @@ export class DepotRenderer {
     }
     const size = labelSize(mainSize, states);
     const placement = this.placement(view, size, zoom);
-    // 확대 단계의 열차 캡슐 굵기는 화면 px로 정해지므로 화면 근처 기지는 줌이 바뀌면 다시 그린다.
-    const zoomKey = mode.lod === "detail" && this.isNear(view) ? `|z${zoom}` : "";
-    return { mode, zoom, key: `${mode.key}${zoomKey}|${placement.point[0]},${placement.point[1]}|${placement.side}`, mainHtml, states, placement, size };
+    return { mode, key: `${mode.key}|${placement.point[0]},${placement.point[1]}|${placement.side}`, mainHtml, states, placement, size };
   }
 
   /** 화면과 그 반 화면 둘레 안에 든 기지인가. 지도 범위를 모르면 모두 가깝다고 본다. */
@@ -347,13 +338,13 @@ export class DepotRenderer {
     const marker = (position: LatLng, modifier: string, html: string, plate = false) =>
       L.marker(position, { icon: labelIcon(modifier, html, plate), interactive: false, keyboard: false, pane: this.pane }).addTo(parts);
 
-    if (layout && mode.lod === "detail") this.drawDetail(view, layout, mode.shedLabel, palette, metersPerPixel(plan.zoom, layout.center[0]), marker);
+    if (layout && mode.lod === "detail") this.drawDetail(view, layout, mode.shedLabel, palette, marker);
     if (layout && mode.lod === "yard") this.drawYardTracks(view, layout, palette);
     marker(plan.placement.point, plan.placement.side, `${plan.mainHtml}${statesBlockHtml(plan.states)}`, mode.lod !== "glyph");
     view.label = { placement: plan.placement, size: plan.size };
   }
 
-  /** 칸 없이 유치선 몇 줄·목 선로·검수고 지붕과, 보이는 줄에 대기 중인 열차 막대만 그린 단순 배선. */
+  /** 유치선 몇 줄·목 선로·검수고 지붕만 그린 단순 배선. */
   private drawYardTracks(view: DepotView, layout: DepotLayout, palette: ReturnType<typeof mapPalette>) {
     const { entity, parts } = view;
     const muted = !entity.connected || !entity.operational;
@@ -365,11 +356,6 @@ export class DepotRenderer {
       : Array.from({ length: YARD_MAX_TRACKS }, (_, i) => Math.round(i * step));
     for (const row of rows) L.polyline(layout.tracks[row], { ...style, weight: 1.5 }).addTo(parts);
     if (layout.throat.length > 0) L.polyline(layout.throat, { ...style, weight: 2 }).addTo(parts);
-    layout.slots.forEach((slot, index) => {
-      if (slot.filled && rows.includes(Math.floor(index / layout.slotsPerTrack))) {
-        L.polygon(slot.corners, { ...common, stroke: false, fillColor: entity.routeColor ?? palette.inkFaint, fillOpacity: 1, className: "depot-train" }).addTo(parts);
-      }
-    });
     L.polygon(layout.shed, { ...common, stroke: false, fillColor: palette.inkMuted, fillOpacity: 1 }).addTo(parts);
   }
 
@@ -378,7 +364,6 @@ export class DepotRenderer {
     layout: DepotLayout,
     shedLabel: boolean,
     palette: ReturnType<typeof mapPalette>,
-    metersPerPx: number,
     marker: (position: LatLng, modifier: string, html: string) => unknown,
   ) {
     const { entity, parts } = view;
@@ -387,34 +372,6 @@ export class DepotRenderer {
     const trackStyle = { ...common, color: palette.inkMuted, opacity: muted ? 0.45 : 1 };
     for (const track of layout.tracks) L.polyline(track, { ...trackStyle, weight: 2 }).addTo(parts);
     if (layout.throat.length > 0) L.polyline(layout.throat, { ...trackStyle, weight: 2 }).addTo(parts);
-    for (const slot of layout.slots) {
-      const [c0, c1, c2, c3] = slot.corners;
-      // 칸의 출구(목 선로) 쪽 끝이 앞머리.
-      const front = lerp(c0, c3, 0.5);
-      const back = lerp(c1, c2, 0.5);
-      const lengthM = distanceM(front, back);
-      const slotPx = lengthM / metersPerPx;
-      // 둥근 끝까지 친 캡슐 길이(선분 + 외곽선 굵기)가 칸 길이를 넘지 않게, 외곽선 굵기는 칸 길이의 60%까지만.
-      const outline = Math.min(Math.min(12, Math.max(5, (distanceM(c0, c3) / metersPerPx) * 1.3)) + 5, slotPx * 0.6);
-      const ring = Math.min(5, outline * 0.4);
-      const body = outline - ring;
-      const inset = ((outline / 2) * metersPerPx) / lengthM;
-      const a = lerp(front, back, inset);
-      const b = lerp(front, back, 1 - inset);
-      const segPx = slotPx - outline;
-      if (slot.filled) {
-        // 달리는 열차 캡슐과 같은 모양: 먹 외곽선 + 바탕색 테 + 노선 색 몸통 + 먹 앞머리(몸통의 약 1/4).
-        L.polyline([a, b], { ...common, color: palette.ink, weight: outline }).addTo(parts);
-        L.polyline([a, b], { ...common, color: palette.surface, weight: body + ring * 0.6 }).addTo(parts);
-        L.polyline([a, b], { ...common, color: entity.routeColor ?? palette.inkFaint, weight: body, className: "depot-train" }).addTo(parts);
-        const nosePx = 0.27 * (segPx + body) - body;
-        L.polyline([a, lerp(a, b, Math.max(nosePx, 0.1) / segPx)], { ...common, color: palette.ink, weight: nosePx > 0 ? body : body * 0.8 }).addTo(parts);
-      } else if (!muted && entity.routeColor) {
-        // 빈자리: 노선 색 윤곽만. 몇 편성을 더 들일 수 있는지 센다.
-        L.polyline([a, b], { ...common, color: entity.routeColor, weight: Math.min(outline, body + 3), className: "depot-berth" }).addTo(parts);
-        L.polyline([a, b], { ...common, color: palette.ground, weight: body }).addTo(parts);
-      }
-    }
     // 검수고: 진한 회색 지붕(먹 테마에서 흰 덩어리가 되지 않게 --text-2) + 용마루 줄.
     L.polygon(layout.shed, { ...common, color: palette.ink, weight: 1.5, fillColor: palette.inkMuted, fillOpacity: 1 }).addTo(parts);
     const [s0, s1, s2, s3] = layout.shed;
