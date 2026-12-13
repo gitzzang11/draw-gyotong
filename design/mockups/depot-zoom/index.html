@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="ko" data-theme="paper">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>차량기지 확대 표시 시안</title>
+<style>
+:root, [data-theme="paper"] {
+  --map-ground: #ECE9E1; --map-green: #DDE2D2; --map-road: #FFFFFF; --map-label: #7A7D80;
+  --surface-0: #FBFAF6; --surface-1: #F2F0E9; --surface-2: #E5E2D9;
+  --text-1: #15171A; --text-2: #454A50; --text-3: #6B7076; --rule: #D3CFC4; --edge: #15171A;
+  --caution: #F2BE00; --caution-text: #7A5C00; --focus: #1D5FC2;
+  --page: #E9E6DE;
+}
+[data-theme="ink"] {
+  --map-ground: #17191C; --map-green: #1C221D; --map-road: #2A2E33; --map-label: #7E8186;
+  --surface-0: #121416; --surface-1: #1B1E21; --surface-2: #262A2E;
+  --text-1: #ECEAE3; --text-2: #B4B1A9; --text-3: #8C8981; --rule: #33373C; --edge: #4C5258;
+  --caution: #F2BE00; --caution-text: #F2C94C; --focus: #6AA3FF;
+  --page: #0D0F11;
+}
+:root { --line: #17A88B; font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 20px 20px 48px; background: var(--page); color: var(--text-1); }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+h1 { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 800; }
+.lead { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-2); }
+.theme { min-height: 44px; padding: 0 16px; border: 1.5px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); font: 800 14px/20px inherit; font-family: inherit; cursor: pointer; }
+.theme:focus-visible, .opt:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.opt { margin: 0 0 28px; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--surface-0); }
+.opt[data-choice] { cursor: pointer; }
+.opt[data-choice-selected] { border: 3px solid var(--text-1); padding: 14px; }
+.opt h2 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 800; }
+.opt .cost { margin: 2px 0 12px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-2); }
+.frames { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.side { display: flex; flex-direction: column; gap: 16px; }
+.states { display: grid; grid-template-columns: repeat(2, 220px); gap: 12px 16px; }
+figure { margin: 0; }
+figcaption { margin-top: 6px; font-size: 13px; line-height: 18px; font-weight: 700; color: var(--text-2); }
+figcaption b { margin-right: 6px; color: var(--text-1); font-weight: 800; }
+svg.map { display: block; height: auto; border: 1px solid var(--edge); background: var(--map-ground); }
+.frames > figure:first-child { flex: 1 1 520px; max-width: 600px; }
+svg.big { width: 100%; }
+svg.yard { width: 300px; max-width: 100%; }
+svg.mini { width: 220px; }
+.depot * { vector-effect: non-scaling-stroke; }
+svg text { font-family: inherit; }
+@media (max-width: 520px) { .states { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <pattern id="hz" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="var(--caution)"/><rect x="3" width="3" height="6" fill="var(--text-1)"/></pattern>
+</defs></svg>
+
+<header>
+  <div>
+    <h1>차량기지 확대 표시 시안</h1>
+    <p class="lead">줌 11–14의 차고 아이콘은 그대로, 줌 15부터 보이는 모습만 바꾼다. 상무 차량기지 · 8편성 수용 · 3편성 대기는 예시 값.</p>
+  </div>
+  <button class="theme" type="button" aria-pressed="false" id="themeBtn">먹 테마로 보기</button>
+</header>
+
+<section class="opt" id="cur">
+  <h2>지금</h2>
+  <p class="cost">흰 판 + 굵은 먹 테두리, 점선 빈칸, 상자 이름표 두 개.</p>
+  <div class="frames">
+    <figure><svg class="map big" viewBox="0 0 600 380" role="img" aria-label="지금 모습, 줌 17"></svg><figcaption><b>줌 17</b>가까이</figcaption></figure>
+    <figure><svg class="map yard" viewBox="0 0 300 200" role="img" aria-label="지금 모습, 줌 15"></svg><figcaption><b>줌 15</b>작게 보일 때</figcaption></figure>
+  </div>
+</section>
+
+<section class="opt" id="optA" tabindex="0" data-choice="a" data-choice-group="depot-zoom" data-choice-label="A 지도에 녹는 부지">
+  <h2>A · 지도에 녹는 부지</h2>
+  <p class="cost">조용하고 지도와 어울린다. 기지가 많아도 덜 붐비지만 한눈에 덜 띈다.</p>
+  <div class="frames">
+    <figure><svg class="map big" viewBox="0 0 600 380" role="img" aria-label="시안 A, 줌 17"></svg><figcaption><b>줌 17</b>대기 열차는 달리는 열차와 같은 캡슐, 빈자리는 빈 선로</figcaption></figure>
+    <div class="side">
+      <figure><svg class="map yard" viewBox="0 0 300 200" role="img" aria-label="시안 A, 줌 15"></svg><figcaption><b>줌 15</b>선로 3줄 + 대기 열차 막대</figcaption></figure>
+      <div class="states"></div>
+    </div>
+  </div>
+</section>
+
+<section class="opt" id="optB" tabindex="0" data-choice="b" data-choice-group="depot-zoom" data-choice-label="B 노선 색 기지">
+  <h2>B · 노선 색 기지</h2>
+  <p class="cost">어느 노선 기지인지, 빈자리가 몇 개인지 바로 보인다. 색이 많아 지도가 더 붐빈다.</p>
+  <div class="frames">
+    <figure><svg class="map big" viewBox="0 0 600 380" role="img" aria-label="시안 B, 줌 17"></svg><figcaption><b>줌 17</b>노선 색 부지, 빈자리는 노선 색 윤곽, 기지 가장자리에 붙은 이름판</figcaption></figure>
+    <div class="side">
+      <figure><svg class="map yard" viewBox="0 0 300 200" role="img" aria-label="시안 B, 줌 15"></svg><figcaption><b>줌 15</b>부지 색 + 선로 3줄 + 작은 이름판</figcaption></figure>
+      <div class="states"></div>
+    </div>
+  </div>
+</section>
+
+<script>
+const DEG = Math.PI / 180;
+const LINE = "var(--line)";
+const ICON = '<path d="M3 9 L10 4 L17 9 V17 H3 Z"/><path d="M6.5 17 V11 H13.5 V17"/><path d="M8.5 11 V17 M11.5 11 V17"/>';
+
+// 기지 안쪽 좌표(u = 선로 방향, v = 가로질러). 사용자가 그린 부지 다각형과 그 안의 배선.
+const SITE = [[-205, -78], [188, -96], [214, 72], [160, 94], [-188, 88]];
+const TRACKS = [-42, -14, 14, 42];
+const LADDER_U = -168;
+const TRACK_END = 172;
+const SHED = { u0: 112, u1: 184, v0: -60, v1: 60 };
+const BERTHS = [[-70, 6], [20, 100]];
+const LEAD_OUT = -232;
+const CAPACITY = 8;
+
+const trackStart = (v) => LADDER_U + (TRACKS[TRACKS.length - 1] - v);
+
+function makeT(cx, cy, s, angDeg = -14) {
+  const a = angDeg * DEG, c = Math.cos(a), sn = Math.sin(a);
+  return { s, cx, cy, p: (u, v) => [cx + s * (u * c - v * sn), cy + s * (u * sn + v * c)], g: `translate(${cx} ${cy}) rotate(${angDeg}) scale(${s})` };
+}
+const pts = (list) => list.map(([u, v]) => `${u},${v}`).join(" ");
+const esc = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const textW = (text, size) => [...text].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? size * 1.02 : size * 0.6), 0);
+const icon = (x, y, size, color = "var(--text-1)") => `<g transform="translate(${x} ${y}) scale(${size / 20})" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="square">${ICON}</g>`;
+const halo = (x, y, text, { size = 13, weight = 800, color = "var(--text-1)", anchor = "middle", ground = "var(--map-ground)" } = {}) =>
+  `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}" paint-order="stroke" stroke="${ground}" stroke-width="3" stroke-linejoin="round">${esc(text)}</text>`;
+
+function slots(assigned) {
+  const list = [];
+  TRACKS.forEach((v, t) => BERTHS.forEach(([u0, u1], b) => list.push({ v, u0, u1, filled: list.length < assigned })));
+  return list.slice(0, CAPACITY);
+}
+
+/** 지도 바탕 + 본선 + 역 + (연결된 기지면) 본선에서 갈라지는 목 선로. */
+function mapBase(T, W, H, mainY, connected, leadColor = "var(--text-2)", leadW = 2) {
+  let s = `<rect width="${W}" height="${H}" fill="var(--map-ground)"/>`;
+  s += `<rect x="${W * 0.74}" y="${H * 0.06}" width="${W * 0.22}" height="${H * 0.2}" fill="var(--map-green)"/>`;
+  s += `<path d="M${W * 0.06} 0 L${W * 0.13} ${H}" stroke="var(--map-road)" stroke-width="${Math.max(4, W / 80)}"/>`;
+  if (connected) {
+    const [x, y] = T.p(LEAD_OUT, TRACKS[TRACKS.length - 1]);
+    s += `<path d="M${x} ${y} L${x - (mainY - y)} ${mainY}" fill="none" stroke="${leadColor}" stroke-width="${leadW}"/>`;
+  }
+  const lw = W > 400 ? 7 : 4;
+  s += `<line x1="0" x2="${W}" y1="${mainY}" y2="${mainY}" stroke="var(--map-ground)" stroke-width="${lw + 4}"/>`;
+  s += `<line x1="0" x2="${W}" y1="${mainY}" y2="${mainY}" stroke="${LINE}" stroke-width="${lw}"/>`;
+  if (W > 400) {
+    s += `<circle cx="64" cy="${mainY}" r="7" fill="var(--surface-0)" stroke="${LINE}" stroke-width="2.5"/>`;
+    s += halo(64, mainY + 26, "상무");
+  }
+  return s;
+}
+
+function siteBox(T) {
+  const p = SITE.map(([u, v]) => T.p(u, v));
+  const top = p.reduce((a, b) => (b[1] < a[1] ? b : a));
+  return { top, xs: p.map((q) => q[0]) };
+}
+const clampX = (x, w, W) => Math.min(W - w / 2 - 6, Math.max(w / 2 + 6, x));
+
+/** 선택 표시(디자인 시스템 공통): 객체 바깥 2px 바탕 간격 + 3px 먹 외곽선. */
+const selectionRing = () =>
+  `<polygon points="${pts(SITE)}" fill="none" stroke="var(--text-1)" stroke-width="10" stroke-linejoin="round"/>` +
+  `<polygon points="${pts(SITE)}" fill="none" stroke="var(--map-ground)" stroke-width="4" stroke-linejoin="round"/>`;
+
+/** 달리는 열차 캡슐과 같은 모양: 노선 색 몸통 + 바탕색 테 + 먹 외곽선, 먹 앞머리는 출구(목 선로) 쪽. */
+function capsule(T, u0, u1, v, h = 14) {
+  const out = 1.75 / T.s, r = h / 2;
+  const nose = 9;
+  return `<rect x="${u0 - out}" y="${v - r - out}" width="${u1 - u0 + 2 * out}" height="${h + 2 * out}" rx="${r + out}" fill="none" stroke="var(--text-1)" stroke-width="1.5"/>` +
+    `<rect x="${u0}" y="${v - r}" width="${u1 - u0}" height="${h}" rx="${r}" fill="${LINE}" stroke="var(--surface-0)" stroke-width="2"/>` +
+    `<path d="M${u0 + nose} ${v - r + 1 / T.s} H${u0 + r} A${r - 1 / T.s} ${r - 1 / T.s} 0 0 0 ${u0 + r} ${v + r - 1 / T.s} H${u0 + nose} Z" fill="var(--text-1)"/>`;
+}
+
+/** 검수고: 지붕 면 + 용마루, 선로가 들어가는 쪽 벽은 문만큼 비운다. */
+function shed(T, roof, wall, ridge, wallW = 1.25) {
+  const { u0, u1, v0, v1 } = SHED;
+  let s = `<rect x="${u0}" y="${v0}" width="${u1 - u0}" height="${v1 - v0}" fill="${roof}"/>`;
+  for (const rv of [-28, 28]) s += `<line x1="${u0 + 4}" x2="${u1 - 4}" y1="${rv}" y2="${rv}" stroke="${ridge}" stroke-width="1"/>`;
+  s += `<line x1="${u0 + 4}" x2="${u1 - 4}" y1="0" y2="0" stroke="${ridge}" stroke-width="1" stroke-dasharray="2 3"/>`;
+  s += `<path d="M${u0} ${v0} H${u1} V${v1} H${u0}" fill="none" stroke="${wall}" stroke-width="${wallW}"/>`;
+  const doors = TRACKS.map((v) => [v - 9, v + 9]);
+  let y = v0;
+  for (const [a, b] of doors) { s += `<line x1="${u0}" x2="${u0}" y1="${y}" y2="${a}" stroke="${wall}" stroke-width="${wallW}"/>`; y = b; }
+  s += `<line x1="${u0}" x2="${u0}" y1="${y}" y2="${v1}" stroke="${wall}" stroke-width="${wallW}"/>`;
+  return s;
+}
+
+function rails(color, width, opacity = 1, only = TRACKS) {
+  let s = "";
+  const last = TRACKS[TRACKS.length - 1];
+  for (const v of only) s += `<line x1="${trackStart(v)}" x2="${TRACK_END}" y1="${v}" y2="${v}" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}"/>`;
+  s += `<line x1="${LADDER_U}" y1="${last}" x2="${trackStart(only[0])}" y2="${only[0]}" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}"/>`;
+  s += `<line x1="${LEAD_OUT}" x2="${LADDER_U}" y1="${last}" y2="${last}" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}"/>`;
+  return s;
+}
+
+/* ---------- 지금(코드 그대로) ---------- */
+function drawCurrent(svg, W, H, T, mainY, stage) {
+  let s = mapBase(T, W, H, mainY, true, stage === "yard" ? "var(--text-1)" : "var(--text-3)", stage === "yard" ? 3 : 2);
+  let g = `<polygon points="${pts(SITE)}" fill="var(--surface-0)" fill-opacity="0.85" stroke="var(--text-1)" stroke-width="2"/>`;
+  const { top } = siteBox(T);
+  if (stage === "detail") {
+    g += `<rect x="${SHED.u0}" y="${SHED.v0}" width="${SHED.u1 - SHED.u0}" height="${SHED.v1 - SHED.v0}" fill="var(--map-ground)" stroke="var(--text-1)" stroke-width="1.5"/>`;
+    g += rails("var(--text-3)", 2);
+    for (const sl of slots(3)) {
+      g += sl.filled
+        ? `<rect x="${sl.u0}" y="${sl.v - 7}" width="${sl.u1 - sl.u0}" height="14" fill="${LINE}" stroke="var(--text-1)" stroke-width="1.25"/>`
+        : `<rect x="${sl.u0}" y="${sl.v - 7}" width="${sl.u1 - sl.u0}" height="14" fill="none" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="3 2"/>`;
+    }
+    s += `<g class="depot" transform="${T.g}">${g}</g>`;
+    const [sx, sy] = T.p((SHED.u0 + SHED.u1) / 2, 0);
+    s += `<rect x="${sx - 22}" y="${sy - 8}" width="44" height="16" rx="2" fill="var(--surface-0)" stroke="var(--text-1)"/>` + `<text x="${sx}" y="${sy + 4}" font-size="11" font-weight="800" text-anchor="middle" fill="var(--text-1)">검수고</text>`;
+    const label = "상무 차량기지 · 3/8편성";
+    const w = textW(label, 12) + 32;
+    const x = clampX(top[0], w, W) - w / 2, y = top[1] - 4 - 22;
+    s += `<rect x="${x}" y="${y}" width="${w}" height="22" rx="2" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="1.5"/>` + icon(x + 4, y + 2, 18) + `<text x="${x + 24}" y="${y + 15.5}" font-size="12" font-weight="800" fill="var(--text-1)">${label}</text>`;
+  } else {
+    g += rails("var(--text-1)", 2.5, 1, [-42, 0, 42].map((v) => (v === 0 ? -14 : v)));
+    s += `<g class="depot" transform="${T.g}">${g}</g>`;
+    const w = textW("3/8", 10) + 22;
+    const x = clampX(top[0], w, W) - w / 2, y = top[1] - 4 - 16;
+    s += `<rect x="${x}" y="${y}" width="${w}" height="16" rx="2" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="1.5"/>` + icon(x + 3, y + 2, 12) + `<text x="${x + 17}" y="${y + 12}" font-size="10" font-weight="800" fill="var(--text-1)">3/8</text>`;
+  }
+  svg.innerHTML = s;
+}
+
+/* ---------- A: 지도에 녹는 부지 ---------- */
+function drawA(svg, W, H, T, mainY, stage, st = {}) {
+  const assigned = st.full ? CAPACITY : st.unconnected || st.building ? 0 : 3;
+  const muted = st.unconnected || st.building;
+  let s = mapBase(T, W, H, mainY, !muted, "var(--text-2)", stage === "detail" ? 2 : 1.5);
+  let g = st.selected ? selectionRing() : "";
+  const outline = st.building ? `stroke="var(--caution-text)" stroke-width="1.5" stroke-dasharray="6 4"` : st.unconnected ? `stroke="var(--text-3)" stroke-width="1" stroke-dasharray="6 4"` : `stroke="var(--text-3)" stroke-width="1"`;
+  g += `<polygon points="${pts(SITE)}" fill="${muted ? "var(--map-ground)" : "var(--surface-2)"}" ${outline}/>`;
+  const railOpacity = muted ? 0.45 : 1;
+  if (stage === "detail") {
+    g += rails("var(--text-2)", 2, railOpacity);
+    for (const sl of slots(assigned)) if (sl.filled) g += capsule(T, sl.u0, sl.u1, sl.v);
+    g += shed(T, "var(--surface-0)", "var(--text-1)", "var(--rule)");
+  } else {
+    g += rails("var(--text-2)", 1.5, railOpacity, [-42, -14, 42]);
+    for (const sl of slots(assigned)) if (sl.filled && sl.v !== 14) g += `<rect x="${sl.u0}" y="${sl.v - 10}" width="${sl.u1 - sl.u0}" height="20" rx="4" fill="${LINE}"/>`;
+    g += `<rect x="${SHED.u0}" y="${SHED.v0}" width="${SHED.u1 - SHED.u0}" height="${SHED.v1 - SHED.v0}" fill="var(--surface-0)" stroke="var(--text-2)" stroke-width="1"/>`;
+  }
+  s += `<g class="depot" transform="${T.g}">${g}</g>`;
+  if (stage === "detail") {
+    const [sx, sy] = T.p((SHED.u0 + SHED.u1) / 2, 0);
+    s += `<text x="${sx}" y="${sy + 4}" font-size="11" font-weight="800" text-anchor="middle" fill="var(--text-2)" paint-order="stroke" stroke="var(--surface-0)" stroke-width="3">검수고</text>`;
+  }
+  // 이름표: 역 이름처럼 바탕색 halo 글자. 아이콘 + 이름, 아래 줄에 대기/수용.
+  const { top } = siteBox(T);
+  const detail = stage === "detail";
+  const name = detail ? "상무 차량기지" : "";
+  const count = st.building ? `공사 중 · ${st.progress ?? 45}%` : st.unconnected ? "노선 미연결" : `${st.full ? "가득 " : ""}${assigned}/${CAPACITY}${detail ? "편성 대기" : ""}`;
+  const iconPx = detail ? 16 : 13;
+  if (detail) {
+    const w = textW(name, 13) + iconPx + 4;
+    const cx = clampX(top[0], Math.max(w, 90), W);
+    const y = top[1] - 10;
+    s += `<rect x="${cx - w / 2 - 2}" y="${y - 31}" width="${iconPx + 4}" height="${iconPx + 4}" fill="var(--map-ground)"/>` + icon(cx - w / 2, y - 29, iconPx);
+    s += halo(cx - w / 2 + iconPx + 4, y - 16, name, { anchor: "start" });
+    s += countMark(cx, y, count, st, 11, "middle");
+  } else {
+    const w = textW(count, 11) + iconPx + 6;
+    const cx = clampX(top[0], w + (st.building ? 16 : 0), W);
+    const y = top[1] - 8;
+    s += `<rect x="${cx - w / 2 - 2}" y="${y - 12}" width="${iconPx + 4}" height="${iconPx + 4}" fill="var(--map-ground)"/>` + icon(cx - w / 2, y - 10, iconPx, muted ? "var(--text-3)" : "var(--text-1)");
+    s += countMark(cx - w / 2 + iconPx + 5, y, count, st, 11, "start");
+  }
+  svg.innerHTML = s;
+}
+
+function countMark(x, y, text, st, size, anchor) {
+  if (st.full) {
+    const w = textW(text, size) + 10;
+    const x0 = anchor === "middle" ? x - w / 2 : x;
+    return `<rect x="${x0}" y="${y - size - 2}" width="${w}" height="${size + 6}" rx="2" fill="var(--caution)"/>` + `<text x="${x0 + 5}" y="${y}" font-size="${size}" font-weight="800" fill="#15171A">${esc(text)}</text>`;
+  }
+  if (st.building) {
+    const w = textW(text, size) + 16;
+    const x0 = anchor === "middle" ? x - w / 2 : x;
+    return `<rect x="${x0}" y="${y - size}" width="${size}" height="${size}" rx="2" fill="url(#hz)"/>` + halo(x0 + size + 4, y, text, { size, weight: 800, color: "var(--caution-text)", anchor: "start" });
+  }
+  return halo(x, y, text, { size, weight: 700, color: st.unconnected ? "var(--text-2)" : "var(--text-2)", anchor });
+}
+
+/* ---------- B: 노선 색 기지 ---------- */
+function drawB(svg, W, H, T, mainY, stage, st = {}) {
+  const assigned = st.full ? CAPACITY : st.unconnected || st.building ? 0 : 3;
+  const muted = st.unconnected || st.building;
+  const tint = muted ? "var(--map-ground)" : `color-mix(in srgb, ${LINE} 16%, var(--map-ground))`;
+  let s = mapBase(T, W, H, mainY, !muted, "var(--text-2)", stage === "detail" ? 2 : 1.5);
+  let g = st.selected ? selectionRing() : "";
+  const outline = st.building ? `stroke="var(--caution-text)" stroke-width="2" stroke-dasharray="6 4"` : st.unconnected ? `stroke="var(--text-3)" stroke-width="1.5" stroke-dasharray="6 4"` : `stroke="${LINE}" stroke-width="2"`;
+  g += `<polygon points="${pts(SITE)}" fill="${tint}" ${outline}/>`;
+  const railOpacity = muted ? 0.45 : 1;
+  if (stage === "detail") {
+    g += rails("var(--text-2)", 2, railOpacity);
+    for (const sl of slots(assigned)) {
+      g += sl.filled ? capsule(T, sl.u0, sl.u1, sl.v)
+        : muted ? "" : `<rect x="${sl.u0}" y="${sl.v - 7}" width="${sl.u1 - sl.u0}" height="14" rx="7" fill="var(--map-ground)" fill-opacity="0.7" stroke="${LINE}" stroke-width="1.5"/>`;
+    }
+    g += shed(T, "var(--text-1)", "var(--text-1)", "var(--text-3)", 1.5);
+  } else {
+    g += rails("var(--text-2)", 1.5, railOpacity, [-42, -14, 42]);
+    for (const sl of slots(assigned)) if (sl.filled && sl.v !== 14) g += `<rect x="${sl.u0}" y="${sl.v - 10}" width="${sl.u1 - sl.u0}" height="20" rx="4" fill="${LINE}"/>`;
+    g += `<rect x="${SHED.u0}" y="${SHED.v0}" width="${SHED.u1 - SHED.u0}" height="${SHED.v1 - SHED.v0}" fill="var(--text-1)"/>`;
+  }
+  s += `<g class="depot" transform="${T.g}">${g}</g>`;
+  if (stage === "detail") {
+    const [sx, sy] = T.p((SHED.u0 + SHED.u1) / 2, 0);
+    s += `<text x="${sx}" y="${sy + 4}" font-size="11" font-weight="800" text-anchor="middle" fill="var(--surface-0)">검수고</text>`;
+  }
+  // 이름판: 위 3px 노선 색 띠 + 아이콘 + 이름 | 대기/수용. 부지 꼭짓점에 짧은 먹 꼭지로 붙는다.
+  const { top } = siteBox(T);
+  const detail = stage === "detail";
+  const band = muted ? (st.building ? "url(#hz)" : "var(--text-3)") : LINE;
+  const name = detail ? "상무 차량기지" : "";
+  const count = st.building ? `공사 중 ${st.progress ?? 45}%` : st.unconnected ? "미연결" : `${st.full ? "가득 " : ""}${assigned}/${CAPACITY}`;
+  const size = detail ? 13 : 11;
+  const h = detail ? 28 : 21;
+  const iconPx = detail ? 16 : 12;
+  const nameW = name ? textW(name, size) + 8 : 0;
+  const countW = textW(count, size) + 12;
+  const w = 6 + iconPx + 4 + nameW + countW;
+  const cx = clampX(top[0], w, W);
+  const x = cx - w / 2, y = top[1] - 6 - h;
+  s += `<line x1="${top[0]}" x2="${top[0]}" y1="${top[1]}" y2="${y + h}" stroke="var(--text-1)" stroke-width="1.5"/>`;
+  s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="var(--surface-0)" stroke="var(--edge)"/>`;
+  s += `<rect x="${x + 0.5}" y="${y + 0.5}" width="${w - 1}" height="3" fill="${band}"/>`;
+  s += icon(x + 6, y + (h - iconPx) / 2 + 1.5, iconPx, muted ? "var(--text-3)" : "var(--text-1)");
+  if (name) s += `<text x="${x + 6 + iconPx + 4}" y="${y + h / 2 + size * 0.38 + 1.5}" font-size="${size}" font-weight="800" fill="var(--text-1)">${esc(name)}</text>`;
+  const cx0 = x + 6 + iconPx + 4 + nameW;
+  if (name) s += `<line x1="${cx0}" x2="${cx0}" y1="${y + 7}" y2="${y + h - 4}" stroke="var(--rule)"/>`;
+  if (st.full) s += `<rect x="${cx0 + 3}" y="${y + 5}" width="${countW - 6}" height="${h - 8}" rx="2" fill="var(--caution)"/>`;
+  s += `<text x="${cx0 + 6}" y="${y + h / 2 + size * 0.38 + 1.5}" font-size="${size}" font-weight="800" fill="${st.full ? "#15171A" : muted ? (st.building ? "var(--caution-text)" : "var(--text-2)") : "var(--text-1)"}">${esc(count)}</text>`;
+  svg.innerHTML = s;
+}
+
+const STATES = [
+  { key: "selected", label: "선택", st: { selected: true } },
+  { key: "unconnected", label: "노선 미연결", st: { unconnected: true } },
+  { key: "building", label: "공사 중", st: { building: true, progress: 45 } },
+  { key: "full", label: "가득 참", st: { full: true } },
+];
+
+function render() {
+  const big = (sel) => document.querySelector(`${sel} svg.big`);
+  const yard = (sel) => document.querySelector(`${sel} svg.yard`);
+  const TB = () => makeT(330, 190, 0.72);
+  const TY = () => makeT(170, 100, 0.2);
+  drawCurrent(big("#cur"), 600, 380, TB(), 322, "detail");
+  drawCurrent(yard("#cur"), 300, 200, TY(), 160, "yard");
+  for (const [sel, fn] of [["#optA", drawA], ["#optB", drawB]]) {
+    fn(big(sel), 600, 380, TB(), 322, "detail");
+    fn(yard(sel), 300, 200, TY(), 160, "yard");
+    const box = document.querySelector(`${sel} .states`);
+    box.innerHTML = STATES.map((x) => `<figure><svg class="map mini" viewBox="0 0 220 150" role="img" aria-label="${x.label}"></svg><figcaption><b>${x.label}</b></figcaption></figure>`).join("");
+    box.querySelectorAll("svg").forEach((svg, i) => fn(svg, 220, 150, makeT(118, 82, 0.26), 136, "yard", STATES[i].st));
+  }
+}
+render();
+
+const btn = document.getElementById("themeBtn");
+btn.addEventListener("click", () => {
+  const ink = document.documentElement.dataset.theme !== "ink";
+  document.documentElement.dataset.theme = ink ? "ink" : "paper";
+  btn.textContent = ink ? "종이 테마로 보기" : "먹 테마로 보기";
+  btn.setAttribute("aria-pressed", String(ink));
+});
+</script>
+</body>
+</html>

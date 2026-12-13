@@ -1664,19 +1664,38 @@ body.route-drawing-hud-proximity #constructionPreviewPanel { visibility: hidden;
 .depot-map-label--shed { transform: translate(-50%, -50%); }
 .depot-map-label__row, .depot-map-label__states { display: flex; align-items: center; justify-content: center; gap: 3px; }
 .depot-tag { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 6px; border: 1.5px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
-.depot-tag svg { width: 18px; height: 18px; flex: none; margin-left: -4px; }
 .depot-tag__text { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
-.depot-tag--selected { border-width: 3px; }
 .depot-tag--muted { border-color: var(--text-3); color: var(--text-2); }
 .depot-tag--full { background: var(--signal-caution); border-color: var(--text-1); color: #15171A; }
 .depot-tag--hazard { border-color: var(--signal-caution-text); padding-left: 2px; }
 .depot-hazard { flex: none; width: 18px; height: 18px; margin-right: 4px; border-radius: 2px; background: var(--hazard-pattern); }
 .depot-tag--compact { height: 16px; padding: 0 4px; font: 800 10px/12px var(--font-ui); }
-.depot-tag--compact svg { width: 12px; height: 12px; margin-left: -2px; }
 .depot-tag--compact .depot-hazard { width: 10px; height: 10px; margin-right: 2px; }
 .depot-glyph { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--text-1); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
 .depot-glyph svg { width: 11px; height: 11px; }
 .depot-glyph--selected { border-width: 3px; }
 .depot-glyph--muted { border-color: var(--text-3); border-style: dashed; color: var(--text-3); }
 .depot-glyph--building { border-color: var(--signal-caution-text); border-style: dashed; }
-.depot-shed-label { padding: 0 4px; border: 1px solid var(--text-1); border-radius: 2px; background: var(--surface-0); font: 800 11px/16px var(--font-ui); }
+.depot-shed-label { color: var(--surface-0); font: 800 11px/16px var(--font-ui); }
+/* 이름판: 위 3px 띠(연결 노선 색) + 차고 아이콘 + 이름 | 대기/수용. 부지 꼭짓점까지 짧은 먹 꼭지로 잇는다. */
+.depot-plate { position: relative; display: inline-flex; align-items: stretch; gap: 4px; height: 26px; padding: 3px 0 0 6px; border: 1px solid var(--edge); border-radius: 2px; background: var(--surface-0); color: var(--text-1); }
+.depot-plate::before { position: absolute; top: 0; right: 0; left: 0; height: 3px; background: var(--depot-band, var(--text-3)); content: ""; }
+.depot-plate--muted::before { background: var(--text-3); }
+.depot-plate--building::before { background: var(--hazard-pattern); }
+.depot-plate--selected { border: 2px solid var(--text-1); }
+.depot-plate svg { flex: none; align-self: center; width: 16px; height: 16px; }
+.depot-plate--muted svg { color: var(--text-3); }
+.depot-plate__name { align-self: center; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.depot-plate__count { display: flex; align-items: center; padding: 0 6px; border-left: 1px solid var(--rule); }
+.depot-plate__count--full { background: var(--signal-caution); color: #15171A; }
+.depot-plate__count--building { color: var(--signal-caution-text); }
+.depot-plate__count--muted { color: var(--text-2); }
+.depot-plate--compact { height: 20px; gap: 3px; padding-left: 4px; font: 800 10px/12px var(--font-ui); }
+.depot-plate--compact svg { width: 12px; height: 12px; }
+.depot-plate--compact .depot-plate__count { padding: 0 4px 0 0; border-left: 0; }
+.depot-plate--compact .depot-plate__count--full { padding-left: 4px; }
+.depot-map-label--plate::after { position: absolute; background: var(--text-1); content: ""; }
+.depot-map-label--plate.depot-map-label--above::after { bottom: -4px; left: calc(50% - 0.75px); width: 1.5px; height: 4px; }
+.depot-map-label--plate.depot-map-label--below::after { top: -4px; left: calc(50% - 0.75px); width: 1.5px; height: 4px; }
+.depot-map-label--plate.depot-map-label--left::after { top: calc(50% - 0.75px); right: -4px; width: 4px; height: 1.5px; }
+.depot-map-label--plate.depot-map-label--right::after { top: calc(50% - 0.75px); left: -4px; width: 4px; height: 1.5px; }
