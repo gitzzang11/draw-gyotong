@@ -232,6 +232,7 @@ import {
 import { TRAIN_SYMBOL_STYLES, TrainRenderer, type TrainRenderEntity, type TrainSymbolStyle } from "./map/trainRenderer.ts";
 import { DepotRenderer } from "./map/depotRenderer.ts";
 import { depotLabelHit } from "./map/depotGeometry.ts";
+import { setMaxBoundsIfChanged } from "./map/mapBounds.ts";
 import {
   buildConstructionRenderEntities,
   buildDepotRenderEntities,
@@ -964,7 +965,7 @@ function updateCityMapBounds(cityId: CityId) {
   const bounds = cityMapBounds(cityId);
   const fitZoom = map.getSize().x > 0 ? map.getBoundsZoom(bounds, false) : cityConfigs[cityId].minZoom;
   map.setMinZoom(regionMinZoom(cityConfigs[cityId].minZoom, Math.floor(fitZoom)));
-  map.setMaxBounds(bounds);
+  setMaxBoundsIfChanged<L.LatLngBounds>(map, bounds);
 }
 
 function applyCityMapConstraints(cityId: CityId) {
