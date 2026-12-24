@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>차량기지 지도 표시 시안</title>
+<style>
+:root {
+  --surface-0: #FBFAF6; --surface-1: #F2F0E9; --surface-2: #E5E2D9;
+  --text-1: #15171A; --text-2: #454A50; --text-3: #6B7076;
+  --rule: #D3CFC4; --edge: #15171A;
+  --caution: #F2BE00; --caution-text: #7A5C00; --danger: #C8242C; --ok: #1D7F47; --info: #1D5FC2;
+  --map-ground: #ECE9E1; --map-green: #DDE2D2; --map-road: #FFFFFF; --map-water: #C6D3D9; --map-label: #7A7D80;
+  --line: #17A88B;
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #E9E6DE; padding: 20px 20px 48px; }
+h1 { font-size: 22px; line-height: 28px; font-weight: 800; margin: 0 0 4px; }
+.lead { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-2); margin: 0 0 20px; }
+.sample { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 24px; }
+figure { margin: 0; }
+figcaption { font-size: 14px; line-height: 20px; font-weight: 700; margin: 8px 0 0; color: var(--text-2); }
+figcaption b { color: var(--text-1); font-weight: 800; margin-right: 6px; }
+svg.map { display: block; width: 100%; height: auto; border: 1px solid var(--edge); background: var(--map-ground); }
+.wide { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<h1>차량기지 지도 표시 시안</h1>
+<p class="lead">가까이서는 유치선·검수고·세워 둔 열차가 보이는 기지, 멀리서는 차고 표지 하나. <span class="sample">이름·편성 수는 예시 값</span></p>
+
+<div class="grid">
+  <figure class="wide"><svg class="map" id="f1" viewBox="0 0 900 380" role="img" aria-label="확대한 차량기지"></svg>
+  <figcaption><b>1 · 가까이 볼 때</b>유치선마다 칸이 있고, 들어 있는 편성 수만큼 노선 색 열차가 선다(빈 칸 = 더 들일 수 있는 자리). 목 부분 선로가 본선으로 이어져 어느 노선 기지인지 보인다.</figcaption></figure>
+
+  <figure><svg class="map" id="f2" viewBox="0 0 440 300" role="img" aria-label="도시 배율의 차량기지 표지"></svg>
+  <figcaption><b>2 · 멀리 볼 때</b>면이 몇 픽셀로 줄어드는 배율에서는 차고 표지와 「들어 있는 / 수용」 숫자만.</figcaption></figure>
+
+  <figure><svg class="map" id="f3" viewBox="0 0 440 300" role="img" aria-label="차량기지 상태"></svg>
+  <figcaption><b>3 · 상태</b>선택(굵은 테두리), 노선 미연결(흐린 점선 + 태그), 공사 중(주의 점선 + 빗금 칩), 가득 참(주의 태그).</figcaption></figure>
+</div>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const LINE = "var(--line)";
+
+function bg(svg, w, h, roads = true) {
+  let s = `<rect width="${w}" height="${h}" fill="var(--map-ground)"/>`;
+  if (roads) {
+    s += `<path d="M0 ${h * 0.78} L${w} ${h * 0.62}" stroke="var(--map-road)" stroke-width="10"/>`;
+    s += `<path d="M${w * 0.15} 0 L${w * 0.22} ${h}" stroke="var(--map-road)" stroke-width="7"/>`;
+    s += `<rect x="${w * 0.62}" y="${h * 0.05}" width="${w * 0.3}" height="${h * 0.22}" fill="var(--map-green)"/>`;
+  }
+  return s;
+}
+
+// 차고 아이콘(20px 격자, 1.75 선): 박공 지붕 + 문 + 선로
+function garageIcon(x, y, size = 20, color = "var(--text-1)") {
+  const k = size / 20;
+  return `<g transform="translate(${x},${y}) scale(${k})" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="square">
+    <path d="M3 9 L10 4 L17 9 V17 H3 Z"/><path d="M6.5 17 V11 H13.5 V17"/><path d="M8.5 11 V17 M11.5 11 V17"/></g>`;
+}
+
+function tag(x, y, text, opts = {}) {
+  const textW = [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 12.6 : 7.4), 0);
+  const w = textW + (opts.icon ? 32 : 14);
+  const fill = opts.fill ?? "var(--surface-0)";
+  const stroke = opts.stroke ?? "var(--text-1)";
+  const color = opts.color ?? "var(--text-1)";
+  return `<g><rect x="${x}" y="${y}" width="${w}" height="22" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.5" ${opts.dash ? `stroke-dasharray="${opts.dash}"` : ""}/>
+    ${opts.icon ? garageIcon(x + 4, y + 2, 18, color) : ""}
+    <text x="${x + (opts.icon ? 24 : 6)}" y="${y + 15.5}" font-size="12" font-weight="800" fill="${color}">${text}</text></g>`;
+}
+
+// 확대한 기지: 부지 면 + 검수고 + 유치선 n줄(각 줄 2칸) + 목 선로 → 본선
+function depotDetail({ x, y, w, h, tracks, capacity, parked, name, mainY }) {
+  let s = "";
+  s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="2"/>`;
+  // 검수고(오른쪽 끝, 지붕 줄무늬)
+  const shedW = 88;
+  const shedX = x + w - shedW - 10;
+  s += `<rect x="${shedX}" y="${y + 12}" width="${shedW}" height="${h - 24}" rx="2" fill="var(--surface-2)" stroke="var(--text-1)" stroke-width="1.5"/>`;
+  for (let i = 1; i < 6; i++) s += `<line x1="${shedX + (shedW * i) / 6}" x2="${shedX + (shedW * i) / 6}" y1="${y + 12}" y2="${y + h - 12}" stroke="var(--rule)" stroke-width="1"/>`;
+  s += `<rect x="${shedX + shedW / 2 - 24}" y="${y + h - 9}" width="48" height="18" rx="2" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="1"/>`;
+  s += `<text x="${shedX + shedW / 2}" y="${y + h + 4}" font-size="11" font-weight="800" fill="var(--text-1)" text-anchor="middle">검수고</text>`;
+  // 유치선: 선로는 검수고 안까지 들어가고, 세워 둘 칸은 검수고 앞까지
+  const throatX = x + 46;
+  const trackX0 = x + 90;
+  const trackEnd = shedX + shedW - 8;
+  const trackX1 = shedX - 6;
+  const gap = (h - 40) / (tracks - 1);
+  const slotsPerTrack = Math.ceil(capacity / tracks);
+  const slotW = (trackX1 - trackX0 - 16) / slotsPerTrack;
+  let filled = 0;
+  for (let t = 0; t < tracks; t++) {
+    const ty = y + 20 + t * gap;
+    s += `<path d="M${throatX} ${mainY} L${trackX0} ${ty} L${trackEnd} ${ty}" fill="none" stroke="var(--text-2)" stroke-width="2"/>`;
+    for (let k = 0; k < slotsPerTrack; k++) {
+      const index = t * slotsPerTrack + k;
+      if (index >= capacity) break;
+      const sx = trackX0 + 10 + k * slotW;
+      if (filled < parked) {
+        s += `<rect x="${sx}" y="${ty - 5}" width="${slotW - 8}" height="10" rx="2" fill="${LINE}" stroke="var(--text-1)" stroke-width="1.25"/>`;
+        filled += 1;
+      } else {
+        s += `<rect x="${sx}" y="${ty - 5}" width="${slotW - 8}" height="10" rx="2" fill="none" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="3 2"/>`;
+      }
+    }
+  }
+  // 본선으로 가는 목 선로
+  s += `<line x1="${x - 60}" x2="${throatX}" y1="${mainY}" y2="${mainY}" stroke="var(--text-2)" stroke-width="2.5"/>`;
+  s += tag(x, y - 30, `${name} · ${parked}/${capacity}편성`, { icon: true });
+  return s;
+}
+
+// 1. 가까이
+(() => {
+  const svg = document.getElementById("f1");
+  let s = bg(svg, 900, 380);
+  // 본선
+  s += `<path d="M0 300 L250 300 L420 140 L900 140" fill="none" stroke="var(--map-ground)" stroke-width="14"/>`;
+  s += `<path d="M0 300 L250 300 L420 140 L900 140" fill="none" stroke="${LINE}" stroke-width="8"/>`;
+  s += `<circle cx="250" cy="300" r="9" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="3"/>`;
+  s += `<text x="250" y="330" font-size="13" font-weight="800" text-anchor="middle" fill="var(--text-1)">Main West</text>`;
+  s += depotDetail({ x: 330, y: 190, w: 520, h: 150, tracks: 4, capacity: 8, parked: 3, name: "Manual Main 차량기지", mainY: 265 });
+  // 목 선로를 역 쪽 본선에 잇는 연결
+  s += `<path d="M250 300 L270 265 L330 265" fill="none" stroke="var(--text-2)" stroke-width="2.5"/>`;
+  svg.innerHTML = s;
+})();
+
+// 2. 멀리
+(() => {
+  const svg = document.getElementById("f2");
+  let s = bg(svg, 440, 300);
+  s += `<path d="M20 230 L180 230 L280 120 L430 120" fill="none" stroke="${LINE}" stroke-width="5"/>`;
+  s += `<circle cx="180" cy="230" r="5" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="2"/>`;
+  s += `<text x="180" y="252" font-size="11" font-weight="800" text-anchor="middle" fill="var(--text-1)">Main West</text>`;
+  // 표지: 사각 + 차고 아이콘 + 숫자
+  s += `<rect x="198" y="182" width="28" height="28" rx="2" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="2"/>`;
+  s += garageIcon(202, 186, 20);
+  s += `<line x1="212" y1="210" x2="186" y2="226" stroke="var(--text-1)" stroke-width="1.5"/>`;
+  s += `<rect x="228" y="186" width="42" height="20" rx="2" fill="var(--surface-0)" stroke="var(--rule)"/>`;
+  s += `<text x="249" y="200" font-size="11" font-weight="800" text-anchor="middle" fill="var(--text-1)">3/8</text>`;
+  // 다른 노선 기지(가득)
+  s += `<path d="M330 20 L330 280" stroke="#E0A800" stroke-width="5"/>`;
+  s += `<rect x="342" y="58" width="28" height="28" rx="2" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="2"/>`;
+  s += garageIcon(346, 62, 20);
+  s += `<rect x="372" y="62" width="46" height="20" rx="2" fill="var(--caution)" stroke="var(--text-1)"/>`;
+  s += `<text x="395" y="76" font-size="11" font-weight="800" text-anchor="middle" fill="var(--text-1)">11/11</text>`;
+  svg.innerHTML = s;
+})();
+
+// 3. 상태
+(() => {
+  const svg = document.getElementById("f3");
+  let s = bg(svg, 440, 300, false);
+  const box = (x, y, opts) => `<rect x="${x}" y="${y}" width="150" height="70" rx="2" fill="var(--surface-0)" fill-opacity="${opts.op ?? 1}" stroke="${opts.stroke ?? "var(--text-1)"}" stroke-width="${opts.w ?? 2}" ${opts.dash ? `stroke-dasharray="${opts.dash}"` : ""}/>` +
+    [0, 1, 2].map((t) => `<line x1="${x + 18}" x2="${x + 132}" y1="${y + 18 + t * 17}" y2="${y + 18 + t * 17}" stroke="var(--text-3)" stroke-width="1.5" ${opts.op ? `stroke-opacity="${opts.op}"` : ""}/>`).join("") +
+    garageIcon(x + 116, y + 44, 20, opts.icon ?? "var(--text-1)");
+  // 선택
+  s += box(40, 40, { w: 4 });
+  s += `<text x="40" y="128" font-size="12" font-weight="800" fill="var(--text-1)">선택</text>`;
+  // 노선 미연결
+  s += box(250, 40, { stroke: "var(--text-3)", dash: "6 5", op: 0.6, icon: "var(--text-3)" });
+  s += tag(250, 116, "노선 미연결", { stroke: "var(--text-3)", color: "var(--text-2)" });
+  // 공사 중
+  s += box(40, 170, { stroke: "var(--caution-text)", dash: "6 5" });
+  s += `<defs><pattern id="hz" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="8" fill="var(--caution)"/><rect x="4" width="4" height="8" fill="var(--text-1)"/></pattern></defs>`;
+  s += `<rect x="40" y="246" width="20" height="20" rx="2" fill="url(#hz)"/><text x="66" y="261" font-size="12" font-weight="800" fill="var(--text-1)">공사 중 · 45%</text>`;
+  // 가득 참
+  s += box(250, 170, {});
+  s += tag(250, 246, "가득 11/11", { fill: "var(--caution)" });
+  svg.innerHTML = s;
+})();
+</script>
+</body>
+</html>

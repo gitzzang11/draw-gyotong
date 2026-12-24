@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>계획 화면 UX 개선 시안</title>
+<style>
+:root {
+  --surface-0: #FBFAF6; --surface-1: #F2F0E9; --surface-2: #E5E2D9;
+  --text-1: #15171A; --text-2: #454A50; --text-3: #6B7076;
+  --rule: #D3CFC4; --edge: #15171A; --invert-bg: #15171A; --invert-fg: #FBFAF6;
+  --caution: #F2BE00; --caution-text: #7A5C00; --danger: #C8242C; --info: #1D5FC2; --ok: #1D7F47; --focus: #1D5FC2;
+  --map-ground: #ECE9E1; --map-water: #C6D3D9; --map-green: #DDE2D2;
+  --list-w: 300px;
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #E9E6DE; padding: 20px 20px 48px; }
+h1 { font-size: 22px; line-height: 28px; font-weight: 800; margin: 0 0 4px; }
+.lead { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-2); margin: 0 0 20px; }
+.sample { font-size: 12px; font-weight: 700; color: var(--text-2); }
+figure { margin: 0 0 28px; }
+figcaption { font-size: 14px; line-height: 20px; font-weight: 700; margin: 8px 0 0; color: var(--text-2); }
+figcaption b { color: var(--text-1); font-weight: 800; margin-right: 6px; }
+.wrap { width: 100%; overflow: hidden; }
+.frame { transform-origin: 0 0; background: var(--map-ground); position: relative; overflow: hidden; border: 1px solid var(--edge); }
+.portrait-row { display: flex; gap: 24px; flex-wrap: wrap; }
+.portrait-row figure { flex: 0 0 auto; }
+
+/* 지도 배경(장식 없음, 위치감만) */
+.map-bg { position: absolute; inset: 0; background: var(--map-ground); }
+
+/* 다이얼로그 */
+.dlg { position: absolute; inset: 12px; background: var(--surface-0); border: 1px solid var(--edge); border-radius: 2px; display: flex; flex-direction: column; }
+.dlg-band { height: 4px; background: var(--text-1); flex: none; }
+.dlg-head { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--rule); flex: none; }
+.dlg-head h2 { font-size: 14px; line-height: 20px; font-weight: 800; margin: 0; flex: 1; }
+.dlg-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list-w) 1fr; }
+
+.btn { height: 44px; min-width: 44px; padding: 0 12px; border-radius: 2px; font: inherit; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+.btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn-primary { background: var(--invert-bg); color: var(--invert-fg); border: 0; font-weight: 800; height: 48px; }
+.btn-primary .cost { border-left: 1px solid rgba(251,250,246,.4); padding-left: 10px; }
+.btn-primary[disabled] { background: var(--surface-2); color: var(--text-3); cursor: not-allowed; }
+.btn-secondary { background: var(--surface-0); color: var(--text-1); border: 1.5px solid var(--text-1); height: 48px; }
+.btn-quiet { background: transparent; border: 0; color: var(--text-1); }
+.btn-quiet:hover { background: var(--surface-1); }
+
+/* 목록 */
+.list { border-right: 1px solid var(--rule); display: flex; flex-direction: column; min-height: 0; }
+.list-tools { display: flex; gap: 4px; padding: 4px; border-bottom: 1px solid var(--rule); flex: none; }
+.list-tools .btn { flex: 1; font-size: 13px; }
+.list-scroll { overflow: hidden; flex: 1; }
+.grp { border-bottom: 1px solid var(--rule); }
+.grp-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; min-height: 52px; padding: 6px 12px 6px 8px; cursor: pointer; }
+.grp-row .chev { font-size: 12px; color: var(--text-2); text-align: center; }
+.grp-name { font-size: 14px; font-weight: 800; line-height: 20px; }
+.grp-sub { font-size: 12px; font-weight: 700; color: var(--text-2); line-height: 16px; }
+.grp-row .total { font-size: 13px; font-weight: 800; text-align: right; }
+.row { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; min-height: 52px; padding: 6px 12px; cursor: pointer; border-top: 1px solid var(--surface-2); }
+.grp .row { padding-left: 32px; }
+.row.sel, .grp-row.sel { background: var(--surface-2); }
+.row-name { font-size: 14px; font-weight: 700; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-sub { font-size: 12px; font-weight: 600; color: var(--text-2); line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec-label { font-size: 12px; line-height: 16px; font-weight: 800; color: var(--text-2); padding: 12px 12px 4px; }
+
+/* 노선 기호(기획안: 면을 비우고 노선 색 점선) */
+.mark { width: 20px; height: 20px; border-radius: 2px; border: 2px dashed var(--c); color: var(--text-1); font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--surface-0); }
+.mark.lg { width: 28px; height: 28px; font-size: 14px; }
+
+/* 절차 띠: 예타 · 고시 · 착공 */
+.mini { display: inline-flex; gap: 2px; }
+.mini i { font-style: normal; width: 20px; height: 20px; border-radius: 2px; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--rule); color: var(--text-3); background: var(--surface-0); }
+.mini i.done { background: var(--invert-bg); border-color: var(--invert-bg); color: var(--invert-fg); }
+.mini i.cur { border-color: var(--text-1); color: var(--text-1); }
+.mini i.fail { border-color: var(--danger); color: var(--danger); }
+
+.steps { display: grid; grid-template-columns: 1fr 1fr 1fr; border: 1px solid var(--edge); border-radius: 2px; }
+.step { padding: 8px 10px; min-height: 76px; border-left: 1px solid var(--rule); position: relative; }
+.step:first-child { border-left: 0; }
+.step .k { font-size: 12px; font-weight: 800; color: var(--text-2); display: flex; gap: 6px; align-items: center; }
+.step .k .n { width: 18px; height: 18px; border-radius: 2px; border: 1.5px solid currentColor; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
+.step .v { font-size: 15px; font-weight: 800; line-height: 20px; margin-top: 4px; }
+.step .d { font-size: 12px; font-weight: 600; color: var(--text-2); line-height: 16px; margin-top: 2px; }
+.step.done .k .n { background: var(--invert-bg); color: var(--invert-fg); border-color: var(--invert-bg); }
+.step.cur { background: var(--surface-1); box-shadow: inset 0 -3px 0 var(--text-1); }
+.step.cur .k { color: var(--text-1); }
+.step.fail .k, .step.fail .v { color: var(--danger); }
+.step.locked .v, .step.locked .k { color: var(--text-3); }
+
+/* 상세 */
+.detail { display: flex; flex-direction: column; min-height: 0; position: relative; }
+.d-head { display: flex; align-items: center; gap: 10px; padding: 8px 4px 8px 12px; border-bottom: 1px solid var(--rule); flex: none; }
+.d-title { flex: 1; min-width: 0; }
+.d-name { font-size: 18px; line-height: 24px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d-sub { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-2); }
+.tag { height: 20px; padding: 0 6px; border-radius: 2px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; border: 1.5px dashed var(--info); color: var(--info); white-space: nowrap; }
+.d-scroll { flex: 1; overflow: hidden; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.kpi { padding: 6px 10px; border-left: 1px solid var(--rule); }
+.kpi:first-child { border-left: 0; padding-left: 0; }
+.kpi .l { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.kpi .m { font-size: 18px; line-height: 22px; font-weight: 800; }
+.kpi .m.neg { color: var(--ok); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.sect h3 { font-size: 12px; line-height: 16px; font-weight: 800; color: var(--text-2); margin: 0; padding-bottom: 4px; border-bottom: 1px solid var(--rule); }
+.dr { display: flex; justify-content: space-between; gap: 8px; min-height: 28px; align-items: center; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--surface-2); }
+.dr span:last-child { font-weight: 800; text-align: right; }
+.dr.total { border-bottom: 0; border-top: 1.5px solid var(--text-1); }
+.dr.total span { font-weight: 800; }
+.dr .minus { color: var(--ok); }
+.hint { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-2); }
+.hint .ic { width: 18px; height: 18px; border-radius: 2px; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; }
+.hint.caution .ic { background: var(--caution); color: var(--text-1); }
+.hint.caution b { color: var(--caution-text); }
+.hint.danger { color: var(--text-1); }
+.hint.danger .ic { border: 1.5px solid var(--danger); color: var(--danger); }
+.actbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 2px solid var(--text-1); background: var(--surface-0); }
+.actbar .why { flex: 1; font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-2); }
+
+/* 큰 기획 비교 표 */
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th { font-size: 12px; font-weight: 800; color: var(--text-2); text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--rule); }
+.tbl td { padding: 0 6px; height: 40px; border-bottom: 1px solid var(--surface-2); font-weight: 600; white-space: nowrap; }
+.tbl .num { text-align: right; font-weight: 800; }
+.tbl td.fail { color: var(--danger); font-weight: 800; }
+.prog { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.prog .p .l { font-size: 12px; font-weight: 800; color: var(--text-2); display: flex; justify-content: space-between; }
+.bar { height: 8px; background: var(--surface-2); border-radius: 2px; margin-top: 4px; overflow: hidden; }
+.bar b { display: block; height: 100%; background: var(--text-1); }
+
+/* 옮기기 선택 */
+.chooser { position: absolute; top: 52px; right: 8px; width: 240px; background: var(--surface-0); border: 1px solid var(--edge); border-radius: 2px; box-shadow: 0 2px 0 rgba(0,0,0,.18); z-index: 3; }
+.chooser .ch-h { font-size: 12px; font-weight: 800; color: var(--text-2); padding: 8px 12px 4px; }
+.chooser button { width: 100%; height: 44px; border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 700; text-align: left; padding: 0 12px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; border-top: 1px solid var(--surface-2); color: var(--text-1); }
+.chooser button:hover { background: var(--surface-1); }
+.chooser button.on { background: var(--surface-2); }
+.chooser .sep { border-top: 1px solid var(--rule); }
+
+/* 세로 화면 */
+.pt .dlg { inset: 0; border: 0; }
+.pt .dlg-body { grid-template-columns: 1fr; }
+.pt .list { border-right: 0; }
+.pt .steps .step { min-height: 64px; padding: 6px 8px; }
+.pt .steps .v { font-size: 14px; }
+.pt .kpis { grid-template-columns: 1fr 1fr; }
+.pt .kpi:nth-child(3) { border-left: 0; padding-left: 0; border-top: 1px solid var(--rule); }
+.pt .kpi:nth-child(4) { border-top: 1px solid var(--rule); }
+.pt .cols { grid-template-columns: 1fr; }
+.back { font-size: 14px; }
+@media (prefers-reduced-motion: no-preference) { .row, .grp-row { transition: background .12s; } }
+</style>
+</head>
+<body>
+<h1>계획 화면 UX 개선 시안</h1>
+<p class="lead">왼쪽 큰 기획 트리 · 오른쪽 상세, 다음 할 일은 절차 띠와 하단 주 행동 하나로. <span class="sample">노선·금액은 모두 예시 값</span></p>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f1"></div></div>
+<figcaption><b>1 · 예타 전</b>작은 칸 세 개(예·고·착)로 어디까지 왔는지 목록에서 바로 보이고, 하단 주 행동은 지금 단계의 일 하나뿐이다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f2"></div></div>
+<figcaption><b>2 · 예타 통과 → 고시 차례</b>비용 내역에 난이도 보조와 예타 가산이 따로 빠지고, 실부담이 주 행동 옆에 붙는다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f3"></div></div>
+<figcaption><b>3 · 예타 미통과</b>떨어진 이유와 고칠 방법을 한 줄로 보여 주고, 주 행동이 그 해결(지도에서 역 추가)로 바뀐다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f4"></div></div>
+<figcaption><b>4 · 큰 기획 선택</b>폴더를 누르면 하위 노선을 한 표로 비교하고, 절차 진행을 막대로 모아 본다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f5"></div></div>
+<figcaption><b>5 · 큰 기획으로 옮기기</b>행마다 붙어 있던 선택 상자 대신, 상세 머리의 「옮기기」에서 한 번에 고른다.</figcaption></figure>
+
+<div class="portrait-row">
+<figure><div class="wrap"><div class="frame pt" data-w="390" data-h="780" id="f6"></div></div>
+<figcaption><b>6 · 세로 화면 목록</b>같은 트리를 화면 폭 전체로.</figcaption></figure>
+<figure><div class="wrap"><div class="frame pt" data-w="390" data-h="780" id="f7"></div></div>
+<figcaption><b>7 · 세로 화면 상세</b>목록에서 누르면 상세가 화면을 채우고, 주 행동은 아래에 고정.</figcaption></figure>
+</div>
+
+<script>
+const plans = {
+  p1: { name: "신촌–왕십리선", mark: "2", c: "#2B7BD8", type: "중전철 · 신설", km: 11.8, st: 6, total: 8188, steps: ["done","cur","locked"], sub: "예타 통과 · B/C 1.42" },
+  p2: { name: "강남순환선", mark: "3", c: "#1D8A4F", type: "중전철 · 신설", km: 9.4, st: 0, total: 6210, steps: ["fail","locked","locked"], sub: "예타 미통과 · 역 없음" },
+  p3: { name: "목동 연장", mark: "5", c: "#C8641C", type: "중전철 · 연장", km: 3.1, st: 2, total: 2304, steps: ["done","done","cur"], sub: "고시 · 120일차 지수 고정" },
+  p4: { name: "청량리 지선", mark: "B", c: "#B23A48", type: "경전철 · 지선", km: 5.2, st: 4, total: 2140, steps: ["cur","locked","locked"], sub: "예타 전 · 필수(500억 이상)" },
+};
+const fmt = (n) => n.toLocaleString("ko-KR") + "억";
+const payable = { p1: 3275, p2: 3726, p3: 1152, p4: 1284 };
+
+function mini(steps) {
+  const L = ["예","고","착"];
+  return `<span class="mini" aria-label="절차">${steps.map((s, i) => `<i class="${s === "locked" ? "" : s}" title="${["예타","고시","착공"][i]}">${s === "fail" ? "✕" : s === "done" ? "✓" : L[i]}</i>`).join("")}</span>`;
+}
+function row(id, sel) {
+  const p = plans[id];
+  return `<div class="row${sel === id ? " sel" : ""}" role="button" tabindex="0"><span class="mark" style="--c:${p.c}">${p.mark}</span><span style="min-width:0"><div class="row-name">${p.name}</div><div class="row-sub">${p.sub}</div></span>${mini(p.steps)}</div>`;
+}
+function list(sel) {
+  return `<div class="list">
+    <div class="list-tools"><button class="btn btn-quiet">＋ 기획안</button><button class="btn btn-quiet">＋ 큰 기획</button></div>
+    <div class="list-scroll">
+      <div class="grp">
+        <div class="grp-row${sel === "g1" ? " sel" : ""}" role="button" tabindex="0"><span class="chev">▾</span><span><div class="grp-name">지하철 2기</div><div class="grp-sub">노선 3 · 예타 2/3 · 고시 1/3</div></span><span class="total">${fmt(16702)}</span></div>
+        ${row("p1", sel)}${row("p2", sel)}${row("p3", sel)}
+      </div>
+      <div class="sec-label">묶이지 않은 기획</div>
+      ${row("p4", sel)}
+    </div>
+  </div>`;
+}
+function head(id, extra = "") {
+  const p = plans[id];
+  return `<div class="d-head"><span class="mark lg" style="--c:${p.c}">${p.mark}</span><div class="d-title"><div class="d-name">${p.name}</div><div class="d-sub">${p.type} · ${p.km}km · 역 ${p.st}</div></div><span class="tag">◌ 기획</span><button class="btn btn-quiet" id="moveBtn">옮기기</button><button class="btn btn-quiet" aria-label="더보기">⋯</button>${extra}</div>`;
+}
+function steps(cells) {
+  return `<div class="steps">${cells.map(([cls, n, k, v, d]) => `<div class="step ${cls}"><div class="k"><span class="n">${n}</span>${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("")}</div>`;
+}
+function kpis(items) {
+  return `<div class="kpis">${items.map(([l, m, neg]) => `<div class="kpi"><div class="l">${l}</div><div class="m${neg ? " neg" : ""}">${m}</div></div>`).join("")}</div>`;
+}
+function rows(title, items, total) {
+  return `<div class="sect"><h3>${title}</h3>${items.map(([a, b, minus]) => `<div class="dr"><span>${a}</span><span class="${minus ? "minus" : ""}">${b}</span></div>`).join("")}${total ? `<div class="dr total"><span>${total[0]}</span><span>${total[1]}</span></div>` : ""}</div>`;
+}
+function dialog(sel, detail, title = "기획 목록") {
+  return `<div class="map-bg"></div><div class="dlg"><div class="dlg-band"></div><div class="dlg-head"><h2>${title}</h2><button class="btn btn-quiet" aria-label="닫기">✕</button></div><div class="dlg-body">${list(sel)}<div class="detail">${detail}</div></div></div>`;
+}
+
+const detailP4 = `${head("p4")}
+  <div class="d-scroll">
+    ${steps([["cur","1","예타","제출 전","500억 이상이라 필수"],["locked","2","고시","예타 통과 후","토지비 고정 · 선개발 시작"],["locked","3","착공","고시 후","실부담 결제"]])}
+    ${kpis([["총사업비", fmt(2140)],["국비 보조", "−" + fmt(856), true],["실부담", fmt(1284)],["계획역 승객", "21,300명"]])}
+    <div class="hint caution"><span class="ic">△</span><span>고시 전에는 토지비가 매일 오릅니다. <b>오늘 지수 1.034 · 서울 연 4.02%</b></span></div>
+  </div>
+  <div class="actbar"><span class="why">수입·운영비로 B/C를 계산해 바로 결과가 나옵니다.</span><button class="btn btn-primary">예타 제출</button></div>`;
+
+const detailP1 = `${head("p1")}
+  <div class="d-scroll">
+    ${steps([["done","✓","예타","통과 · B/C 1.42","98일차 제출"],["cur","2","고시","지금 할 차례","토지비 지수 1.034로 고정"],["locked","3","착공","고시 후","실부담 결제"]])}
+    <div class="cols">
+      ${rows("비용 내역", [["공사비", fmt(7591)],["토지비 · 지수 1.034", fmt(597)],["난이도 보조 40%", "−" + fmt(3275), true],["예타 가산 20%p", "−" + fmt(1638), true]], ["실부담", fmt(3275)])}
+      ${rows("예타 근거 · 계획역 승객 기준", [["하루 새 승객", "38,400명"],["연 수입", "412억"],["연 운영비(선로·역·열차)", "−144억", false],["30년 현가 ÷ 총사업비", "1.42"]])}
+    </div>
+  </div>
+  <div class="actbar"><span class="why">고시하면 착공 전까지 역 주변 수요가 쌓입니다.</span><button class="btn btn-secondary">지도에서 보기</button><button class="btn btn-primary">고시<span class="cost">토지비 고정</span></button></div>`;
+
+const detailP2 = `${head("p2")}
+  <div class="d-scroll">
+    ${steps([["fail","✕","예타","미통과 · B/C 0.00","112일차 제출"],["locked","2","고시","예타 통과 후","토지비 고정 · 선개발 시작"],["locked","3","착공","고시 후","실부담 결제"]])}
+    <div class="hint danger"><span class="ic">✕</span><span><b>계획역이 없어 새 승객이 0명입니다.</b> 노선에 역을 추가하고 다시 제출하세요.</span></div>
+    ${kpis([["총사업비", fmt(6210)],["국비 보조", "−" + fmt(2484), true],["실부담", fmt(3726)],["계획역 승객", "0명"]])}
+  </div>
+  <div class="actbar"><span class="why">역을 추가하면 예타 결과가 지워지고 다시 제출할 수 있습니다.</span><button class="btn btn-primary">지도에서 역 추가</button></div>`;
+
+const detailG1 = `<div class="d-head"><span class="mark lg" style="--c:var(--text-1);border-style:solid">▤</span><div class="d-title"><div class="d-name">지하철 2기</div><div class="d-sub">큰 기획 · 노선 3 · 24.3km · 역 8</div></div><button class="btn btn-quiet">이름 바꾸기</button><button class="btn btn-quiet" aria-label="더보기">⋯</button></div>
+  <div class="d-scroll">
+    <div class="prog">
+      <div class="p"><div class="l"><span>예타 통과</span><span>2/3</span></div><div class="bar"><b style="width:66.7%"></b></div></div>
+      <div class="p"><div class="l"><span>고시</span><span>1/3</span></div><div class="bar"><b style="width:33.3%"></b></div></div>
+      <div class="p"><div class="l"><span>착공</span><span>0/3</span></div><div class="bar"><b style="width:0"></b></div></div>
+    </div>
+    <table class="tbl"><thead><tr><th>노선</th><th>절차</th><th class="num">B/C</th><th class="num">총사업비</th><th class="num">실부담</th></tr></thead><tbody>
+      ${["p1","p2","p3"].map((id) => { const p = plans[id]; const bc = { p1: "1.42", p2: "0.00", p3: "1.18" }[id]; return `<tr><td><span style="display:inline-flex;gap:8px;align-items:center"><span class="mark" style="--c:${p.c}">${p.mark}</span>${p.name}</span></td><td>${mini(p.steps)}</td><td class="num${id === "p2" ? " fail" : ""}">${bc}</td><td class="num">${fmt(p.total)}</td><td class="num">${fmt(payable[id])}</td></tr>`; }).join("")}
+      <tr><td style="font-weight:800">합계</td><td></td><td></td><td class="num">${fmt(16702)}</td><td class="num">${fmt(8153)}</td></tr>
+    </tbody></table>
+  </div>
+  <div class="actbar"><span class="why">큰 기획을 지워도 안의 기획안은 남습니다.</span><button class="btn btn-primary">＋ 이 묶음에 기획안</button></div>`;
+
+const chooser = `<div class="chooser" role="menu"><div class="ch-h">큰 기획으로 옮기기</div><button class="on">지하철 2기 <span>✓</span></button><button>지하철 3기</button><button>묶음 없음</button><button class="sep">＋ 새 큰 기획 만들기</button></div>`;
+
+document.getElementById("f1").innerHTML = dialog("p4", detailP4);
+document.getElementById("f2").innerHTML = dialog("p1", detailP1);
+document.getElementById("f3").innerHTML = dialog("p2", detailP2);
+document.getElementById("f4").innerHTML = dialog("g1", detailG1);
+document.getElementById("f5").innerHTML = dialog("p1", detailP1.replace('<div class="d-scroll">', chooser + '<div class="d-scroll">'));
+
+document.getElementById("f6").innerHTML = `<div class="map-bg"></div><div class="dlg"><div class="dlg-band"></div><div class="dlg-head"><h2>기획 목록</h2><button class="btn btn-quiet" aria-label="닫기">✕</button></div><div class="dlg-body">${list("p1")}</div></div>`;
+document.getElementById("f7").innerHTML = `<div class="map-bg"></div><div class="dlg"><div class="dlg-band"></div><div class="dlg-head"><button class="btn btn-quiet back">‹ 목록</button><h2></h2><button class="btn btn-quiet" aria-label="닫기">✕</button></div><div class="dlg-body"><div class="detail">${detailP1.replace('<button class="btn btn-secondary">지도에서 보기</button>', "").replace('<span class="why">고시하면 착공 전까지 역 주변 수요가 쌓입니다.</span>', '<span class="why">착공 전까지 역 주변 수요가 쌓입니다.</span>')}</div></div></div>`;
+
+function fit() {
+  document.querySelectorAll(".frame").forEach((f) => {
+    const w = +f.dataset.w, h = +f.dataset.h, wrap = f.parentElement;
+    f.style.width = w + "px"; f.style.height = h + "px";
+    const s = Math.min(1, wrap.clientWidth / w);
+    f.style.transform = `scale(${s})`;
+    wrap.style.height = h * s + "px";
+    if (f.classList.contains("pt")) wrap.style.width = Math.min(w, wrap.parentElement.parentElement.clientWidth) + "px";
+  });
+}
+new ResizeObserver(fit).observe(document.body);
+document.querySelectorAll(".row, .grp-row").forEach((el) => el.addEventListener("click", () => {
+  el.closest(".list").querySelectorAll(".sel").forEach((s) => s.classList.remove("sel"));
+  el.classList.add("sel");
+}));
+fit();
+</script>
+</body>
+</html>

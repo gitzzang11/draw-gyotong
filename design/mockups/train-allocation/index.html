@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>열차 배치 UX 개선 시안</title>
+<style>
+:root {
+  --surface-0: #FBFAF6; --surface-1: #F2F0E9; --surface-2: #E5E2D9;
+  --text-1: #15171A; --text-2: #454A50; --text-3: #6B7076;
+  --rule: #D3CFC4; --edge: #15171A; --invert-bg: #15171A; --invert-fg: #FBFAF6;
+  --caution: #F2BE00; --caution-text: #7A5C00; --danger: #C8242C; --ok: #1D7F47; --focus: #1D5FC2;
+  --map-ground: #ECE9E1;
+  --line: #1F66C1;
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #E9E6DE; padding: 20px 20px 48px; }
+h1 { font-size: 22px; line-height: 28px; font-weight: 800; margin: 0 0 4px; }
+.lead { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-2); margin: 0 0 20px; }
+.sample { font-size: 12px; font-weight: 700; color: var(--text-2); }
+figure { margin: 0 0 28px; }
+figcaption { font-size: 14px; line-height: 20px; font-weight: 700; margin: 8px 0 0; color: var(--text-2); }
+figcaption b { color: var(--text-1); font-weight: 800; margin-right: 6px; }
+.wrap { width: 100%; overflow: hidden; }
+.frame { transform-origin: 0 0; background: var(--map-ground); position: relative; overflow: hidden; border: 1px solid var(--edge); }
+.row2 { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.row2 > figure { flex: 0 0 auto; }
+
+/* 지도 위 노선(위치감만) */
+.map-line { position: absolute; left: 30px; top: 210px; width: 190px; height: 6px; background: var(--line); border-radius: 2px; box-shadow: 0 0 0 2px var(--map-ground); }
+.map-st { position: absolute; top: 205px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface-0); border: 3px solid var(--text-1); }
+
+/* 패널 */
+.panel { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 640px; background: var(--surface-0); border: 1px solid var(--edge); border-radius: 2px; display: flex; flex-direction: column; }
+.band { height: 4px; background: var(--line); flex: none; }
+.p-head { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 12px; border-bottom: 1px solid var(--rule); flex: none; }
+.mark { width: 24px; height: 24px; border-radius: 2px; background: var(--line); color: #fff; font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.p-title { flex: 1; min-width: 0; }
+.p-name { font-size: 18px; line-height: 24px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-sub { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-2); }
+.tag { height: 20px; padding: 0 6px; border-radius: 2px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; border: 1.5px solid var(--ok); color: var(--ok); white-space: nowrap; }
+.tag.idle { border-color: var(--text-2); color: var(--text-2); }
+.btn { height: 44px; min-width: 44px; padding: 0 12px; border-radius: 2px; font: inherit; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+.btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn-quiet { background: transparent; border: 0; color: var(--text-1); }
+.btn-quiet:hover { background: var(--surface-1); }
+.btn-secondary { background: var(--surface-0); color: var(--text-1); border: 1.5px solid var(--text-1); height: 48px; }
+.btn-primary { background: var(--invert-bg); color: var(--invert-fg); border: 0; font-weight: 800; height: 48px; flex: 1; }
+.btn-primary .cost { border-left: 1px solid rgba(251,250,246,.4); padding-left: 10px; }
+.p-body { flex: 1; overflow: hidden; padding: 10px 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-content: start; }
+.col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pt .p-body { grid-template-columns: 1fr; gap: 10px; }
+.sec { font-size: 12px; line-height: 16px; font-weight: 800; color: var(--text-2); }
+
+/* 편성 수 고르기 */
+.pick { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 4px; }
+.pick .btn { border: 1.5px solid var(--rule); font-size: 18px; }
+.count { text-align: center; }
+.count .now { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.count .big { font-size: 22px; line-height: 28px; font-weight: 800; }
+.count .big small { font-size: 14px; font-weight: 700; color: var(--text-2); margin-left: 4px; }
+.presets { display: grid; grid-template-columns: repeat(3, 1fr); border: 1.5px solid var(--text-1); border-radius: 2px; }
+.presets button { height: 44px; border: 0; border-left: 1px solid var(--rule); background: var(--surface-0); font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 16px; color: var(--text-1); }
+.presets button:first-child { border-left: 0; }
+.presets button b { font-size: 13px; font-weight: 800; }
+.presets button span { font-size: 11px; font-weight: 600; color: var(--text-2); }
+.presets button.on { background: var(--invert-bg); color: var(--invert-fg); }
+.presets button.on span { color: var(--invert-fg); opacity: .8; }
+.chart { display: block; width: 100%; height: auto; touch-action: none; cursor: ew-resize; }
+
+/* 전후 비교 */
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cmp th { font-size: 12px; font-weight: 800; color: var(--text-2); text-align: right; padding: 0 0 2px; border-bottom: 1px solid var(--rule); }
+.cmp th:first-child { text-align: left; }
+.cmp td { height: 26px; border-bottom: 1px solid var(--surface-2); font-weight: 600; text-align: right; white-space: nowrap; }
+.cmp td:first-child { text-align: left; color: var(--text-2); }
+.cmp td.to { font-weight: 800; }
+.cmp td.good { color: var(--ok); }
+.cmp td.bad { color: var(--danger); }
+.cmp td.arrow { color: var(--text-3); width: 20px; text-align: center; }
+
+.depot { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: var(--text-2); }
+.depot .bar { flex: 1; height: 8px; background: var(--surface-2); border-radius: 2px; position: relative; overflow: hidden; }
+.depot .bar b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--text-1); }
+.depot .bar i { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--danger); }
+.hint { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-1); }
+.hint .ic { width: 18px; height: 18px; border-radius: 2px; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; background: var(--caution); color: var(--text-1); }
+.cars { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: var(--text-2); }
+.seg { display: flex; border: 1.5px solid var(--text-1); border-radius: 2px; flex: 1; }
+.seg button { flex: 1; height: 44px; border: 0; border-left: 1px solid var(--rule); background: var(--surface-0); font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; color: var(--text-1); }
+.seg button:first-child { border-left: 0; }
+.seg button.on { background: var(--invert-bg); color: var(--invert-fg); }
+.actbar { flex: none; display: flex; gap: 8px; padding: 8px 12px; border-top: 2px solid var(--text-1); }
+
+/* 세로 화면 하단 시트 */
+.pt .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 610px; border-left: 0; border-right: 0; border-bottom: 0; }
+.pt .map-line { left: 30px; width: 330px; top: 90px; }
+.pt .map-st { top: 85px; }
+</style>
+</head>
+<body>
+<h1>열차 배치 UX 개선 시안</h1>
+<p class="lead">＋ 한 번에 1편성 대신, 혼잡도 곡선 위에서 목표 편성 수를 고르고 한 번에 확정. <span class="sample">노선·수요·금액은 모두 예시 값</span></p>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f1"></div></div>
+<figcaption><b>1 · 첫 운행</b>열차가 없는 노선은 「권장」이 미리 골라져 있어, 한 번 눌러 운행을 시작한다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f2"></div></div>
+<figcaption><b>2 · 혼잡 노선 증편</b>곡선을 끌거나 프리셋을 눌러 9편성으로 — 바뀌는 값과 추가 구입비가 바로 보인다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f3"></div></div>
+<figcaption><b>3 · 기지 수용 초과</b>기지가 받을 수 있는 수 너머는 곡선이 끊기고, 주 행동이 기지 확장 검토로 바뀐다.</figcaption></figure>
+
+<div class="row2">
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f4"></div></div>
+<figcaption><b>4 · 감편</b>여유가 큰 노선은 줄이면 무엇이 나빠지고 유지비가 얼마나 주는지 함께 보인다. 환급은 없다.</figcaption></figure>
+</div>
+
+<figure><div class="wrap"><div class="frame pt" data-w="390" data-h="780" id="f5" style="max-width:390px"></div></div>
+<figcaption><b>5 · 세로 화면</b>같은 패널이 하단 시트로 — 곡선은 손가락으로 좌우로 끈다.</figcaption></figure>
+
+<script>
+// 예시: 중전철 8량(1,280명/편성, 192억/편성, 유지 0.064억/일·편성), 순환 36분, 첨두 한 방향 16,900명/시
+const CYCLE = 36, PER_SET = 1280, PRICE = 192, UPKEEP = 0.064;
+const crowd = (n, peak) => n <= 0 ? Infinity : peak / (n * PER_SET * 60 / CYCLE);
+const headway = (n) => n > 0 ? CYCLE / n : Infinity;
+
+function chart({ peak, now, pick, cap, rec, max = 16 }) {
+  const W = 356, H = 120, L = 30, R = 8, T = 10, B = 22;
+  const x = (n) => L + (n - 1) / (max - 1) * (W - L - R);
+  const y = (c) => T + (1 - Math.min(c, 2) / 2) * (H - T - B);
+  let path = "";
+  for (let n = 1; n <= max; n += 0.25) path += `${path ? "L" : "M"}${x(n).toFixed(1)},${y(crowd(n, peak)).toFixed(1)}`;
+  const capLine = cap && cap < max ? `<rect x="${x(cap) + 1}" y="${T}" width="${W - R - x(cap) - 1}" height="${H - T - B}" fill="var(--surface-2)"/><line x1="${x(cap)}" x2="${x(cap)}" y1="${T}" y2="${H - B}" stroke="var(--danger)" stroke-width="2"/><text x="${x(cap) + 4}" y="${T + 12}" font-size="11" font-weight="800" fill="var(--danger)">기지 ${cap}</text>` : "";
+  const recBand = rec ? `<rect x="${x(rec[0]) - 3}" y="${T}" width="${x(rec[1]) - x(rec[0]) + 6}" height="${H - T - B}" fill="var(--surface-1)"/>` : "";
+  const ticks = [1, 4, 8, 12, 16].map((n) => `<text x="${x(n)}" y="${H - 6}" font-size="11" font-weight="600" fill="var(--text-2)" text-anchor="middle">${n}</text>`).join("");
+  const nowMark = now > 0 ? `<circle cx="${x(now)}" cy="${y(crowd(now, peak))}" r="5" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="2"/><text x="${x(now)}" y="${y(crowd(now, peak)) - 9}" font-size="11" font-weight="700" fill="var(--text-2)" text-anchor="middle">지금</text>` : "";
+  const pc = crowd(pick, peak);
+  const pickMark = `<line x1="${x(pick)}" x2="${x(pick)}" y1="${T}" y2="${H - B}" stroke="var(--text-1)" stroke-width="1.5"/><rect x="${x(pick) - 6}" y="${y(pc) - 6}" width="12" height="12" rx="2" fill="var(--text-1)"/><text x="${Math.min(x(pick) + 9, W - 46)}" y="${y(pc) + 16}" font-size="12" font-weight="800" fill="var(--text-1)">${Math.round(pc * 100)}%</text>`;
+  const clip = cap && cap < max ? `<clipPath id="c${cap}${pick}"><rect x="0" y="0" width="${x(cap)}" height="${H}"/></clipPath>` : "";
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="slider" aria-label="편성 수" aria-valuemin="1" aria-valuemax="${cap || max}" aria-valuenow="${pick}" tabindex="0">
+    <defs>${clip}</defs>
+    ${recBand}${capLine}
+    <line x1="${L}" x2="${W - R}" y1="${y(1)}" y2="${y(1)}" stroke="var(--danger)" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="${L - 4}" y="${y(1) + 4}" font-size="10" font-weight="700" fill="var(--danger)" text-anchor="end">100</text>
+    <text x="${L - 4}" y="${y(0.5) + 4}" font-size="10" font-weight="600" fill="var(--text-2)" text-anchor="end">50</text>
+    <text x="${L - 4}" y="${y(2) + 8}" font-size="10" font-weight="600" fill="var(--text-2)" text-anchor="end">200</text>
+    <path d="${path}" fill="none" stroke="var(--text-1)" stroke-width="2" ${clip ? `clip-path="url(#c${cap}${pick})"` : ""}/>
+    ${ticks}${nowMark}${pickMark}
+  </svg>`;
+}
+
+function cmpTable(rows) {
+  return `<table class="cmp"><thead><tr><th></th><th>지금</th><th></th><th>바꾼 뒤</th></tr></thead><tbody>${rows.map(([l, a, b, cls]) => `<tr><td>${l}</td><td>${a}</td><td class="arrow">→</td><td class="to ${cls || ""}">${b}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function panel({ name = "2호선 본선", sub = "중전철 · 순환 36분 · 정차 18역", running, nowSets, pick, peak, cap, preset, rows, hint, actions, carsOn = 8 }) {
+  const rec = [9, 9];
+  return `<div class="map-line"></div><div class="map-st" style="left:40px"></div><div class="map-st" style="left:120px"></div><div class="map-st" style="left:200px"></div>
+  <div class="panel"><div class="band"></div>
+    <div class="p-head"><span class="mark">2</span><div class="p-title"><div class="p-name">${name}</div><div class="p-sub">${sub}</div></div><span class="tag${running ? "" : " idle"}">${running ? "● 운행" : "‖ 열차 없음"}</span><button class="btn btn-quiet" aria-label="닫기">✕</button></div>
+    <div class="p-body"><div class="col">
+      <div class="pick"><button class="btn btn-quiet" aria-label="1편성 줄이기">−</button><div class="count"><div class="now">지금 ${nowSets}편성</div><div class="big">${pick}편성<small>배차 ${headway(pick).toFixed(1)}분</small></div></div><button class="btn btn-quiet" aria-label="1편성 늘리기">＋</button></div>
+      <div class="presets" role="radiogroup" aria-label="목표">
+        <button class="${preset === "min" ? "on" : ""}" role="radio"><b>최소 운행 4</b><span>배차 10분 이내</span></button>
+        <button class="${preset === "rec" ? "on" : ""}" role="radio"><b>권장 9</b><span>혼잡 90% 이하</span></button>
+        <button class="${preset === "roomy" ? "on" : ""}" role="radio"><b>여유 12</b><span>혼잡 70% 이하</span></button>
+      </div>
+      <div><div class="sec">첨두 혼잡도 · 편성 수에 따라</div>${chart({ peak, now: nowSets, pick, cap, rec: preset === "rec" ? null : rec })}</div>
+      </div><div class="col">
+      ${hint || ""}
+      ${cmpTable(rows)}
+      <div class="cars"><span>새 편성 량 수</span><div class="seg" role="radiogroup" aria-label="새 편성 량 수">${[4,5,6,7,8,9,10].map((n) => `<button class="${n === carsOn ? "on" : ""}" role="radio" aria-label="${n}량">${n}</button>`).join("")}</div></div>
+      <div class="depot"><span>기지</span><span class="bar"><b style="width:${Math.min(pick, cap) / 16 * 100}%"></b><i style="left:${cap / 16 * 100}%"></i></span><span>${Math.min(pick, cap)} / ${cap}편성</span></div>
+    </div></div>
+    <div class="actbar">${actions}</div>
+  </div>`;
+}
+
+const PEAK = 16900;
+const pct = (n) => `${Math.round(crowd(n, PEAK) * 100)}%`;
+const hw = (n) => `${headway(n).toFixed(1)}분`;
+const up = (n) => `${(n * UPKEEP).toFixed(2)}억`;
+
+document.getElementById("f1").innerHTML = panel({
+  name: "2호선 본선", running: false, nowSets: 0, pick: 9, peak: PEAK, cap: 12, preset: "rec",
+  rows: [["배차 간격", "-", hw(9)], ["첨두 혼잡도", "-", pct(9)], ["하루 유지비", "-", up(9)], ["예상 하루 순이익", "-", "+14억", "good"]],
+  actions: `<button class="btn btn-primary">9편성 들여 운행 시작<span class="cost">${(9 * PRICE).toLocaleString("ko-KR")}억</span></button>`,
+});
+document.getElementById("f2").innerHTML = panel({
+  running: true, nowSets: 6, pick: 9, peak: PEAK, cap: 12, preset: "rec",
+  rows: [["배차 간격", hw(6), hw(9), "good"], ["첨두 혼잡도", pct(6), pct(9), "good"], ["만족도", "61점", "74점", "good"], ["하루 유지비", up(6), up(9)], ["예상 하루 순이익", "+12억", "+19억", "good"]],
+  actions: `<button class="btn btn-secondary">지금대로</button><button class="btn btn-primary">3편성 추가<span class="cost">${(3 * PRICE).toLocaleString("ko-KR")}억</span></button>`,
+});
+document.getElementById("f3").innerHTML = panel({
+  running: true, nowSets: 10, pick: 12, peak: PEAK * 1.5, cap: 12, preset: "rec",
+  hint: `<div class="hint"><span class="ic">△</span><span>권장 14편성인데 연결된 기지는 12편성까지만 둘 수 있습니다.</span></div>`,
+  rows: [["첨두 혼잡도", `${Math.round(crowd(10, PEAK * 1.5) * 100)}%`, `${Math.round(crowd(12, PEAK * 1.5) * 100)}%`, "good"], ["하루 유지비", up(10), up(12)]],
+  actions: `<button class="btn btn-secondary">기지 확장 검토</button><button class="btn btn-primary">2편성 추가<span class="cost">${(2 * PRICE).toLocaleString("ko-KR")}억</span></button>`,
+});
+document.getElementById("f4").innerHTML = panel({
+  name: "8호선 본선", running: true, nowSets: 11, pick: 7, peak: PEAK * 0.42, cap: 12, preset: "",
+  rows: [["배차 간격", hw(11), hw(7), "bad"], ["첨두 혼잡도", `${Math.round(crowd(11, PEAK * 0.42) * 100)}%`, `${Math.round(crowd(7, PEAK * 0.42) * 100)}%`], ["만족도", "82점", "78점", "bad"], ["하루 유지비", up(11), up(7), "good"]],
+  actions: `<button class="btn btn-secondary">지금대로</button><button class="btn btn-primary">4편성 빼기<span class="cost">환급 없음</span></button>`,
+});
+document.getElementById("f5").innerHTML = panel({
+  running: true, nowSets: 6, pick: 9, peak: PEAK, cap: 12, preset: "rec",
+  rows: [["배차 간격", hw(6), hw(9), "good"], ["첨두 혼잡도", pct(6), pct(9), "good"], ["만족도", "61점", "74점", "good"], ["하루 유지비", up(6), up(9)], ["예상 하루 순이익", "+12억", "+19억", "good"]],
+  actions: `<button class="btn btn-secondary">지금대로</button><button class="btn btn-primary">3편성 추가<span class="cost">${(3 * PRICE).toLocaleString("ko-KR")}억</span></button>`,
+});
+
+function fit() {
+  document.querySelectorAll(".frame").forEach((f) => {
+    const w = +f.dataset.w, h = +f.dataset.h, wrap = f.parentElement;
+    f.style.width = w + "px"; f.style.height = h + "px";
+    const avail = f.classList.contains("pt") ? Math.min(w, wrap.parentElement.parentElement.clientWidth) : wrap.clientWidth;
+    const s = Math.min(1, avail / w);
+    f.style.transform = `scale(${s})`;
+    wrap.style.height = h * s + "px";
+    if (f.classList.contains("pt")) wrap.style.width = w * s + "px";
+  });
+}
+new ResizeObserver(fit).observe(document.body);
+fit();
+</script>
+</body>
+</html>

@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>운행 계통 관리 UX 개선 시안</title>
+<style>
+:root {
+  --surface-0: #FBFAF6; --surface-1: #F2F0E9; --surface-2: #E5E2D9;
+  --text-1: #15171A; --text-2: #454A50; --text-3: #6B7076;
+  --rule: #D3CFC4; --edge: #15171A; --invert-bg: #15171A; --invert-fg: #FBFAF6;
+  --caution: #F2BE00; --caution-text: #7A5C00; --danger: #C8242C; --ok: #1D7F47; --info: #1D5FC2; --focus: #1D5FC2;
+  --map-ground: #ECE9E1;
+  --line: #17733F;
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #E9E6DE; padding: 20px 20px 48px; }
+h1 { font-size: 22px; line-height: 28px; font-weight: 800; margin: 0 0 4px; }
+.lead { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-2); margin: 0 0 20px; }
+.sample { font-size: 12px; font-weight: 700; color: var(--text-2); }
+figure { margin: 0 0 28px; }
+figcaption { font-size: 14px; line-height: 20px; font-weight: 700; margin: 8px 0 0; color: var(--text-2); }
+figcaption b { color: var(--text-1); font-weight: 800; margin-right: 6px; }
+.wrap { width: 100%; overflow: hidden; }
+.frame { transform-origin: 0 0; background: var(--map-ground); position: relative; overflow: hidden; border: 1px solid var(--edge); }
+
+.panel { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 660px; background: var(--surface-0); border: 1px solid var(--edge); border-radius: 2px; display: flex; flex-direction: column; }
+.band { height: 4px; background: var(--line); flex: none; }
+.p-head { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 12px; border-bottom: 1px solid var(--rule); flex: none; }
+.mark { width: 24px; height: 24px; border-radius: 2px; background: var(--line); color: #fff; font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.p-title { flex: 1; min-width: 0; }
+.p-name { font-size: 18px; line-height: 24px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-sub { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-2); }
+.tabs { display: flex; border-bottom: 1px solid var(--rule); flex: none; padding: 0 8px; }
+.tabs button { height: 40px; padding: 0 14px; border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 700; color: var(--text-2); cursor: pointer; box-shadow: inset 0 -3px 0 transparent; }
+.tabs button.on { color: var(--text-1); font-weight: 800; box-shadow: inset 0 -3px 0 var(--text-1); }
+.btn { height: 44px; min-width: 44px; padding: 0 12px; border-radius: 2px; font: inherit; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+.btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn-quiet { background: transparent; border: 0; color: var(--text-1); }
+.btn-quiet:hover { background: var(--surface-1); }
+.btn-secondary { background: var(--surface-0); color: var(--text-1); border: 1.5px solid var(--text-1); height: 48px; }
+.btn-primary { background: var(--invert-bg); color: var(--invert-fg); border: 0; font-weight: 800; height: 48px; flex: 1; }
+.p-body { flex: 1; overflow: hidden; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.sec { font-size: 12px; line-height: 16px; font-weight: 800; color: var(--text-2); display: flex; justify-content: space-between; align-items: baseline; }
+.sec span { font-weight: 700; }
+.actbar { flex: none; display: flex; gap: 8px; padding: 8px 12px; border-top: 2px solid var(--text-1); align-items: center; }
+.actbar .why { flex: 1; font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-2); }
+
+/* 계통 목록 */
+.svc { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 2px; cursor: pointer; background: var(--surface-0); }
+.svc:hover { background: var(--surface-1); }
+.svc.sel { border-color: var(--text-1); box-shadow: inset 0 0 0 1px var(--text-1); }
+.svc-name { font-size: 14px; font-weight: 800; line-height: 20px; display: flex; gap: 6px; align-items: center; }
+.svc-kind { height: 20px; padding: 0 6px; border-radius: 2px; font-size: 11px; font-weight: 800; border: 1.5px solid var(--text-1); display: inline-flex; align-items: center; }
+.svc-kind.exp { background: var(--invert-bg); color: var(--invert-fg); border-color: var(--invert-bg); }
+.svc-meta { font-size: 12px; font-weight: 700; color: var(--text-2); text-align: right; line-height: 16px; }
+.svc-meta b { font-size: 14px; color: var(--text-1); font-weight: 800; }
+.svc-strip { grid-column: 1 / -1; }
+.svc-foot { grid-column: 1 / -1; display: flex; gap: 12px; font-size: 12px; font-weight: 700; color: var(--text-2); }
+.add-row { display: flex; gap: 8px; }
+.add-row .btn { flex: 1; border: 1.5px dashed var(--text-2); background: transparent; }
+
+/* 정차 패턴 띠 */
+.strip { display: block; width: 100%; height: auto; }
+.strip .hit { cursor: pointer; }
+.strip .hit:hover rect { fill: var(--surface-1); }
+
+/* 편집 */
+.row-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > span { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.input { height: 44px; background: var(--surface-1); border: 0; border-bottom: 1.5px solid var(--text-1); border-radius: 2px; font: inherit; font-size: 14px; font-weight: 700; padding: 0 10px; color: var(--text-1); display: flex; align-items: center; }
+.seg { display: flex; border: 1.5px solid var(--text-1); border-radius: 2px; }
+.seg button { flex: 1; height: 44px; border: 0; border-left: 1px solid var(--rule); background: var(--surface-0); font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; color: var(--text-1); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 15px; }
+.seg button:first-child { border-left: 0; }
+.seg button small { font-size: 11px; font-weight: 600; color: var(--text-2); }
+.seg button.on { background: var(--invert-bg); color: var(--invert-fg); }
+.seg button.on small { color: var(--invert-fg); opacity: .8; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cmp th { font-size: 12px; font-weight: 800; color: var(--text-2); text-align: right; padding: 0 0 2px; border-bottom: 1px solid var(--rule); }
+.cmp th:first-child { text-align: left; }
+.cmp td { height: 26px; border-bottom: 1px solid var(--surface-2); font-weight: 600; text-align: right; white-space: nowrap; }
+.cmp td:first-child { text-align: left; color: var(--text-2); }
+.cmp td.to { font-weight: 800; }
+.cmp td.good { color: var(--ok); }
+.cmp td.bad { color: var(--danger); }
+.cmp td.arrow { color: var(--text-3); width: 20px; text-align: center; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.hint { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-1); }
+.hint .ic { width: 18px; height: 18px; border-radius: 2px; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; background: var(--caution); color: var(--text-1); }
+.legend { display: flex; gap: 14px; font-size: 12px; font-weight: 700; color: var(--text-2); align-items: center; }
+.legend i { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.lg-stop { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid var(--text-1); background: var(--surface-0); }
+.lg-pass { width: 2px; height: 10px; background: var(--text-3); }
+
+/* 지도 위 편집 바 */
+.map-line { position: absolute; height: 8px; background: var(--line); border-radius: 2px; box-shadow: 0 0 0 2px var(--map-ground); }
+.map-st { position: absolute; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-0); border: 3px solid var(--text-1); }
+.map-st.pass { width: 12px; height: 12px; border: 2px dashed var(--text-3); background: var(--map-ground); }
+.map-lbl { position: absolute; font-size: 12px; font-weight: 800; color: var(--text-1); background: var(--surface-0); padding: 1px 4px; border-radius: 2px; border: 1px solid var(--rule); }
+.map-lbl.pass { color: var(--text-3); font-weight: 600; text-decoration: line-through; }
+.mapbar { position: absolute; left: 12px; right: 12px; bottom: 12px; background: var(--surface-0); border: 1px solid var(--edge); border-radius: 2px; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; }
+.mapbar .t { flex: 1; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.mapbar .t b { color: var(--text-1); font-size: 14px; }
+.toolchip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--invert-bg); color: var(--invert-fg); font-size: 13px; font-weight: 800; padding: 6px 12px; border-radius: 2px; }
+
+.pt .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 700px; border-left: 0; border-right: 0; border-bottom: 0; }
+.pt .two, .pt .row-fields { grid-template-columns: 1fr; }
+.pt .p-body { overflow-y: auto; }
+</style>
+</head>
+<body>
+<h1>운행 계통 관리 UX 개선 시안</h1>
+<p class="lead">계통마다 정차 패턴을 노선도 띠로 보여 주고, 띠의 역을 눌러 정차·통과를 바꾸면 소요 시간과 영향이 바로 보인다. <span class="sample">역 이름·수치는 모두 예시 값</span></p>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f1"></div></div>
+<figcaption><b>1 · 계통 목록</b>노선 패널의 「운행 계통」 탭. 각 계통이 어느 역에 서는지 띠로 바로 비교되고, 편성 수에서 열차 배치로 넘어간다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f2"></div></div>
+<figcaption><b>2 · 정차 패턴 편집</b>띠의 역을 눌러 정차·통과를 바꾼다. 같은 편성으로 왕복 시간과 배차가 어떻게 바뀌는지, 통과역 이용객이 얼마나 영향받는지 함께 보인다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f3"></div></div>
+<figcaption><b>3 · 새 계통 · 분기 경로</b>경로를 고르면 띠가 그 경로의 역으로 바뀌고, 이름은 「행선지 + 종류」로 자동으로 채워진다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame" data-w="900" data-h="440" id="f4"></div></div>
+<figcaption><b>4 · 지도에서 고르기</b>지도에서 역을 누르는 기존 모드는 유지 — 통과역은 점선 원과 줄 그은 이름으로 구분되고, 하단 바에 정차·통과 수와 왕복 시간이 함께 뜬다.</figcaption></figure>
+
+<figure><div class="wrap"><div class="frame pt" data-w="390" data-h="780" id="f5" style="max-width:390px"></div></div>
+<figcaption><b>5 · 세로 화면</b>좁은 폭에서는 띠 대신 세로 노선도 — 역마다 한 줄이라 손가락으로 누르기 쉽고, 하루 승차도 함께 보인다.</figcaption></figure>
+
+<script>
+// 예시 노선: 본선 14역(시청–강변), 성수에서 갈라지는 지선 4역(용답–신설동)
+const TRUNK = [
+  ["시청", 1], ["을지로입구", 0], ["을지로3가", 1], ["을지로4가", 1], ["동대문역사문화공원", 1], ["신당", 1], ["상왕십리", 0],
+  ["왕십리", 1], ["한양대", 0], ["뚝섬", 0], ["성수", 0], ["건대입구", 1], ["구의", 0], ["강변", 0],
+];
+const BRANCH = [["시청", 1], ["을지로입구", 0], ["을지로3가", 1], ["을지로4가", 1], ["동대문역사문화공원", 1], ["신당", 1], ["상왕십리", 0], ["왕십리", 1], ["한양대", 0], ["뚝섬", 0], ["성수", 0], ["용답", 0], ["신답", 0], ["용두", 0], ["신설동", 1]];
+const ALL = (path) => path.map(() => true);
+const TRANSFER = (path) => path.map(([, t], i) => t === 1 || i === 0 || i === path.length - 1);
+
+function strip(path, stops, { width = 620, labels = true, rotate = -55, hitIndex = -1, compact = false, changed = [] } = {}) {
+  const n = path.length, padL = compact ? 8 : 14, padR = compact ? 8 : 40;
+  const step = (width - padL - padR) / (n - 1);
+  const y = compact ? 12 : 18;
+  const H = compact ? 24 : (labels ? 100 : 40);
+  const x = (i) => padL + i * step;
+  let s = `<svg class="strip" viewBox="0 0 ${width} ${H}" role="group" aria-label="정차 패턴">`;
+  s += `<line x1="${x(0)}" x2="${x(n - 1)}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="${compact ? 4 : 6}" stroke-linecap="square"/>`;
+  path.forEach(([name, transfer], i) => {
+    const stop = stops[i];
+    const end = i === 0 || i === n - 1;
+    if (!compact) s += `<g class="hit" role="switch" aria-checked="${stop}" aria-label="${name} ${stop ? "정차" : "통과"}" tabindex="0"><rect x="${x(i) - step / 2 + 0.5}" y="0" width="${step - 1}" height="${y + 14}" fill="transparent"/>`;
+    if (stop) {
+      const r = compact ? 4.5 : (end ? 8 : 7);
+      s += `<circle cx="${x(i)}" cy="${y}" r="${r}" fill="var(--surface-0)" stroke="var(--text-1)" stroke-width="${compact ? 2 : 3}"/>`;
+      if (transfer && !compact) s += `<circle cx="${x(i)}" cy="${y}" r="2.5" fill="var(--text-1)"/>`;
+    } else {
+      s += `<line x1="${x(i)}" x2="${x(i)}" y1="${y - (compact ? 4 : 6)}" y2="${y + (compact ? 4 : 6)}" stroke="var(--surface-0)" stroke-width="2"/>`;
+    }
+    if (changed.includes(i) && !compact) s += `<rect x="${x(i) - 11}" y="${y - 11}" width="22" height="22" rx="2" fill="none" stroke="var(--info)" stroke-width="2" stroke-dasharray="3 2"/>`;
+    if (!compact) s += `</g>`;
+    if (labels && !compact) {
+      const color = stop ? "var(--text-1)" : "var(--text-3)";
+      const weight = stop ? 800 : 600;
+      s += `<text transform="translate(${x(i) + 4},${y + 18}) rotate(${-rotate})" font-size="11" font-weight="${weight}" fill="${color}" pointer-events="none" aria-hidden="true">${name}</text>`;
+    }
+  });
+  return s + `</svg>`;
+}
+
+// 세로 화면: 역마다 44px 줄(누르면 정차/통과). 왼쪽에 노선 선, 오른쪽에 하루 승차와 상태.
+function vstrip(path, stops, riders, changed = []) {
+  return `<div class="vlist" role="group" aria-label="정차 패턴">${path.map(([name, transfer], i) => {
+    const stop = stops[i];
+    const end = i === 0 || i === path.length - 1;
+    return `<button class="vrow${stop ? "" : " pass"}${changed.includes(i) ? " changed" : ""}" role="switch" aria-checked="${stop}">
+      <span class="vline${i === 0 ? " first" : ""}${end && i > 0 ? " last" : ""}"><i></i></span>
+      <span class="vname">${name}${transfer ? `<em>환승</em>` : ""}</span>
+      <span class="vride">${riders[i].toLocaleString("ko-KR")}명</span>
+      <span class="vstate">${stop ? "정차" : "통과"}</span>
+    </button>`;
+  }).join("")}</div>`;
+}
+document.head.insertAdjacentHTML("beforeend", `<style>
+.vlist { display: flex; flex-direction: column; border-top: 1px solid var(--rule); overflow: hidden; }
+.vrow { display: grid; grid-template-columns: 28px 1fr auto 44px; align-items: center; gap: 8px; height: 44px; border: 0; border-bottom: 1px solid var(--surface-2); background: var(--surface-0); font: inherit; text-align: left; padding: 0 4px 0 0; cursor: pointer; color: var(--text-1); }
+.vrow:hover { background: var(--surface-1); }
+.vrow.changed { box-shadow: inset 0 0 0 2px var(--info); }
+.vline { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
+.vline::before { content: ""; position: absolute; left: 11px; width: 6px; top: 0; bottom: 0; background: var(--line); }
+.vline.first::before { top: 50%; }
+.vline.last::before { bottom: 50%; }
+.vline i { position: relative; width: 16px; height: 16px; border-radius: 50%; background: var(--surface-0); border: 3px solid var(--text-1); }
+.vrow.pass .vline i { width: 10px; height: 2px; border-radius: 0; border: 0; background: var(--surface-0); }
+.vname { font-size: 14px; font-weight: 800; display: flex; gap: 6px; align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vname em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--text-2); border: 1px solid var(--rule); border-radius: 2px; padding: 0 4px; }
+.vrow.pass .vname { color: var(--text-3); font-weight: 600; }
+.vride { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.vstate { font-size: 12px; font-weight: 800; text-align: center; height: 24px; line-height: 20px; border-radius: 2px; border: 1.5px solid var(--text-1); }
+.vrow.pass .vstate { border-color: var(--rule); color: var(--text-3); font-weight: 700; }
+</style>`);
+const RIDERS = [38200, 12400, 21600, 19800, 26100, 15300, 6900, 41200, 8800, 7400, 9900, 33700, 7100, 12800];
+
+function cmp(rows) {
+  return `<table class="cmp"><thead><tr><th></th><th>지금</th><th></th><th>바꾼 뒤</th></tr></thead><tbody>${rows.map(([l, a, b, cls]) => `<tr><td>${l}</td><td>${a}</td><td class="arrow">→</td><td class="to ${cls || ""}">${b}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function head(sub = "중전철 · 본선 14역 · 성수지선 4역") {
+  return `<div class="band"></div><div class="p-head"><span class="mark">2</span><div class="p-title"><div class="p-name">2호선</div><div class="p-sub">${sub}</div></div><button class="btn btn-quiet" aria-label="닫기">✕</button></div>
+  <div class="tabs" role="tablist"><button role="tab">개요</button><button role="tab" class="on" aria-selected="true">운행 계통 3</button><button role="tab">노선 설정</button></div>`;
+}
+
+function headEdit(name, more = true) {
+  return `<div class="band"></div><div class="p-head"><button class="btn btn-quiet">‹ 계통</button><span class="mark">2</span><div class="p-title"><div class="p-name" style="font-size:16px">${name}</div><div class="p-sub">2호선 운행 계통</div></div>${more ? `<button class="btn btn-quiet" aria-label="더보기">⋯</button>` : ""}<button class="btn btn-quiet" aria-label="닫기">✕</button></div>`;
+}
+
+const svcRow = (name, kind, kindCls, path, stops, sets, headway, rt, sel) => `
+  <div class="svc${sel ? " sel" : ""}" role="button" tabindex="0">
+    <div class="svc-name">${name}<span class="svc-kind ${kindCls}">${kind}</span></div>
+    <div class="svc-meta"><b>${sets}편성</b> · 배차 ${headway}</div>
+    <div class="svc-strip">${strip(path, stops, { compact: true, width: 610 })}</div>
+    <div class="svc-foot"><span>${path[0][0]} → ${path[path.length - 1][0]}</span><span>정차 ${stops.filter(Boolean).length} · 통과 ${stops.filter((v) => !v).length}</span><span>왕복 ${rt}</span></div>
+  </div>`;
+document.head.insertAdjacentHTML("beforeend", `<style>.svc{padding:5px 10px;gap:0 12px}.svc-foot{line-height:14px}#f1 .p-body{gap:6px;padding:8px 12px}</style>`);
+
+document.getElementById("f1").innerHTML = `<div class="panel">${head()}
+  <div class="p-body">
+    ${svcRow("본선 완행", "완행", "", TRUNK, ALL(TRUNK), 9, "4.0분", "62분", true)}
+    ${svcRow("강변행 급행", "급행", "exp", TRUNK, TRANSFER(TRUNK), 4, "8.5분", "50분", false)}
+    ${svcRow("신설동행", "완행", "", BRANCH, ALL(BRANCH), 3, "9.3분", "56분", false)}
+  </div>
+  <div class="actbar"><span class="why">계통을 누르면 정차 패턴을 고칩니다.</span><button class="btn btn-secondary">＋ 계통 추가</button><button class="btn btn-primary" style="flex:0 0 auto">본선 완행 · 열차 배치<span style="border-left:1px solid rgba(251,250,246,.4);padding-left:10px">9편성</span></button></div>
+</div>`;
+
+const editStops = TRANSFER(TRUNK).map((v, i) => i === 10 ? true : v);
+document.getElementById("f2").innerHTML = `<div class="panel">${headEdit("강변행 급행")}
+  <div class="p-body">
+    <div class="row-fields">
+      <div class="field"><span>운행 경로</span><div class="seg" role="radiogroup"><button class="on" role="radio">본선<small>시청 – 강변</small></button><button role="radio">성수지선<small>시청 – 신설동</small></button></div></div>
+      <div class="field"><span>정차 방식</span><div class="seg" role="radiogroup"><button role="radio">전 역</button><button role="radio">환승역</button><button class="on" role="radio">직접 고름</button></div></div>
+    </div>
+    <div><div class="sec">정차 패턴 · 역을 눌러 정차/통과<span class="legend"><span><i class="lg-stop"></i>정차</span><span><i class="lg-pass"></i>통과</span></span></div>${strip(TRUNK, editStops, { changed: [10] })}</div>
+    <div class="two">
+      ${cmp([["왕복 시간", "50분", "52분", "bad"], ["같은 4편성의 배차", "12.5분", "13.0분", "bad"]])}
+      ${cmp([["통과역 하루 승차", "31,200명", "17,900명", "good"], ["성수 이용객", "완행만", "급행도 정차", "good"]])}
+    </div>
+  </div>
+  <div class="actbar"><span class="why">성수를 정차로 바꿨습니다.</span><button class="btn btn-secondary">지도에서 고르기</button><button class="btn btn-primary">계통 저장</button></div>
+</div>`;
+
+document.getElementById("f3").innerHTML = `<div class="panel">${headEdit("새 계통", false)}
+  <div class="p-body">
+    <div class="row-fields">
+      <div class="field"><span>운행 경로</span><div class="seg" role="radiogroup"><button role="radio">본선<small>시청 – 강변</small></button><button class="on" role="radio">성수지선<small>시청 – 신설동</small></button></div></div>
+      <div class="field"><span>계통 이름 · 자동</span><div class="input">신설동행 급행</div></div>
+    </div>
+    <div class="field"><span>정차 방식</span><div class="seg" role="radiogroup"><button role="radio">전 역<small>15역 정차</small></button><button class="on" role="radio">환승역<small>8역 정차</small></button><button role="radio">양 끝역<small>2역 정차</small></button></div></div>
+    <div><div class="sec">정차 패턴<span>시청 → 신설동 · 15역</span></div>${strip(BRANCH, TRANSFER(BRANCH), {})}</div>
+  </div>
+  <div class="actbar"><span class="why">왕복 약 46분 · 정차 8 · 통과 7<br>열차를 배치해야 운행을 시작합니다.</span><button class="btn btn-primary">계통 만들고 열차 배치<span style="border-left:1px solid rgba(251,250,246,.4);padding-left:10px">›</span></button></div>
+</div>`;
+
+// 지도에서 고르기
+const mapStations = [["시청", 60, 1], ["을지로3가", 170, 1], ["동대문역사문화공원", 290, 1], ["상왕십리", 410, 0], ["왕십리", 520, 1], ["뚝섬", 630, 0], ["성수", 740, 1], ["강변", 840, 1]];
+document.getElementById("f4").innerHTML = `<div class="toolchip">강변행 급행 · 정차역 편집</div>
+  <div class="map-line" style="left:60px;width:790px;top:206px"></div>
+  ${mapStations.map(([n, x, s], i) => `<div class="map-st${s ? "" : " pass"}" style="left:${x - (s ? 10 : 6)}px;top:${210 - (s ? 10 : 6)}px"></div><div class="map-lbl${s ? "" : " pass"}" style="left:${x - 20}px;top:${i % 2 ? 236 : 160}px">${n}</div>`).join("")}
+  <div class="mapbar"><span class="t"><b>정차 10 · 통과 4</b> · 왕복 52분 · 역을 눌러 정차/통과</span><button class="btn btn-secondary" style="height:44px">취소</button><button class="btn btn-primary" style="flex:0 0 auto;height:44px">완료</button></div>`;
+
+document.getElementById("f5").innerHTML = `<div class="panel">${headEdit("강변행 급행")}
+  <div class="p-body">
+    <div class="field"><span>운행 경로</span><div class="seg"><button class="on">본선<small>시청 – 강변</small></button><button>성수지선<small>시청 – 신설동</small></button></div></div>
+    <div class="field"><span>정차 방식</span><div class="seg"><button>전 역</button><button>환승역</button><button class="on">직접 고름</button></div></div>
+    ${cmp([["왕복 시간", "50분", "52분", "bad"], ["같은 4편성의 배차", "12.5분", "13.0분", "bad"], ["통과역 하루 승차", "31,200명", "17,900명", "good"]])}
+    <div><div class="sec">정차 패턴 · 역을 눌러 정차/통과<span>하루 승차</span></div>${vstrip(TRUNK, editStops, RIDERS, [10])}</div>
+  </div>
+  <div class="actbar"><button class="btn btn-secondary">지도</button><button class="btn btn-primary">계통 저장</button></div>
+</div>`;
+
+function fit() {
+  document.querySelectorAll(".frame").forEach((f) => {
+    const w = +f.dataset.w, h = +f.dataset.h, wrap = f.parentElement;
+    f.style.width = w + "px"; f.style.height = h + "px";
+    const avail = f.classList.contains("pt") ? Math.min(w, wrap.parentElement.parentElement.clientWidth) : wrap.clientWidth;
+    const s = Math.min(1, avail / w);
+    f.style.transform = `scale(${s})`;
+    wrap.style.height = h * s + "px";
+    if (f.classList.contains("pt")) wrap.style.width = w * s + "px";
+  });
+}
+new ResizeObserver(fit).observe(document.body);
+fit();
+</script>
+</body>
+</html>
